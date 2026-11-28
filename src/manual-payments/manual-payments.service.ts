@@ -354,6 +354,8 @@ export class ManualPaymentsService {
           fxSnapshots: (order.fxSnapshots as any) ?? [],
         });
         if (credit?.creditStatus === 'pending') creditStatus = 'pending';
+        // Paid gift card part of the package. Never throws.
+        await this.financeService.creditGiftCardForPackage?.(order, so);
       }
     }
     } catch (err: any) {

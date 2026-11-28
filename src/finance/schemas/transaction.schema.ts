@@ -35,7 +35,7 @@ export class Transaction {
   @Prop({ type: String, default: null }) referenceId: string | null;
   @Prop({
     type: String,
-    enum: ['order', 'payout', 'manual', 'subscription_invoice', 'platform_plan_invoice', null],
+    enum: ['order', 'payout', 'manual', 'subscription_invoice', 'platform_plan_invoice', 'gift_card', null],
     default: null,
   })
   referenceType: string | null;
@@ -57,3 +57,7 @@ TransactionSchema.index({ storeId: 1, type: 1, createdAt: -1 });
 TransactionSchema.index({ referenceId: 1 });
 // Clearing job: pending sales per type/status, oldest first.
 TransactionSchema.index({ type: 1, status: 1, createdAt: 1 });
+// Paid gift card part of a package (FinanceService.creditGiftCardForPackage): one credit per (order, store) and one
+// reversal per restore — the unique keys make concurrent retries harmless.
+TransactionSchema.index({ 'metadata.giftCardCreditKey': 1 }, { unique: true, partialFilterExpression: { 'metadata.giftCardCreditKey': { $type: 'string' } } });
+TransactionSchema.index({ 'metadata.giftCardReversalKey': 1 }, { unique: true, partialFilterExpression: { 'metadata.giftCardReversalKey': { $type: 'string' } } });

@@ -19,6 +19,10 @@ import { KYC_PAYOUT_BLOCK_MESSAGE } from 'src/kyc/kyc.util';
 
 import { clampInt, csvCell, csvLine, parseDateParam } from 'src/common/query-safety.util';
 import { encryptSeoCredential, decryptSeoCredential } from 'src/common/seo-token-encryption.util';
+import {
+  GIFT_CARD_REF_TYPE, creditableOnCard, feeItemsWithGiftCard, giftCardCreditKey, giftCardFee, giftCardReversalKey,
+  giftCardShareOfPackage, packagePayoutBasis, reversalPortion,
+} from './gift-card-credit.util';
 import { SCHEDULED_FREQUENCIES, nextPayoutDate, resolveNextPayout, earliestRelease, buildStatementLines, statementCsv, lineStatusText, type LedgerTx } from './seller-earnings.util';
 
 /** Keys the account-number encryption may use, most preferred first. Always has JWT_SECRET to fall back on, so saving a payout method never fails just because a dedicated key was not configured; decryption tries every candidate so adding a dedicated key later does not strand existing data. */
@@ -2579,6 +2583,247 @@ export class FinanceService {
       else await this.alertCreditFailure(args.storeId, args.orderId, msg, false);
       return { creditStatus: 'pending', jobId: job ? String(job._id) : undefined, error: msg };
     }
+  }
+
+  // ── Gift card credit (paid store gift cards) ─────────────────────────────
+  // A store gift card bought on Edudeen's Stripe is money Edudeen holds. When the buyer spends it, the package's
+  // normal sale credit covers only what was paid by other means, so the gift card part is credited here, at the
+  // same moment as the sale (every recordSaleDurable call site), net of the same commission. Idempotent per
+  // (order, store) via metadata.giftCardCreditKey (unique index). See gift-card-credit.util.ts.
+
+  private convertAmount(amount: number, from: string, to: string, fxSnapshots?: any[]): number {
+    if (!(amount > 0) || from === to) return this.round(amount);
+    return this.round(this.requireFx().convertWithSnapshots(amount, from, to, (fxSnapshots as any) ?? []));
+  }
+
+  /** What crediting the gift card part of this package would do (no writes). `skip` explains why there is nothing. */
+  async giftCardCreditPlan(order: any, so: any): Promise<
+    | { skip: string }
+    | { key: string; storeId: string; sellerId: string; orderId: string; checkoutId: string | null; currency: string; giftCardId: string; gross: number; fee: number; net: number; feeRate: number; feeRateSource: string; clearingDays: number }
+  > {
+    const orderId = String(order?._id ?? '');
+    if (!order?.giftCardCode) return { skip: 'no gift card on this order' };
+    if (!so?.storeId || !so?.sellerId) return { skip: 'package has no store' };
+    if (so.status === 'cancelled' || so.status === 'refunded') return { skip: `package ${so.status}` };
+    const share = giftCardShareOfPackage(so);
+    if (!(share > 0)) return { skip: 'no gift card value on this package' };
+    const card: any = await this.db.repositories.giftCardModel
+      .findOne({ storeId: String(so.storeId), code: String(order.giftCardCode).toUpperCase() })
+      .select('issuedBy currency').lean();
+    if (!card) return { skip: 'gift card not found' };
+    if (card.issuedBy !== 'purchase') return { skip: 'seller-issued card (no money was paid for it)' };
+
+    const currency = so.settlementCurrency ?? order.currency ?? 'USD';
+    const fx = (order.fxSnapshots as any[]) ?? [];
+    const wanted = this.convertAmount(share, order.currency ?? currency, currency, fx);
+
+    // Never credit more than this checkout really took from the card at this store (minus restores and what other
+    // orders of the same checkout already hold) — a card can pay for a physical and a digital order at once.
+    const moves: any[] = order.checkoutId
+      ? await this.db.repositories.giftCardTransactionModel.find({ storeId: String(so.storeId), giftCardId: String(card._id), checkoutId: String(order.checkoutId) }).select('type amount').lean()
+      : [];
+    const redeemed = moves.filter((m) => m.type === 'redeem').reduce((s, m) => s - Number(m.amount ?? 0), 0);
+    const restored = moves.filter((m) => m.type === 'refund').reduce((s, m) => s + Number(m.amount ?? 0), 0);
+    const cardCur = card.currency ?? currency;
+    let creditedElsewhere = 0;
+    if (order.checkoutId) {
+      const others: any[] = await this.txModel
+        .find({ storeId: String(so.storeId), referenceType: GIFT_CARD_REF_TYPE, 'metadata.giftCard': true, 'metadata.checkoutId': String(order.checkoutId), referenceId: { $ne: orderId }, type: { $in: ['sale', 'refund'] } })
+        .select('type amount currency metadata').lean();
+      for (const t of others) {
+        const gross = t.type === 'sale' ? Number(t.amount ?? 0) : -Number(t.metadata?.grossReversed ?? 0);
+        creditedElsewhere += this.convertAmount(Math.abs(gross), t.currency ?? cardCur, cardCur, fx) * Math.sign(gross);
+      }
+    }
+    const capCard = moves.length ? creditableOnCard({ redeemed, restored, creditedElsewhere }) : wanted;
+    const cap = moves.length ? this.convertAmount(capCard, cardCur, currency, fx) : wanted;
+    const gross = this.round(Math.min(wanted, cap));
+    if (!(gross > 0)) return { skip: 'nothing left on the card for this order (restored to the buyer)' };
+
+    const base = packagePayoutBasis(so);
+    const feeItems = feeItemsFor(so);
+    const alone = (await this.platformCommission(String(so.storeId), base, currency, feeItems, fx)).platformFee;
+    const withGift = await this.platformCommission(String(so.storeId), this.round(base + gross), currency, feeItemsWithGiftCard(feeItems, so.items), fx);
+    const fee = giftCardFee(withGift.platformFee, alone, gross);
+    return {
+      key: giftCardCreditKey(orderId, String(so.storeId)),
+      storeId: String(so.storeId), sellerId: String(so.sellerId), orderId, checkoutId: order.checkoutId ? String(order.checkoutId) : null,
+      currency, giftCardId: String(card._id), gross, fee, net: this.round(gross - fee),
+      feeRate: gross > 0 ? this.round((fee / gross) * 10_000) / 10_000 : 0, feeRateSource: withGift.source,
+      clearingDays: clearingDaysForRail(order.paymentType ?? ''),
+    };
+  }
+
+  /**
+   * Credits the seller for the paid gift card part of a package. Called next to every sale credit (also for
+   * Connect-settled and fully gift-card-paid packages, which have no wallet sale credit of their own) and by the
+   * admin "Gift card settlements" screen for past orders. Never throws: a failure is logged and the package shows
+   * up on that screen, so it can be credited later with the same idempotent key.
+   */
+  async creditGiftCardForPackage(order: any, so: any, actor?: { id: string; role: string }): Promise<{ status: 'credited' | 'already' | 'skipped' | 'failed'; reason?: string; gross?: number; fee?: number; net?: number; currency?: string }> {
+    try {
+      const plan = await this.giftCardCreditPlan(order, so);
+      if ('skip' in plan) return { status: 'skipped', reason: plan.skip };
+      const done = await this.withTransaction(async (session) => {
+        if (await this.txModel.exists({ 'metadata.giftCardCreditKey': plan.key }).session(session)) return false;
+        const balance = await this.getOrCreateBalance(plan.storeId, plan.sellerId, plan.currency, session);
+        const balanceBefore = balance.availableBalance;
+        balance.pendingBalance = this.round(balance.pendingBalance + plan.net);
+        balance.totalRevenue = this.round(balance.totalRevenue + plan.gross);
+        balance.totalFees = this.round(balance.totalFees + plan.fee);
+        this.reevaluateDebtFlag(balance);
+        await balance.save({ session });
+        const common = { storeId: plan.storeId, sellerId: plan.sellerId, currency: plan.currency, referenceId: plan.orderId, referenceType: GIFT_CARD_REF_TYPE, balanceBefore, balanceAfter: balance.availableBalance };
+        await new this.txModel({
+          ...common, type: 'sale', amount: plan.gross, status: 'pending',
+          description: `Gift card payment — Order #${plan.orderId}`,
+          metadata: {
+            giftCard: true, giftCardCreditKey: plan.key, giftCardId: plan.giftCardId, checkoutId: plan.checkoutId,
+            platformFee: plan.fee, processingFee: 0, netAmount: plan.net, clearingDays: plan.clearingDays,
+            feeRate: plan.feeRate, feeRateSource: plan.feeRateSource, paymentMethodType: 'gift_card',
+          },
+        }).save({ session });
+        if (plan.fee > 0) {
+          await new this.txModel({
+            ...common, type: 'fee', amount: -plan.fee, status: 'completed',
+            description: `Platform Fee (${(plan.feeRate * 100).toFixed(1)}%) on gift card payment — Order #${plan.orderId}`,
+            metadata: { giftCard: true, giftCardCreditOf: plan.key, platformFee: plan.fee, processingFee: 0, feeRateSource: plan.feeRateSource, paymentMethodType: 'gift_card' },
+          }).save({ session });
+        }
+        return true;
+      });
+      if (!done) return { status: 'already' };
+      void this.activityLogService.log({
+        storeId: plan.storeId, category: 'finance', action: 'gift_card_credit',
+        description: `Gift card payment credited for order #${plan.orderId}: ${plan.currency} ${plan.gross} − fee ${plan.fee} = ${plan.net}`,
+        actorId: actor?.id ?? 'system', actorRole: actor?.role ?? 'system', targetId: plan.orderId, targetType: 'order',
+      })?.catch?.(() => undefined);
+      return { status: 'credited', gross: plan.gross, fee: plan.fee, net: plan.net, currency: plan.currency };
+    } catch (e: any) {
+      // A duplicate-key error means a concurrent call already credited it.
+      if (e?.code === 11000) return { status: 'already' };
+      const msg = e?.message ?? String(e);
+      this.logger.error(`Gift card credit failed for order ${order?._id} / store ${so?.storeId}: ${msg}`);
+      await this.activityLogService.log({
+        storeId: so?.storeId ?? 'platform', category: 'finance', action: 'gift_card_credit_failed',
+        description: `Gift card credit for order #${order?._id} failed and is listed under Accounting > Gift card settlements: ${msg}`,
+        actorId: 'system', actorRole: 'system', targetId: String(order?._id ?? ''), targetType: 'order', isSecurityAlert: true,
+      }).catch(() => undefined);
+      return { status: 'failed', reason: msg };
+    }
+  }
+
+  /**
+   * The buyer got `restored` (card currency) back on the card for this order after the seller was credited for it:
+   * take back the same share of the credit (gross minus the returned fee). Idempotent per refKey. Nothing to do when
+   * the gift card part was never credited (a later credit only counts what is still on the card's books).
+   */
+  async reverseGiftCardCredit(args: { storeId: string; orderId: string; restored: number; currency: string; refKey: string; fxSnapshots?: any[] }) {
+    const { storeId, orderId, refKey } = args;
+    const credit: any = await this.txModel.findOne({ storeId, referenceType: GIFT_CARD_REF_TYPE, referenceId: orderId, type: 'sale', 'metadata.giftCard': true }).lean();
+    if (!credit) return { reversed: 0 };
+    const restored = this.convertAmount(args.restored, args.currency || credit.currency, credit.currency, args.fxSnapshots);
+    const key = giftCardReversalKey(orderId, storeId, refKey);
+    try {
+      const out = await this.withTransaction(async (session) => {
+        if (await this.txModel.exists({ 'metadata.giftCardReversalKey': key }).session(session)) return null;
+        const prior: any[] = await this.txModel.find({ storeId, referenceType: GIFT_CARD_REF_TYPE, referenceId: orderId, type: 'refund', 'metadata.giftCard': true }, null, { session }).lean();
+        const already = prior.reduce((s, t) => s + Number(t.metadata?.grossReversed ?? 0), 0);
+        const part = reversalPortion({ gross: Number(credit.amount), fee: Number(credit.metadata?.platformFee ?? 0) }, already, restored);
+        if (!(part.gross > 0)) return null;
+        const balance = await this.getOrCreateBalance(storeId, credit.sellerId, credit.currency, session);
+        const balanceBefore = balance.availableBalance;
+        // Same order as recordRefund: available first, the rest from pending (may go negative = debt).
+        if (balance.availableBalance >= part.net) balance.availableBalance = this.round(balance.availableBalance - part.net);
+        else {
+          const fromAvailable = Math.max(0, balance.availableBalance);
+          balance.availableBalance = this.round(balance.availableBalance - fromAvailable);
+          balance.pendingBalance = this.round(balance.pendingBalance - (part.net - fromAvailable));
+        }
+        balance.totalRefunds = this.round(balance.totalRefunds + part.gross);
+        balance.totalFees = this.round(balance.totalFees - part.fee);
+        this.reevaluateDebtFlag(balance, `Gift card refund on order #${orderId} exceeded the seller's held balance`);
+        await balance.save({ session });
+        await new this.txModel({
+          storeId, sellerId: credit.sellerId, currency: credit.currency, type: 'refund', amount: -part.net,
+          balanceBefore, balanceAfter: balance.availableBalance, status: 'completed',
+          description: `Gift card part refunded to the buyer's card — Order #${orderId}${part.fee > 0 ? ` (fee ${part.fee} returned)` : ''}`,
+          referenceId: orderId, referenceType: GIFT_CARD_REF_TYPE,
+          metadata: { giftCard: true, giftCardReversalKey: key, grossReversed: part.gross, feeReturned: part.fee, feeRateSource: credit.metadata?.feeRateSource ?? null, refKey, checkoutId: credit.metadata?.checkoutId ?? null },
+        }).save({ session });
+        return part;
+      });
+      return { reversed: out?.net ?? 0 };
+    } catch (e: any) {
+      if (e?.code === 11000) return { reversed: 0 };
+      throw e;
+    }
+  }
+
+  /**
+   * Admin "Gift card settlements": completed packages paid partly or fully with a PAID gift card whose gift card part
+   * was never credited (orders from before automatic crediting, or a credit that failed). Read-only.
+   */
+  async giftCardSettlementCandidates(opts: { since: Date; limit?: number }) {
+    const limit = clampInt(opts.limit, 2000, 1, 5000);
+    const orders: any[] = await this.db.repositories.orderModel
+      .find({ giftCardCode: { $ne: null }, giftCardDiscountTotal: { $gt: 0 }, createdAt: { $gte: opts.since }, isDelete: { $ne: true } })
+      .select('orderNumber checkoutId currency fxSnapshots paymentType giftCardCode sellerOrders createdAt')
+      .sort({ createdAt: 1 }).limit(limit + 1).lean();
+    const truncated = orders.length > limit;
+    const rows: any[] = [];
+    const credited = new Set(
+      ((await this.txModel.find({ referenceType: GIFT_CARD_REF_TYPE, type: 'sale', 'metadata.giftCard': true, referenceId: { $in: orders.map((o) => String(o._id)) } }).select('metadata.giftCardCreditKey').lean()) as any[])
+        .map((t) => t.metadata?.giftCardCreditKey),
+    );
+    for (const o of orders.slice(0, limit)) {
+      for (const so of o.sellerOrders ?? []) {
+        if (so.status !== 'completed') continue; // credited when the package completes, like the sale itself
+        if (!(giftCardShareOfPackage(so) > 0)) continue;
+        if (credited.has(giftCardCreditKey(String(o._id), String(so.storeId)))) continue;
+        let plan: any;
+        try { plan = await this.giftCardCreditPlan(o, so); } catch (e: any) { plan = { skip: `cannot compute: ${e?.message ?? e}` }; }
+        if ('skip' in plan) continue;
+        rows.push({ orderId: String(o._id), orderNumber: o.orderNumber ?? null, storeId: plan.storeId, currency: plan.currency, gross: plan.gross, fee: plan.fee, net: plan.net, completedAt: so.deliveredAt ?? so.paidAt ?? o.createdAt });
+      }
+    }
+    const storeIds = [...new Set(rows.map((r) => r.storeId))];
+    const stores: any[] = storeIds.length ? await this.storeModel.find({ _id: { $in: storeIds } }).select('name').lean() : [];
+    const names = new Map(stores.map((s) => [String(s._id), s.name ?? null]));
+    const byStore = new Map<string, any>();
+    for (const r of rows) {
+      const k = `${r.storeId}:${r.currency}`;
+      const g = byStore.get(k) ?? { storeId: r.storeId, storeName: names.get(r.storeId) ?? null, currency: r.currency, packages: 0, gross: 0, fee: 0, net: 0 };
+      g.packages += 1; g.gross = this.round(g.gross + r.gross); g.fee = this.round(g.fee + r.fee); g.net = this.round(g.net + r.net);
+      byStore.set(k, g);
+      r.storeName = names.get(r.storeId) ?? null;
+    }
+    return { stores: [...byStore.values()].sort((a, b) => b.net - a.net), packages: rows, truncated };
+  }
+
+  /** Credits the listed past packages (all candidates, or only `storeIds`). Same idempotent credit as the automatic one. */
+  async applyGiftCardSettlements(opts: { since: Date; storeIds?: string[] | null; actorId: string; ip?: string; userAgent?: string }) {
+    const want = opts.storeIds?.length ? new Set(opts.storeIds.map(String)) : null;
+    const { packages } = await this.giftCardSettlementCandidates({ since: opts.since });
+    const orderIds = [...new Set(packages.filter((p) => !want || want.has(p.storeId)).map((p) => p.orderId))];
+    const orders: any[] = orderIds.length ? await this.db.repositories.orderModel.find({ _id: { $in: orderIds } }).lean() : [];
+    const byId = new Map(orders.map((o) => [String(o._id), o]));
+    const result = { credited: 0, already: 0, skipped: 0, failed: 0, byCurrency: {} as Record<string, number> };
+    for (const p of packages) {
+      if (want && !want.has(p.storeId)) continue;
+      const o = byId.get(p.orderId);
+      const so = o?.sellerOrders?.find((x: any) => String(x.storeId) === p.storeId);
+      if (!o || !so) { result.skipped++; continue; }
+      const r = await this.creditGiftCardForPackage(o, so, { id: opts.actorId, role: 'admin' });
+      if (r.status === 'credited') { result.credited++; result.byCurrency[r.currency!] = this.round((result.byCurrency[r.currency!] ?? 0) + (r.net ?? 0)); }
+      else result[r.status]++;
+    }
+    await this.activityLogService.log({
+      storeId: 'platform', category: 'accounting', action: 'gift_card_settlements_applied',
+      description: `Gift card settlements: ${result.credited} package(s) credited${want ? ` for ${want.size} store(s)` : ''} (${Object.entries(result.byCurrency).map(([c, n]) => `${c} ${n}`).join(', ') || 'nothing'}); ${result.already} already credited, ${result.skipped} skipped, ${result.failed} failed`,
+      actorId: opts.actorId, actorRole: 'admin', ip: opts.ip, userAgent: opts.userAgent,
+    }).catch(() => undefined);
+    return result;
   }
 
   private async alertCreditFailure(storeId: string, orderId: string, error: string, final: boolean) {

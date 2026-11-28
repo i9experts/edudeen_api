@@ -127,6 +127,12 @@ export class GiftCardLedgerService {
     };
   }
 
+  /** Gift card value spent at stores and not yet credited to the sellers (account 2420, PKR, credit-positive).
+   *  Credited redemptions bring it back to zero; what is left is the Gift card settlements backlog. */
+  async owedToSellersPkr(): Promise<number> {
+    return (await this.ledgerByCurrency(A.giftCardOwedSellers)).pkr;
+  }
+
   /** Per-currency books-vs-cards differences only (dashboard alert). */
   async giftCardMismatches() {
     const { rows, booksStart } = await this.cardRows();

@@ -1209,7 +1209,41 @@ export class PaymentService {
       // Item discounts are stored in the ORDER currency; the card is in its store's currency.
       const cardCurrency = sellerOrder.settlementCurrency ?? order.currency;
       const amount = this.exchangeRateService.convertWithSnapshots(share, order.currency, cardCurrency, (order.fxSnapshots as any) ?? []);
-      await this.giftCardsService.restoreBalance(sellerOrder.storeId, order.giftCardCode, amount, order.checkoutId, String(order._id), refKey);
+      const res = await this.giftCardsService.restoreBalance(
+        sellerOrder.storeId,
+        order.giftCardCode,
+        amount,
+        order.checkoutId,
+        String(order._id),
+        refKey,
+      );
+      // The seller may already have been credited for this gift card part: take the same share back.
+      if (res?.restored > 0 && typeof this.financeService?.reverseGiftCardCredit === 'function') {
+        await this.financeService
+          .reverseGiftCardCredit({
+            storeId: String(sellerOrder.storeId),
+            orderId: String(order._id),
+            restored: res.restored,
+            currency: cardCurrency,
+            refKey,
+            fxSnapshots: (order.fxSnapshots as any) ?? [],
+          })
+          .catch((e: any) =>
+            this.activityLogService
+              .log({
+                storeId: sellerOrder.storeId,
+                category: 'finance',
+                action: 'gift_card_credit_reversal_failed',
+                description: `Could not take back the seller's gift card credit for order ${order._id} (${refKey}): ${e?.message}`,
+                actorId: 'system',
+                actorRole: 'system',
+                isSecurityAlert: true,
+                targetId: String(order._id),
+                targetType: 'order',
+              })
+              .catch(() => undefined),
+          );
+      }
     } catch (err: any) {
       await this.activityLogService
         .log({

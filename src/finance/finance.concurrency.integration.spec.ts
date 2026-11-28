@@ -42,6 +42,20 @@ d('FinanceService — concurrency on a real replica set', () => {
   const settle = <T>(ps: Promise<T>[]) => Promise.allSettled(ps);
   const bal = async (storeId = 's1') => (await Balance.findOne({ storeId, currency: 'USD' }).lean()) as any;
 
+  it('creditGiftCardForPackage: 5 concurrent calls credit the paid gift card part exactly once', async () => {
+    const card = { _id: 'card-1', storeId: 's1', code: 'GIFT1', issuedBy: 'purchase', currency: 'USD' };
+    const repos = (service as any).db.repositories;
+    repos.giftCardModel = { findOne: () => ({ select: () => ({ lean: async () => card }) }) };
+    repos.giftCardTransactionModel = { find: () => ({ select: () => ({ lean: async () => [{ type: 'redeem', amount: -50 }] }) }) };
+    repos.storeModel = { findById: () => ({ select: () => ({ lean: async () => null }) }) };
+    (service as any).exchangeRateService = { convertWithSnapshots: (a: number) => a };
+    const order = { _id: 'order-gc', checkoutId: 'co-gc', currency: 'USD', paymentType: 'stripe', giftCardCode: 'GIFT1', fxSnapshots: [] };
+    const so = { storeId: 's1', sellerId: 'seller1', status: 'completed', settlementCurrency: 'USD', settlementAmount: 50, items: [{ type: 'physical', totalPrice: 50, quantity: 1, giftCardDiscountUSD: 50 }] };
+    await settle(Array.from({ length: 5 }, () => service.creditGiftCardForPackage(order, so)));
+    expect(await Tx.countDocuments({ storeId: 's1', type: 'sale', referenceId: 'order-gc', 'metadata.giftCard': true })).toBe(1);
+    expect((await bal()).pendingBalance).toBe(45); // 50 - 10% commission, once
+  });
+
   it('recordSale: 5 concurrent calls for one order credit the seller exactly once', async () => {
     await settle(Array.from({ length: 5 }, () => service.recordSale('s1', 'seller1', 'order-1', 100, 'Sale', 0, null, 'USD', 'cash_on_delivery', 'platform')));
     expect(await Tx.countDocuments({ storeId: 's1', type: 'sale', referenceId: 'order-1' })).toBe(1);

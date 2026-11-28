@@ -57,7 +57,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '2300', name: 'Salaries payable', type: 'liability', subtype: 'payable' },
   { code: '2400', name: 'Accrued expenses', type: 'liability', subtype: 'accrued' },
   { code: '2410', name: 'Gift cards outstanding', type: 'liability', subtype: 'other_liability', description: 'Unspent balance of gift cards buyers paid Edudeen for (store gift cards bought by card). Owed to the card holders until spent or expired.' },
-  { code: '2420', name: 'Gift card redemptions owed to sellers', type: 'liability', subtype: 'payable', description: 'Gift card value spent at a store: the store delivered the goods but its sale credit excludes the gift card part. Settle with the seller, then clear this account.' },
+  { code: '2420', name: 'Gift card redemptions owed to sellers', type: 'liability', subtype: 'payable', description: 'Gift card value spent at a store, until the store is credited for it (automatically when the package completes, or from Gift card settlements for older orders). Credited redemptions bring this back to zero.' },
   // Equity
   { code: '3000', name: "Owner's capital", type: 'equity', subtype: 'capital' },
   { code: '3100', name: 'Retained earnings', type: 'equity', subtype: 'retained_earnings' },

@@ -213,7 +213,12 @@ export class AccountingDashboardService {
     if (this.giftLedger) {
       try { giftCardMismatch = await this.giftLedger.giftCardMismatches(); } catch (err: any) { this.logger.warn(`Gift card reconciliation alert failed: ${err?.message}`); }
     }
-    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch };
+    // Gift card payments spent at stores and not yet credited to the sellers (Gift card settlements screen).
+    let giftCardUncreditedPkr = 0;
+    if (this.giftLedger) {
+      try { giftCardUncreditedPkr = await this.giftLedger.owedToSellersPkr(); } catch (err: any) { this.logger.warn(`Gift card owed-to-sellers alert failed: ${err?.message}`); }
+    }
+    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch, giftCardUncreditedPkr: giftCardUncreditedPkr > 1 ? giftCardUncreditedPkr : 0 };
   }
 
   // ── Finance pack ────────────────────────────────────────────────────────────

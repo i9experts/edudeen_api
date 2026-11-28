@@ -70,6 +70,14 @@ export function postSellerTx(tx: SellerTxInput, ctx: SellerTxContext = {}): Rule
 
   switch (tx.type) {
     case 'sale': {
+      // Paid gift card part of a package credited to the seller: it moves from "owed to sellers" (booked when the
+      // card was spent) to the seller's payable. No buyer money moves now, so no clearing account.
+      if (md.giftCard === true) {
+        return draft([
+          { accountCode: A.giftCardOwedSellers, debit: amt, party: store, storeId: tx.storeId, description: 'Gift card payment credited to the seller' },
+          { accountCode: A.sellerPayable, credit: amt, party: store, storeId: tx.storeId, description: 'Gift card payment' },
+        ]);
+      }
       // Cash kept by the seller: no money reached Edudeen; the commission is booked by the fee transaction.
       if (md.collectedBy === 'seller') return { skip: 'cash collected by seller (commission posted from the fee entry)' };
       const shipping = round2(Number(md.shippingCredit ?? 0));
@@ -106,6 +114,19 @@ export function postSellerTx(tx: SellerTxInput, ctx: SellerTxContext = {}): Rule
       ]);
     }
     case 'refund': {
+      // Gift card part put back on the buyer's card after the seller was credited: the seller gives back the net,
+      // Edudeen gives back the commission, and the whole gift card part returns to "owed to sellers" (the card
+      // restore itself moves it from there back to the card holder).
+      if (md.giftCard === true) {
+        const gross = round2(Number(md.grossReversed ?? 0));
+        const fee = round2(Number(md.feeReturned ?? 0));
+        if (!(gross > 0) || Math.abs(round2(gross - fee) - amt) > 0.01) return { skip: 'gift card reversal with inconsistent amounts' };
+        const managed = (md.feeRateSource ?? ctx.saleMeta?.feeRateSource) ? (md.feeRateSource ?? ctx.saleMeta?.feeRateSource) === 'managed_mou' : ctx.managementType === 'managed';
+        const lines: DraftLine[] = [{ accountCode: A.sellerPayable, debit: amt, party: store, storeId: tx.storeId, description: 'Gift card payment taken back (refund to the card)' }];
+        if (fee > 0) lines.push({ accountCode: managed ? A.commissionManaged : A.commissionSelf, debit: fee, storeId: tx.storeId, description: 'Commission returned on the gift card part' });
+        lines.push({ accountCode: A.giftCardOwedSellers, credit: gross, party: store, storeId: tx.storeId, description: 'Gift card part returned' });
+        return draft(lines);
+      }
       if (md.collectedBy === 'seller' || md.walletDebit === 0) return { skip: 'cash order refunded by the seller (wallet not debited)' };
       return draft([
         { accountCode: A.sellerPayable, debit: amt, party: store, storeId: tx.storeId, description: 'Refund charged to the seller' },

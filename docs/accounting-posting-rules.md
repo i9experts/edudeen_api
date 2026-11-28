@@ -265,10 +265,43 @@ the CPR in Payroll → Tax & EOBI payments (`src/statutory/`).
 | bought card expired with a balance (once per card, from the expiry date) | Dr 2410 / Cr **Gift card breakage (4400)** |
 | anything on a seller-issued card | skipped |
 
-**2420 is a finding, not a formality:** the store delivers goods paid by gift card but its sale credit excludes
-the gift card part, while Edudeen kept the card money. 2420 shows what each store is owed for that. To settle,
-credit the seller (an admin balance adjustment, which Phase A posts Dr Seller adjustments 5110 / Cr Seller
-payables) and move the amount with a manual journal Dr 2420 / Cr 5110.
+**Seller credit for the gift card part (automatic).** When a package completes (the same moment and call sites
+as its normal sale credit: `OrdersService` status change to completed, COD mark-paid per order and per package,
+manual bank-transfer approval), `FinanceService.creditGiftCardForPackage` credits the store the **paid** gift card
+part of that package, in its settlement currency:
+
+- **Amount:** the package lines' `giftCardDiscountUSD` (order currency, converted with the order's FX snapshots),
+  capped by what this checkout still has taken from the card at this store (redeemed − restored − what other
+  orders of the same checkout already hold as credit). Seller-issued cards never credit.
+- **Commission:** the store's normal rule or MOU rate, as if paid by card: commission on (sale + gift card part)
+  minus commission on the sale alone, so fixed per-item fees are never charged twice and a fully gift-card-paid
+  package pays its whole commission here. **No card processing fee** (nothing is charged at checkout).
+- **Seller ledger:** a `sale` row (`referenceType: 'gift_card'`, `metadata.giftCard`, status `pending`, cleared by
+  the normal clearing job after the order's rail clearing days) and a `fee` row. One credit per (order, store):
+  `metadata.giftCardCreditKey` has a unique index. Also credited on **Connect-settled** packages (the card money
+  sits with Edudeen, not on the seller's Connect account) and on fully gift-card-paid (`free`) packages.
+- **Reversal:** when a cancel / refund / return puts gift card value back on the card
+  (`PaymentService.restoreGiftCardForItems`) after the credit, `reverseGiftCardCredit` takes back the same share:
+  a `refund` row of the net, with the matching fee returned (`metadata.grossReversed`, `feeReturned`), at most
+  once per restore reference (`metadata.giftCardReversalKey`, unique) and never more than is still credited.
+- **Failures** never block the order: an alert (`gift_card_credit_failed`) is logged and the package appears on
+  **Accounting → Gift card settlements**.
+
+| Seller-ledger row | Journal |
+|---|---|
+| gift card `sale` credit | Dr **2420** / Cr Seller payables (2000), seller party. No clearing account: no buyer money moves now |
+| its `fee` | Dr Seller payables / Cr Marketplace commission (4000) or MOU commission (4010) by `feeRateSource` |
+| gift card `refund` (reversal) | Dr Seller payables (net) + Dr commission (fee returned) / Cr 2420 (gross part) |
+
+Over a card's life 2420 nets to zero for every credited redemption: redeem Cr 2420, credit Dr 2420, restore Dr
+2420, reversal Cr 2420. What stays on 2420 is gift card value spent but not yet credited (packages not completed,
+or orders from before automatic crediting).
+
+**Past orders (since 1 July 2026, before this went live): no automatic retro credit.** **Accounting → Gift card
+settlements** lists completed packages paid with a bought card whose gift card part was never credited, per store
+with gross / fee / net; an approver (`accounting.approve`, or the owner) credits all or selected stores with the
+same idempotent credit (activity log `gift_card_settlements_applied`). The finance dashboard shows the 2420
+balance as "gift card payments not yet credited to sellers".
 
 **Stripe:** the purchase receipt is booked from the card, so the Stripe sync skips it (section 9). Receipts the
 sync had already put in Suspense before this rule: **Stripe settlements → Gift card receipts in Suspense** (Check is a dry run
@@ -283,7 +316,7 @@ actually settled stays in Stripe clearing (same as marketplace sales).
   opening balance (the books should hold, per bought card, its balance now minus its balance on 1 July 2026). Any
   difference shows here and on the finance dashboard. Cards bought **before 1 July 2026** show a suggested
   opening balance: enter it on 2410 in the opening balances. Also: aging by purchase date, what each store is
-  owed (2420), seller-issued cards (information), and the unspent cards with masked codes.
+  still owed for gift card value not yet credited (2420), seller-issued cards (information), and the unspent cards with masked codes.
 - **Loyalty points:** points and active reward vouchers per store with an estimated value (best active
   fixed-discount reward). Information only: store-funded, never in Edudeen's books.
 
@@ -309,8 +342,8 @@ a reconciliation difference); disabled cards still count as owed to the holder u
   credited to the seller's balance today, as on the seller ledger.
 - **Gift cards bought before 1 July 2026:** their balance at that day must be entered on 2410 in the opening
   balances (the gift card report suggests the amount).
-- **Gift card value owed to stores (2420):** booked automatically, but settling it with the seller is manual
-  (section 12).
+- **Gift card credits for packages completed before automatic crediting** are not credited by themselves: an
+  approver credits them from Accounting → Gift card settlements (section 12).
 - **Recurring add-on renewals:** only the first add-on charge has a record. Renewals charged later
   have none.
 - **Stripe-billed Premium memberships** (`source: 'stripe'`): no payment rows exist to post from.

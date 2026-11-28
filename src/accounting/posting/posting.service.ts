@@ -230,7 +230,7 @@ export class PostingService {
     switch (source) {
       case 'seller_tx': {
         const key = `${d.storeId}:${d.referenceId}`;
-        const order = d.referenceType === 'order' ? ctx.orders.get(String(d.referenceId)) : undefined;
+        const order = d.referenceType === 'order' || d.referenceType === 'gift_card' ? ctx.orders.get(String(d.referenceId)) : undefined;
         const sib = ctx.siblings.get(key);
         return postSellerTx(
           { ...d, _id: String(d._id) },
@@ -272,7 +272,7 @@ export class PostingService {
       for (const s of stores) ctx.stores.set(String(s._id), { name: s.name ?? null, managementType: s.managementType ?? null });
     }
     if (source === 'seller_tx') {
-      const orderIds = [...new Set(docs.filter((d) => d.referenceType === 'order' && d.referenceId).map((d) => String(d.referenceId)))];
+      const orderIds = [...new Set(docs.filter((d) => (d.referenceType === 'order' || d.referenceType === 'gift_card') && d.referenceId).map((d) => String(d.referenceId)))];
       if (orderIds.length) {
         const sibs: any[] = await r.transactionModel.find({ referenceType: 'order', referenceId: { $in: orderIds }, type: { $in: ['sale', 'fee'] } }).select('storeId referenceId type metadata').lean();
         for (const t of sibs) {

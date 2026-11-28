@@ -1028,6 +1028,8 @@ export class OrdersService {
           fxSnapshots: (order.fxSnapshots as any) ?? [],
         });
       }
+      // Paid gift card part of the package (also on Connect-settled / fully gift-card-paid packages). Never throws.
+      await this.financeService.creditGiftCardForPackage?.(order, so);
 
       this.awardLoyaltyPoints(
         so.storeId,
@@ -1173,6 +1175,8 @@ export class OrdersService {
     // comment in the status-transition branch above).
     let creditStatus: 'credited' | 'pending' = 'credited';
     for (const so of order.sellerOrders) {
+      // Paid gift card part of the package (also on Connect-settled packages). Never throws.
+      await this.financeService.creditGiftCardForPackage?.(order, so);
       if (so.settledViaConnect) continue;
       const platformSponsoredUSD = so.platformSponsoredDiscountUSD ?? 0;
       const sponsoredCampaignId =
@@ -1290,6 +1294,8 @@ export class OrdersService {
       });
       if (credit?.creditStatus === 'pending') creditStatus = 'pending';
     }
+    // Paid gift card part of the package (also on Connect-settled packages). Never throws.
+    await this.financeService.creditGiftCardForPackage?.(order, so);
     this.awardLoyaltyPoints(so.storeId, order.userId, orderId, so.subtotal).catch(() => {});
 
     // Roll the packages up into the order: paid once every live package is paid, otherwise partially paid.
