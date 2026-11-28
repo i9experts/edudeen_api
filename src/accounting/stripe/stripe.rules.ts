@@ -19,7 +19,8 @@ export function toMajor(minor: number | null | undefined, currency: string): num
   return ZERO_DECIMAL.has(currency.toUpperCase()) ? n : round2(n / 100);
 }
 
-export type ChargeClass = 'marketplace' | 'plan_invoice' | 'addon' | 'connect' | 'promotion' | 'gift_card' | 'unmatched';
+/** `gift_card`: a gift card purchase whose card exists (booked from the card); `gift_card_unissued`: paid, but no card was created. */
+export type ChargeClass = 'marketplace' | 'plan_invoice' | 'addon' | 'connect' | 'promotion' | 'gift_card' | 'gift_card_unissued' | 'unmatched';
 
 export interface ChargeFacts {
   chargeId: string | null;
@@ -34,6 +35,8 @@ export interface KnownPayments {
   addonCharges: Set<string>;
   /** Marketplace PaymentIntent id -> settled through the seller's own Stripe account (Connect)? */
   marketplacePIs: Map<string, { connect: boolean }>;
+  /** PaymentIntents of gift card purchases that issued a card (GiftCardTransaction 'issue'.checkoutId). */
+  giftCardPIs?: Set<string>;
 }
 
 /**
@@ -47,10 +50,11 @@ export function classifyCharge(f: ChargeFacts, known: KnownPayments): ChargeClas
   if (f.paymentIntentId) {
     const mp = known.marketplacePIs.get(f.paymentIntentId);
     if (mp) return mp.connect ? 'connect' : 'marketplace';
+    if (known.giftCardPIs?.has(f.paymentIntentId)) return 'gift_card';
   }
   const md = f.metadata ?? {};
   if (md.promotionRequestId) return 'promotion';
-  if (md.purpose === 'gift_card_purchase') return 'gift_card';
+  if (md.purpose === 'gift_card_purchase') return 'gift_card_unissued';
   if (md.checkoutId) return 'marketplace';
   return 'unmatched';
 }
@@ -79,6 +83,7 @@ const SKIP_GROSS: Record<string, string> = {
   marketplace: 'marketplace sale: booked from the seller ledger when the order completes',
   plan_invoice: 'platform plan invoice: booked from the invoice',
   addon: 'add-on purchase: booked from the purchase',
+  gift_card: 'gift card sale: booked from the gift card (Gift cards outstanding)',
 };
 
 export function postBalanceTxn(t: BtxInput, ctx: BtxContext): RuleResult {
@@ -112,14 +117,15 @@ export function postBalanceTxn(t: BtxInput, ctx: BtxContext): RuleResult {
         return draft('Connect card payment', lines);
       }
       if (cls === 'promotion') return vsClearing('promoted placement paid by card', A.promotionIncome);
-      if (cls === 'gift_card') return vsClearing('gift card sold', A.suspense, 'Gift card sale: no automatic rule — reclassify (e.g. to a gift card liability)');
+      if (cls === 'gift_card_unissued') return vsClearing('gift card paid, no card issued', A.suspense, 'Gift card purchase paid but no gift card was created — issue the card or refund the buyer, then reclassify');
       return vsClearing('card payment not matched to any Edudeen record', A.suspense, 'Unmatched card receipt — find what it was for and reclassify');
     }
     case 'refund':
     case 'payment_refund':
     case 'payment_failure_refund': {
       const cls = t.classification ?? 'unmatched';
-      if (SKIP_GROSS[cls]) return { skip: `refund of a ${SKIP_GROSS[cls]}` };
+      // Gift card purchases have no refund flow of their own, so a card refund is never "already booked".
+      if (SKIP_GROSS[cls] && cls !== 'gift_card') return { skip: `refund of a ${SKIP_GROSS[cls]}` };
       if (cls === 'connect') {
         // Split like the original charge: seller share back out of in-transit, the fee share out of commission.
         const ratio = t.chargeAmount && t.chargeAmount > 0 ? Math.min(1, Math.max(0, Number(t.applicationFee ?? 0) / t.chargeAmount)) : 0;
@@ -131,7 +137,10 @@ export function postBalanceTxn(t: BtxInput, ctx: BtxContext): RuleResult {
         return draft('Connect refund', lines);
       }
       if (cls === 'promotion') return vsClearing('promoted placement refunded', A.promotionIncome);
-      return vsClearing(cls === 'gift_card' ? 'gift card refunded' : 'refund of an unmatched card payment', A.suspense, 'Refund with no automatic rule — reclassify');
+      if (cls === 'gift_card' || cls === 'gift_card_unissued') {
+        return vsClearing('gift card purchase refunded', A.suspense, 'Gift card refunded by card: disable the card if it still has a balance, then reclassify against Gift cards outstanding (2410)');
+      }
+      return vsClearing('refund of an unmatched card payment', A.suspense, 'Refund with no automatic rule — reclassify');
     }
     case 'refund_failure':
       // A refund the books already paid out (via the seller ledger) bounced: the buyer is still owed it.

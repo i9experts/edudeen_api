@@ -44,6 +44,7 @@ import {
 } from './schemas/accounting.schemas';
 import { AccountingService } from './accounting.service';
 import { ReportsService } from './reports.service';
+import { GiftCardLedgerService } from './gift-cards/gift-card-ledger.service';
 import { PostingService } from './posting/posting.service';
 import { AccountingController } from './accounting.controller';
 import { AccountingJobs } from './accounting.jobs';
@@ -100,6 +101,7 @@ import {
   providers: [
     AccountingService,
     ReportsService,
+    GiftCardLedgerService,
     PostingService,
     AccountingDashboardService,
     AccountingJobs,

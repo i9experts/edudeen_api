@@ -379,4 +379,4 @@ export class ReportsService {
   }
 }
 
-export const REPORT_NAMES = ['trial-balance', 'profit-loss', 'balance-sheet', 'general-ledger', 'party-ledger', 'aging', 'payouts', 'subscribers'] as const;
+export const REPORT_NAMES = ['trial-balance', 'profit-loss', 'balance-sheet', 'general-ledger', 'party-ledger', 'aging', 'payouts', 'subscribers', 'gift-cards', 'loyalty'] as const;

@@ -5,6 +5,7 @@ import { Model } from 'mongoose';
 import archiver from 'archiver';
 import { CodRemittanceService } from './cod/cod-remittance.service';
 import { StripeSettlementService } from './stripe/stripe-settlement.service';
+import { GiftCardLedgerService } from './gift-cards/gift-card-ledger.service';
 import { PassThrough } from 'node:stream';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
@@ -54,6 +55,7 @@ export class AccountingDashboardService {
     @InjectModel(StatutoryPayment.name) private readonly statutory: Model<StatutoryPayment>,
     @Optional() private readonly cod?: CodRemittanceService,
     @Optional() private readonly stripe?: StripeSettlementService,
+    @Optional() private readonly giftLedger?: GiftCardLedgerService,
   ) {}
 
   // ── Dashboard ───────────────────────────────────────────────────────────────
@@ -206,7 +208,12 @@ export class AccountingDashboardService {
       bucket.count++;
       bucket.amount = round2(bucket.amount + paymentTotals(st.amount, st.payments ?? []).remaining);
     }
-    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory };
+    // Gift cards: the books (2410) disagree with the cards themselves in some currency.
+    let giftCardMismatch: { currency: string; difference: number }[] = [];
+    if (this.giftLedger) {
+      try { giftCardMismatch = await this.giftLedger.giftCardMismatches(); } catch (err: any) { this.logger.warn(`Gift card reconciliation alert failed: ${err?.message}`); }
+    }
+    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch };
   }
 
   // ── Finance pack ────────────────────────────────────────────────────────────

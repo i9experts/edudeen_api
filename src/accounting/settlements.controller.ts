@@ -80,6 +80,21 @@ export class SettlementsController {
     return { success: true, data: await this.stripe.status() };
   }
 
+  /** Gift card receipts the sync put in Suspense before gift cards had a rule: dry run unless `apply` is true. */
+  @Post('stripe/repair-gift-cards')
+  async repairGiftCards(@Req() req: any, @Body() body: { apply?: unknown }) {
+    const actor = this.actor(req);
+    const apply = body?.apply === true;
+    const data = await this.stripe.repairGiftCardReceipts(actor, apply);
+    if (apply) {
+      void this.activity.log({
+        category: 'accounting', action: 'stripe_gift_card_repair', description: `Gift card receipts repaired: ${data.reversed} Suspense entries reversed, ${data.unissued} without a card`,
+        actorId: actor.id, actorRole: 'admin', targetType: 'accounting', ip: actor.ip, userAgent: actor.userAgent,
+      }).catch(() => undefined);
+    }
+    return { success: true, data };
+  }
+
   // ── COD remittances ─────────────────────────────────────────────────────────
   /** Reads a courier statement (CSV or .xlsx) and returns the columns found and the parcel lines. Saves nothing. */
   @Post('cod-remittances/preview')

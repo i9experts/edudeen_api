@@ -6,7 +6,7 @@ import { DatabaseService } from '../../database/databaseservice';
 import { RedisService } from '../../redis/redis.service';
 import { BASE_CURRENCY, BOOKS_START, POSTING_ACCOUNTS as A } from '../accounting.constants';
 import { parseDay, round2 } from '../accounting.util';
-import { AccountingService } from '../accounting.service';
+import { AccountingService, type AcctActor } from '../accounting.service';
 import { FxResolver } from '../posting/posting.service';
 import { convertDraftLines, type PostingDraft } from '../posting/posting.rules';
 import { AcctPostingState, AcctSettings, JournalEntry } from '../schemas/accounting.schemas';
@@ -185,16 +185,18 @@ export class StripeSettlementService {
 
     const allCharges = [...new Set(chargeLike.map((x) => x.chargeId).filter(Boolean))] as string[];
     const pis = [...new Set(chargeLike.map((x) => x.paymentIntentId).filter(Boolean))] as string[];
-    const [plan, attempts, addons, txs] = await Promise.all([
+    const [plan, attempts, addons, txs, giftIssues] = await Promise.all([
       allCharges.length ? r.platformPlanInvoiceModel.find({ providerChargeId: { $in: allCharges } }).select('providerChargeId').lean() : [],
       allCharges.length ? r.platformPlanPaymentAttemptModel.find({ providerChargeId: { $in: allCharges } }).select('providerChargeId').lean() : [],
       allCharges.length ? r.platformAddonPurchaseModel.find({ providerChargeId: { $in: allCharges } }).select('providerChargeId').lean() : [],
       pis.length ? r.paymentTransactionModel.find({ stripePaymentIntentId: { $in: pis } }).select('stripePaymentIntentId settledViaConnect').lean() : [],
+      pis.length ? r.giftCardTransactionModel.find({ type: 'issue', checkoutId: { $in: pis } }).select('checkoutId').lean() : [],
     ]);
     const known: KnownPayments = {
       planCharges: new Set([...(plan as any[]), ...(attempts as any[])].map((p) => String(p.providerChargeId))),
       addonCharges: new Set((addons as any[]).map((a) => String(a.providerChargeId))),
       marketplacePIs: new Map((txs as any[]).map((t) => [String(t.stripePaymentIntentId), { connect: !!t.settledViaConnect }])),
+      giftCardPIs: new Set((giftIssues as any[]).map((g) => String(g.checkoutId))),
     };
 
     let lookups = 0;
@@ -280,6 +282,67 @@ export class StripeSettlementService {
     return s?.stripePayoutBankAccount || A.bank;
   }
 
+  // ── Repair: gift card receipts posted to Suspense before gift cards were booked ────────────────────────────
+  /**
+   * Before gift cards had their own posting rule, every gift card purchase receipt from Stripe was posted
+   * Dr Stripe clearing / Cr Suspense. The gift card source now books the same receipt (Dr Stripe clearing /
+   * Cr Gift cards outstanding), so those Suspense entries would count it twice. Dry run by default; `apply`
+   * reverses each such entry (on its own date when that month is open, else today) and marks the row as booked
+   * by the gift card. Receipts with no gift card behind them stay in Suspense, re-labelled "no card issued".
+   */
+  async repairGiftCardReceipts(actor: AcctActor, apply: boolean) {
+    const rows: any[] = await this.rows.find({ classification: 'gift_card', type: { $in: ['charge', 'payment'] } }).lean();
+    const pis = [...new Set(rows.map((x) => x.paymentIntentId).filter(Boolean).map(String))];
+    const issued = new Set(
+      ((pis.length ? await this.db.repositories.giftCardTransactionModel.find({ type: 'issue', checkoutId: { $in: pis } }).select('checkoutId').lean() : []) as any[])
+        .map((g) => String(g.checkoutId)),
+    );
+    const plan = {
+      reverse: [] as { btxId: string; journalId: string; currency: string; amount: number }[],
+      relabel: [] as { btxId: string; status: string }[],
+      unissued: [] as { btxId: string; journalId: string | null }[],
+    };
+    for (const x of rows) {
+      const hasCard = !!x.paymentIntentId && issued.has(String(x.paymentIntentId));
+      if (!hasCard) plan.unissued.push({ btxId: x.btxId, journalId: x.journalId ?? null });
+      else if (x.status === 'posted' && x.journalId) plan.reverse.push({ btxId: x.btxId, journalId: String(x.journalId), currency: x.currency, amount: Math.abs(Number(x.amount) || 0) });
+      else plan.relabel.push({ btxId: x.btxId, status: x.status });
+    }
+    const summary = {
+      apply, toReverse: plan.reverse.length, unissued: plan.unissued.length, relabelOnly: plan.relabel.length,
+      byCurrency: Object.entries(plan.reverse.reduce<Record<string, number>>((m, r) => ({ ...m, [r.currency]: round2((m[r.currency] ?? 0) + r.amount) }), {}))
+        .map(([currency, amount]) => ({ currency, amount })),
+      reversed: 0, errors: [] as { btxId: string; error: string }[],
+    };
+    if (!apply) return summary;
+
+    for (const r of plan.reverse) {
+      try {
+        const j: any = await this.journals.findById(r.journalId).select('date reversedBy number').lean();
+        if (j && !j.reversedBy) {
+          const memo = `Reversal: gift card receipt is booked from the gift card (Gift cards outstanding), not Suspense — ${j.number}`;
+          let entry: any;
+          try { entry = await this.ledger.reverse(actor, r.journalId, new Date(j.date).toISOString().slice(0, 10), memo); }
+          catch (e: any) {
+            if (!/closed/i.test(String(e?.message))) throw e;
+            entry = await this.ledger.reverse(actor, r.journalId, null, memo);
+          }
+          summary.reversed += entry ? 1 : 0;
+        }
+        await this.rows.updateOne({ btxId: r.btxId }, { $set: { status: 'skipped', reason: 'gift card sale: booked from the gift card (earlier Suspense entry reversed)' } });
+      } catch (e: any) {
+        summary.errors.push({ btxId: r.btxId, error: String(e?.message ?? e).slice(0, 200) });
+      }
+    }
+    for (const r of plan.relabel) {
+      await this.rows.updateOne({ btxId: r.btxId, status: { $ne: 'posted' } }, { $set: { status: 'pending', reason: null } });
+    }
+    if (plan.unissued.length) {
+      await this.rows.updateMany({ btxId: { $in: plan.unissued.map((u) => u.btxId) } }, { $set: { classification: 'gift_card_unissued' } });
+    }
+    return summary;
+  }
+
   // ── Screens ─────────────────────────────────────────────────────────────────
   async status() {
     const [st, byStatus, byClass, payouts, feeJournals] = await Promise.all([
@@ -354,7 +417,7 @@ export class StripeSettlementService {
       const stripe = s ? round2(s.available + s.pending) : null;
       return { currency: c, books, booksPkr: round2(l?.pkr ?? 0), stripeAvailable: s?.available ?? null, stripePending: s?.pending ?? null, stripe, difference: stripe == null ? null : round2(stripe - books) };
     });
-    const review = await this.rows.find({ $or: [{ status: { $in: ['error', 'pending'] } }, { classification: { $in: ['unmatched', 'gift_card'] } }, { status: 'posted', type: { $in: ['adjustment'] } }] })
+    const review = await this.rows.find({ $or: [{ status: { $in: ['error', 'pending'] } }, { classification: { $in: ['unmatched', 'gift_card_unissued'] } }, { status: 'posted', type: { $in: ['adjustment'] } }] })
       .sort({ created: -1 }).limit(100).lean();
     const suspense = await this.journals.aggregate<{ _id: null; pkr: number }>([
       { $match: { status: 'posted', 'source.type': 'stripe_btx' } }, { $unwind: '$lines' }, { $match: { 'lines.accountCode': A.suspense } },

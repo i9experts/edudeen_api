@@ -13,6 +13,7 @@ import { BOOKS_START } from './accounting.constants';
 import { parseDay } from './accounting.util';
 import { EXPORT_FORMATS, exportTable, type ExportFormat } from './export.util';
 import { AccountingDashboardService } from './dashboard.service';
+import { GiftCardLedgerService } from './gift-cards/gift-card-ledger.service';
 import {
   BackfillDto, CreateAccountDto, CreateAssetDto, CreateJournalDto, DisposeAssetDto, ReasonDto, ReverseDto, UpdateAccountDto, UpdateAssetDto,
   UpdateJournalDto, VendorDto,
@@ -35,6 +36,7 @@ export class AccountingController {
     private readonly reports: ReportsService,
     private readonly posting: PostingService,
     private readonly dash: AccountingDashboardService,
+    private readonly giftLedger: GiftCardLedgerService,
   ) {}
 
   private actor(req: any): AcctActor {
@@ -199,7 +201,9 @@ export class AccountingController {
                 : name === 'aging' ? await this.reports.aging(q)
                   : name === 'payouts' ? await this.reports.payouts(q)
                     : name === 'subscribers' ? await this.reports.subscribers()
-                      : null;
+                      : name === 'gift-cards' ? await this.giftLedger.giftCards()
+                        : name === 'loyalty' ? await this.giftLedger.loyalty()
+                          : null;
     if (data === null) throw new BadRequestException(`Unknown report. Use one of: ${REPORT_NAMES.join(', ')}`);
     return { success: true, data };
   }
@@ -207,7 +211,7 @@ export class AccountingController {
   @Get('reports/:name/export')
   async exportReport(@Param('name') name: string, @Query() q: Record<string, string>, @Res() res: Response) {
     const format = (EXPORT_FORMATS as readonly string[]).includes(q.format) ? (q.format as ExportFormat) : 'csv';
-    const table = await this.reports.table(name, q);
+    const table = name === 'gift-cards' || name === 'loyalty' ? await this.giftLedger.table(name) : await this.reports.table(name, q);
     const { body, contentType, ext } = await exportTable(table, format);
     const file = `${name}-${new Date().toISOString().slice(0, 10)}.${ext}`;
     res.setHeader('Content-Type', contentType);

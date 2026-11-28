@@ -152,7 +152,9 @@ are marked `skipped` with the reason. Matching uses our own records: the Payment
 | Connect `refund` | Dr 2030 (seller share) + Dr commission (fee share, pro rata) / Cr Stripe clearing |
 | `application_fee` / `_refund` | skipped when it belongs to a destination charge already split above; otherwise commission vs clearing |
 | `charge` with PaymentIntent metadata `promotionRequestId` | Dr clearing / Cr Promoted placements (4120); refunds reverse |
-| gift card purchase (`purpose: gift_card_purchase`) | Dr clearing / Cr **Suspense (1990)**: needs a manual reclassification (no gift card liability rule yet) |
+| gift card purchase whose card was issued (PaymentIntent = the card's `issue` movement) | **skipped**: booked from the gift card (section 12) |
+| gift card purchase paid but **no card issued** (`purpose: gift_card_purchase`, no `issue` movement) | Dr clearing / Cr **Suspense (1990)**: issue the card or refund the buyer, then reclassify |
+| refund of a gift card purchase | Dr Suspense / Cr clearing: disable the card if it still has a balance, then reclassify against 2410 |
 | any other card payment we can't match | Dr clearing / Cr **Suspense (1990)** |
 | `adjustment` with reporting category `dispute` | Dr Chargebacks & dispute losses (5130) / Cr clearing; `dispute_reversal` the reverse |
 | `stripe_fee`, `stripe_fx_fee`, `tax_fee` | Dr Payment gateway fees (5000) / Cr clearing |
@@ -177,8 +179,8 @@ off unless `STRIPE_CONNECT_DIRECT_CHARGES=true`.
 **Reconciliation** (same screen) compares the Stripe clearing balance per original currency with
 Stripe's available + pending balance. Expected differences: card payments for orders not yet
 completed (Stripe has the money; the sale posts when the order completes), FX rounding between the
-sale date and the payout date, and items waiting in Suspense. The screen lists errors, unmatched and
-gift-card receipts, and adjustments to review.
+sale date and the payout date, and items waiting in Suspense. The screen lists errors, unmatched
+receipts, gift card payments with no card issued, and adjustments to review.
 
 ### 10. COD remittances (`cod_remittance`)
 
@@ -238,6 +240,56 @@ the CPR in Payroll → Tax & EOBI payments (`src/statutory/`).
 - **No party on these lines:** payroll accrues the liabilities as one total per run, so a per-employee party
   on the payment would unbalance the employee ledgers. The statement keeps the per-person detail.
 
+### 12. Gift cards (`gift_card_tx`, `gift_card_breakage`) and loyalty points
+
+**Who issues and who funds (from the code, `src/gift-cards`, `src/loyalty`, `src/checkout`, `src/payment`):**
+
+- A gift card belongs to **one store** and is spent only there, in the store's currency.
+- **Bought** cards (`issuedBy: 'purchase'`): the buyer pays by card through a PaymentIntent on **Edudeen's own
+  Stripe account** (no Connect transfer), so Edudeen holds the money. No seller ledger entry is written.
+- **Seller-issued** cards (`issuedBy: 'manual'`): free goodwill credit, no money anywhere.
+- **Spending a card at checkout** works like a store discount: the item prices drop by the card amount, and the
+  store's sale credit (`settlementAmount`) is the price **after** the card. The buyer's card payment and the
+  seller-ledger `sale` therefore already exclude the gift card part, so the Phase A sale rule (clearing = what
+  the payment rail received) is right and **no earlier journal needs repair**.
+- **Loyalty points and reward vouchers** are per store: a reward voucher is a store coupon that lowers the
+  store's own sale credit. No money passes through Edudeen, so nothing is posted.
+
+**Journals** (source = the gift card movement or the card; card currency; dated the movement / expiry day):
+
+| Event | Journal |
+|---|---|
+| bought card issued (`issue`) | Dr Stripe clearing (1100) / Cr **Gift cards outstanding (2410)**, buyer (customer) party |
+| card spent at checkout (`redeem`, the amount actually taken) | Dr 2410 / Cr **Gift card redemptions owed to sellers (2420)**, seller party |
+| balance put back after a cancel / refund / return (`refund`) | Dr 2420 / Cr 2410 |
+| bought card expired with a balance (once per card, from the expiry date) | Dr 2410 / Cr **Gift card breakage (4400)** |
+| anything on a seller-issued card | skipped |
+
+**2420 is a finding, not a formality:** the store delivers goods paid by gift card but its sale credit excludes
+the gift card part, while Edudeen kept the card money. 2420 shows what each store is owed for that. To settle,
+credit the seller (an admin balance adjustment, which Phase A posts Dr Seller adjustments 5110 / Cr Seller
+payables) and move the amount with a manual journal Dr 2420 / Cr 5110.
+
+**Stripe:** the purchase receipt is booked from the card, so the Stripe sync skips it (section 9). Receipts the
+sync had already put in Suspense before this rule: **Stripe settlements → Gift card receipts in Suspense** (Check is a dry run
+first, approver only) reverses each such Suspense entry; payments with no card behind them stay in Suspense.
+
+**FX:** a card in PKR bought with a USD charge books clearing at the card value; the difference to the USD
+actually settled stays in Stripe clearing (same as marketplace sales).
+
+**Reports (Accounting → Reports):**
+
+- **Gift card liability:** per currency, what the cards say is unspent vs what 2410 holds apart from the
+  opening balance (the books should hold, per bought card, its balance now minus its balance on 1 July 2026). Any
+  difference shows here and on the finance dashboard. Cards bought **before 1 July 2026** show a suggested
+  opening balance: enter it on 2410 in the opening balances. Also: aging by purchase date, what each store is
+  owed (2420), seller-issued cards (information), and the unspent cards with masked codes.
+- **Loyalty points:** points and active reward vouchers per store with an estimated value (best active
+  fixed-discount reward). Information only: store-funded, never in Edudeen's books.
+
+**Edge cases:** a balance put back on a card after its breakage was booked re-opens 2410 for that card (shows as
+a reconciliation difference); disabled cards still count as owed to the holder until refunded or expired.
+
 ## Year-end close
 
 - **No closing entries.** Reports compute the year end:
@@ -251,12 +303,14 @@ the CPR in Payroll → Tax & EOBI payments (`src/statutory/`).
 
 - **Other gateways' settlements** (Payment gateway clearing 1120). Stripe and couriers are automated
   (sections 9 and 10).
-- **Suspense (1990)** must be reviewed: unmatched card receipts, gift card sales, unknown COD parcels
-  and statement differences land there for a manual reclassification.
+- **Suspense (1990)** must be reviewed: unmatched card receipts, gift card payments with no card issued,
+  gift card refunds, unknown COD parcels and statement differences land there for a manual reclassification.
 - **Shipping income when Edudeen ships** (`fulfillmentMode = platform`). The shipping is still
   credited to the seller's balance today, as on the seller ledger.
-- **Gift cards and loyalty points:** no liability is booked for issued but unredeemed value (gift
-  card card payments go to Suspense, section 9).
+- **Gift cards bought before 1 July 2026:** their balance at that day must be entered on 2410 in the opening
+  balances (the gift card report suggests the amount).
+- **Gift card value owed to stores (2420):** booked automatically, but settling it with the seller is manual
+  (section 12).
 - **Recurring add-on renewals:** only the first add-on charge has a record. Renewals charged later
   have none.
 - **Stripe-billed Premium memberships** (`source: 'stripe'`): no payment rows exist to post from.

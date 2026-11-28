@@ -10,12 +10,15 @@ import { parseDay } from '../accounting.util';
 import { AccountingService } from '../accounting.service';
 import { AcctPostingState, AcctSourceMark, JournalEntry } from '../schemas/accounting.schemas';
 import {
-  convertDraftLines, postAddon, postPayoutCompleted, postPlanInvoice, postPlanRefund, postPremiumPayment, postSellerTx,
-  type PostingDraft, type RuleResult,
+  convertDraftLines, postAddon, postGiftCardBreakage, postGiftCardTx, postPayoutCompleted, postPlanInvoice, postPlanRefund, postPremiumPayment, postSellerTx,
+  type GiftCardInput, type PostingDraft, type RuleResult,
 } from './posting.rules';
 
 /** Auto-posted source kinds the runner scans, in this order. */
-export const RUNNER_SOURCES = ['seller_tx', 'payout_completed', 'platform_plan_invoice', 'platform_plan_refund', 'addon_purchase', 'premium_payment'] as const;
+export const RUNNER_SOURCES = [
+  'seller_tx', 'payout_completed', 'platform_plan_invoice', 'platform_plan_refund', 'addon_purchase', 'premium_payment',
+  'gift_card_tx', 'gift_card_breakage',
+] as const;
 export type RunnerSource = (typeof RUNNER_SOURCES)[number];
 
 const BATCH = 500;
@@ -123,20 +126,18 @@ export class PostingService {
     await this.retryErrors(source, fx, stats);
     const since = await this.watermark(source, from);
     const booksStart = parseDay(BOOKS_START)!;
-    const r = this.db.repositories;
-    const field = source === 'seller_tx' || source === 'addon_purchase' ? 'createdAt' : 'updatedAt';
-    const model: Model<any> =
-      source === 'seller_tx' ? r.transactionModel
-        : source === 'payout_completed' ? r.payoutModel
-          : source === 'addon_purchase' ? r.platformAddonPurchaseModel
-            : source === 'premium_payment' ? this.premiumPayments
-              : r.platformPlanInvoiceModel;
+    // Immutable rows by createdAt; rows that change later by updatedAt; card expiry by its expiry date.
+    const field = source === 'seller_tx' || source === 'addon_purchase' || source === 'gift_card_tx' ? 'createdAt'
+      : source === 'gift_card_breakage' ? 'expiresAt' : 'updatedAt';
+    const model = this.modelFor(source);
     const filter: Record<string, any> = { [field]: { $gte: since } };
     if (source === 'payout_completed') filter.status = 'completed';
     if (source === 'platform_plan_invoice') { filter.status = { $in: ['paid', 'refunded', 'partially_refunded'] }; filter.paidAt = { $gte: booksStart }; }
     if (source === 'platform_plan_refund') { filter.refundedAmountUSD = { $gt: 0 }; filter.refundedAt = { $gte: booksStart }; }
     if (source === 'premium_payment') { filter.status = 'approved'; filter.reviewedAt = { $gte: booksStart }; }
-    if (source === 'seller_tx' || source === 'addon_purchase') filter.createdAt = { $gte: since > booksStart ? since : booksStart };
+    if (source === 'seller_tx' || source === 'addon_purchase' || source === 'gift_card_tx') filter.createdAt = { $gte: since > booksStart ? since : booksStart };
+    // Breakage: bought cards whose expiry date has passed (the watermark walks the expiry dates up to now).
+    if (source === 'gift_card_breakage') { filter.issuedBy = 'purchase'; filter.isDelete = { $ne: true }; filter.expiresAt = { $gte: since > booksStart ? since : booksStart, $lte: new Date() }; }
 
     let cursorFrom = since;
     let seen = 0;
@@ -158,13 +159,22 @@ export class PostingService {
   private async retryErrors(source: RunnerSource, fx: FxResolver, stats: RunStats) {
     const errs = await this.marks.find({ sourceType: source, status: 'error', attempts: { $lt: 50 } }).limit(200).lean();
     if (!errs.length) return;
-    const r = this.db.repositories;
     const ids = errs.map((e) => e.sourceId.split(':')[0]);
-    const model: Model<any> =
-      source === 'seller_tx' ? r.transactionModel : source === 'payout_completed' ? r.payoutModel : source === 'addon_purchase' ? r.platformAddonPurchaseModel
-        : source === 'premium_payment' ? this.premiumPayments : r.platformPlanInvoiceModel;
-    const docs = await model.find({ _id: { $in: ids } }).lean();
+    const docs = await this.modelFor(source).find({ _id: { $in: ids } }).lean();
     await this.processBatch(source, docs, fx, stats);
+  }
+
+  private modelFor(source: RunnerSource): Model<any> {
+    const r = this.db.repositories;
+    switch (source) {
+      case 'seller_tx': return r.transactionModel;
+      case 'payout_completed': return r.payoutModel;
+      case 'addon_purchase': return r.platformAddonPurchaseModel;
+      case 'premium_payment': return this.premiumPayments;
+      case 'gift_card_tx': return r.giftCardTransactionModel;
+      case 'gift_card_breakage': return r.giftCardModel;
+      default: return r.platformPlanInvoiceModel;
+    }
   }
 
   // ── One batch ───────────────────────────────────────────────────────────────
@@ -236,12 +246,26 @@ export class PostingService {
       case 'platform_plan_refund': return postPlanRefund({ ...d, _id: String(d._id) }, ctx.refundsPosted.get(String(d._id)) ?? 0, storeName(d.storeId));
       case 'addon_purchase': return postAddon({ ...d, _id: String(d._id) }, storeName(d.storeId));
       case 'premium_payment': return postPremiumPayment({ ...d, _id: String(d._id) }, ctx.users.get(String(d.userId)) ?? null);
+      case 'gift_card_tx': {
+        const card = ctx.giftCards.get(String(d.giftCardId)) ?? null;
+        return postGiftCardTx(
+          { ...d, _id: String(d._id) },
+          {
+            card, storeName: storeName(d.storeId), holder: holderOf(card, ctx),
+            orderNumber: d.orderId ? ctx.orders.get(String(d.orderId))?.orderNumber ?? null : null,
+          },
+        );
+      }
+      case 'gift_card_breakage': {
+        const card = toGiftCardInput(d);
+        return postGiftCardBreakage(card, { storeName: storeName(d.storeId), holder: holderOf(card, ctx) });
+      }
     }
   }
 
   private async loadContext(source: RunnerSource, docs: any[]): Promise<Ctx> {
     const r = this.db.repositories;
-    const ctx: Ctx = { stores: new Map(), siblings: new Map(), orders: new Map(), users: new Map(), refundsPosted: new Map() };
+    const ctx: Ctx = { stores: new Map(), siblings: new Map(), orders: new Map(), users: new Map(), refundsPosted: new Map(), giftCards: new Map() };
     const storeIds = [...new Set(docs.map((d) => d.storeId).filter(Boolean).map(String))];
     if (storeIds.length) {
       const stores: any[] = await r.storeModel.find({ _id: { $in: storeIds } }).select('name managementType').lean();
@@ -263,9 +287,19 @@ export class PostingService {
         for (const o of orders) ctx.orders.set(String(o._id), { orderNumber: o.orderNumber ?? null, userId: o.userId ? String(o.userId) : null });
       }
     }
+    if (source === 'gift_card_tx' || source === 'gift_card_breakage') {
+      const cards: any[] = source === 'gift_card_breakage'
+        ? docs
+        : await r.giftCardModel.find({ _id: { $in: [...new Set(docs.map((d) => String(d.giftCardId)))].filter((id) => /^[a-f0-9]{24}$/i.test(id)) } }).lean();
+      for (const c of cards) ctx.giftCards.set(String(c._id), toGiftCardInput(c));
+      const orderIds = [...new Set(docs.map((d) => d.orderId).filter(Boolean).map(String))].filter((id) => /^[a-f0-9]{24}$/i.test(id));
+      const orders: any[] = orderIds.length ? await r.orderModel.find({ _id: { $in: orderIds } }).select('orderNumber userId').lean() : [];
+      for (const o of orders) ctx.orders.set(String(o._id), { orderNumber: o.orderNumber ?? null, userId: o.userId ? String(o.userId) : null });
+    }
     const userIds = [
       ...[...ctx.orders.values()].map((o) => o.userId),
       ...(source === 'premium_payment' ? docs.map((d) => String(d.userId)) : []),
+      ...[...ctx.giftCards.values()].map((c) => c.purchaserUserId),
     ].filter((x): x is string => !!x && /^[a-f0-9]{24}$/i.test(x));
     if (userIds.length) {
       const users: any[] = await r.userModel.find({ _id: { $in: [...new Set(userIds)] } }).select('name email').lean();
@@ -307,10 +341,25 @@ export class PostingService {
   }
 }
 
+/** Lean gift card document -> the fields the posting rules read. */
+function toGiftCardInput(c: any): GiftCardInput {
+  return {
+    _id: String(c._id), storeId: String(c.storeId), code: c.code, currency: c.currency, initialValue: Number(c.initialValue) || 0,
+    balance: Number(c.balance) || 0, issuedBy: c.issuedBy === 'purchase' ? 'purchase' : 'manual',
+    purchaserUserId: c.purchaserUserId ? String(c.purchaserUserId) : null, expiresAt: c.expiresAt ?? null, createdAt: c.createdAt,
+  };
+}
+
+/** The buyer who paid for a card (the liability's party). */
+function holderOf(card: GiftCardInput | null, ctx: Ctx) {
+  return card?.purchaserUserId ? { id: card.purchaserUserId, name: ctx.users.get(card.purchaserUserId) ?? null } : null;
+}
+
 interface Ctx {
   stores: Map<string, { name: string | null; managementType: 'self' | 'managed' | null }>;
   siblings: Map<string, { saleMeta: Record<string, any> | null; paymentMethodType: string | null }>;
   orders: Map<string, { orderNumber: string | null; userId: string | null }>;
   users: Map<string, string | null>;
   refundsPosted: Map<string, number>;
+  giftCards: Map<string, GiftCardInput>;
 }

@@ -35,7 +35,9 @@ describe('Stripe settlement rules', () => {
     expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_c', destination: null }, known)).toBe('connect');
     expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: null, destination: 'acct_1' }, known)).toBe('connect');
     expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_z', destination: null, metadata: { promotionRequestId: 'p1' } }, known)).toBe('promotion');
-    expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_z', destination: null, metadata: { purpose: 'gift_card_purchase' } }, known)).toBe('gift_card');
+    // Gift card purchase: our own card record wins; paid but no card issued stays for review.
+    expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_gc', destination: null }, { ...known, giftCardPIs: new Set(['pi_gc']) })).toBe('gift_card');
+    expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_z', destination: null, metadata: { purpose: 'gift_card_purchase' } }, known)).toBe('gift_card_unissued');
     expect(classifyCharge({ chargeId: 'ch_x', paymentIntentId: 'pi_z', destination: null }, known)).toBe('unmatched');
   });
 
@@ -172,7 +174,7 @@ describe('Stripe settlement sync', () => {
     }) };
     const empty = { find: () => ({ select: () => ({ lean: async () => [] }) }) };
     const db: any = { repositories: {
-      platformPlanInvoiceModel: empty, platformPlanPaymentAttemptModel: empty, platformAddonPurchaseModel: empty,
+      platformPlanInvoiceModel: empty, platformPlanPaymentAttemptModel: empty, platformAddonPurchaseModel: empty, giftCardTransactionModel: empty,
       paymentTransactionModel: { find: () => ({ select: () => ({ lean: async () => [{ stripePaymentIntentId: 'pi_1', settledViaConnect: false }] }) }) },
       exchangeRateModel: { findOne: () => ({ sort: () => ({ lean: async () => ({ ratePerUSD: 280 }) }) }) },
     } };

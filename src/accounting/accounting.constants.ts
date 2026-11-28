@@ -56,6 +56,8 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '2240', name: 'Provident fund payable', type: 'liability', subtype: 'other_liability' },
   { code: '2300', name: 'Salaries payable', type: 'liability', subtype: 'payable' },
   { code: '2400', name: 'Accrued expenses', type: 'liability', subtype: 'accrued' },
+  { code: '2410', name: 'Gift cards outstanding', type: 'liability', subtype: 'other_liability', description: 'Unspent balance of gift cards buyers paid Edudeen for (store gift cards bought by card). Owed to the card holders until spent or expired.' },
+  { code: '2420', name: 'Gift card redemptions owed to sellers', type: 'liability', subtype: 'payable', description: 'Gift card value spent at a store: the store delivered the goods but its sale credit excludes the gift card part. Settle with the seller, then clear this account.' },
   // Equity
   { code: '3000', name: "Owner's capital", type: 'equity', subtype: 'capital' },
   { code: '3100', name: 'Retained earnings', type: 'equity', subtype: 'retained_earnings' },
@@ -70,6 +72,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '4120', name: 'Promoted placements', type: 'income', subtype: 'revenue', description: 'Sellers paying by card to promote listings.' },
   { code: '4200', name: 'Premium memberships', type: 'income', subtype: 'revenue' },
   { code: '4300', name: 'Shipping income', type: 'income', subtype: 'revenue' },
+  { code: '4400', name: 'Gift card breakage', type: 'income', subtype: 'other_income', description: 'Balance left on paid gift cards when they expire.' },
   { code: '4800', name: 'Other income', type: 'income', subtype: 'other_income' },
   { code: '4900', name: 'FX gain / loss', type: 'income', subtype: 'other_income' },
   // Expenses
@@ -119,6 +122,9 @@ export const POSTING_ACCOUNTS = {
   gatewayFees: '5000',
   courierExpense: '5010',
   chargebackLoss: '5130',
+  giftCardLiability: '2410',
+  giftCardOwedSellers: '2420',
+  giftCardBreakage: '4400',
   depreciationExpense: '6400',
   accumulatedDepreciation: '1590',
   openingEquity: '3900',
@@ -137,6 +143,7 @@ export const SOURCE_TYPES = [
   'seller_tx', 'payout_completed', 'platform_plan_invoice', 'platform_plan_refund', 'addon_purchase', 'premium_payment',
   'depreciation', 'asset_purchase', 'asset_disposal', 'opening_balance', 'reversal', 'payroll',
   'stripe_btx', 'stripe_fees', 'cod_remittance', 'statutory_payment',
+  'gift_card_tx', 'gift_card_breakage',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

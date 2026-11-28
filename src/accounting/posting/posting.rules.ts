@@ -265,6 +265,112 @@ export function postPremiumPayment(p: PremiumPaymentInput, userName?: string | n
   };
 }
 
+// ── Gift cards (store gift cards; see docs section 12) ──────────────────────────
+/**
+ * A store gift card is either BOUGHT by a buyer (paid by card on Edudeen's own Stripe account: Edudeen holds the
+ * money) or ISSUED by the seller for free (goodwill credit: no money anywhere, the seller just gives a discount).
+ * Only bought cards touch Edudeen's books.
+ */
+export interface GiftCardInput {
+  _id: string;
+  storeId: string;
+  code: string;
+  currency: string;
+  initialValue: number;
+  balance: number;
+  issuedBy: 'purchase' | 'manual';
+  purchaserUserId: string | null;
+  expiresAt: Date | null;
+  createdAt: Date;
+}
+export interface GiftCardTxInput {
+  _id: string;
+  storeId: string;
+  giftCardId: string;
+  type: 'issue' | 'redeem' | 'refund';
+  amount: number;
+  checkoutId: string | null;
+  orderId: string | null;
+  createdAt: Date;
+}
+export interface GiftCardContext {
+  card: GiftCardInput | null;
+  storeName?: string | null;
+  holder?: { id: string; name?: string | null } | null;
+  orderNumber?: string | null;
+}
+
+/** "GC4F2A-9KRT" -> "GC…9KRT": codes are bearer instruments, never write them out in full. */
+export const maskGiftCardCode = (code: string | null | undefined) => {
+  const c = String(code ?? '');
+  return c.length > 6 ? `${c.slice(0, 2)}…${c.slice(-4)}` : c ? '…' : '';
+};
+
+/**
+ * One gift card balance movement:
+ * - issue (bought): Dr Stripe clearing / Cr Gift cards outstanding (2410) — the buyer paid Edudeen.
+ * - redeem: Dr 2410 / Cr Gift card redemptions owed to sellers (2420) — the store delivered goods worth the card
+ *   value but its sale credit excludes it (the gift card works like a discount on the order).
+ * - refund (balance put back after a cancel / refund / return): the reverse of a redemption.
+ * - anything on a seller-issued card: skipped (no money involved).
+ */
+export function postGiftCardTx(tx: GiftCardTxInput, ctx: GiftCardContext): RuleResult {
+  const card = ctx.card;
+  if (!card) return { skip: 'gift card not found' };
+  if (card.issuedBy !== 'purchase') return { skip: 'store-issued gift card: no money received (store-funded discount)' };
+  const amt = round2(Math.abs(Number(tx.amount) || 0));
+  if (amt === 0) return { skip: 'zero amount' };
+  const holder = ctx.holder?.id ? { type: 'customer' as const, id: String(ctx.holder.id), name: ctx.holder.name ?? null } : null;
+  const seller = sellerParty(card.storeId, ctx.storeName);
+  const masked = maskGiftCardCode(card.code);
+  const ref = ctx.orderNumber ? `Order #${ctx.orderNumber}` : `Gift card ${masked}`;
+  const draft = (memo: string, lines: DraftLine[]): RuleResult => ({
+    post: { date: new Date(tx.createdAt), currency: (card.currency || 'USD').toUpperCase(), memo, ref, lines },
+  });
+  const store = ctx.storeName ? ` (${ctx.storeName})` : '';
+  switch (tx.type) {
+    case 'issue':
+      return draft(`Gift card ${masked} sold${store}`, [
+        { accountCode: A.stripeClearing, debit: amt, party: holder, storeId: card.storeId, description: 'Buyer paid for a gift card (card payment)' },
+        { accountCode: A.giftCardLiability, credit: amt, party: holder, storeId: card.storeId, description: 'Unspent gift card balance' },
+      ]);
+    case 'redeem':
+      return draft(`Gift card ${masked} spent${store}${ctx.orderNumber ? ` — Order #${ctx.orderNumber}` : ''}`, [
+        { accountCode: A.giftCardLiability, debit: amt, party: holder, storeId: card.storeId, description: 'Gift card balance spent' },
+        { accountCode: A.giftCardOwedSellers, credit: amt, party: seller, storeId: card.storeId, description: 'Goods paid by gift card; not in the store\'s sale credit' },
+      ]);
+    case 'refund':
+      return draft(`Gift card ${masked} balance restored${store}${ctx.orderNumber ? ` — Order #${ctx.orderNumber}` : ''}`, [
+        { accountCode: A.giftCardOwedSellers, debit: amt, party: seller, storeId: card.storeId, description: 'Items cancelled / refunded / returned' },
+        { accountCode: A.giftCardLiability, credit: amt, party: holder, storeId: card.storeId, description: 'Gift card balance put back' },
+      ]);
+    default:
+      return { skip: `unknown gift card movement "${String(tx.type)}"` };
+  }
+}
+
+/** A bought card that expired with money left: Dr 2410 / Cr Gift card breakage (4400), dated the expiry day. */
+export function postGiftCardBreakage(card: GiftCardInput, ctx: { storeName?: string | null; holder?: { id: string; name?: string | null } | null; now?: Date } = {}): RuleResult {
+  if (card.issuedBy !== 'purchase') return { skip: 'store-issued gift card: no money received' };
+  if (!card.expiresAt) return { skip: 'never expires' };
+  const now = ctx.now ?? new Date();
+  if (new Date(card.expiresAt) > now) return { skip: 'not expired yet' };
+  const amt = round2(Number(card.balance) || 0);
+  if (!(amt > 0)) return { skip: 'nothing left on the card when it expired' };
+  const holder = ctx.holder?.id ? { type: 'customer' as const, id: String(ctx.holder.id), name: ctx.holder.name ?? null } : null;
+  const masked = maskGiftCardCode(card.code);
+  return {
+    post: {
+      date: new Date(card.expiresAt), currency: (card.currency || 'USD').toUpperCase(),
+      memo: `Gift card ${masked} expired with ${amt} unspent${ctx.storeName ? ` (${ctx.storeName})` : ''}`, ref: `Gift card ${masked}`,
+      lines: [
+        { accountCode: A.giftCardLiability, debit: amt, party: holder, storeId: card.storeId, description: 'Expired gift card balance' },
+        { accountCode: A.giftCardBreakage, credit: amt, storeId: card.storeId, description: 'Gift card breakage' },
+      ],
+    },
+  };
+}
+
 // ── Currency conversion of a draft ──────────────────────────────────────────
 /**
  * Converts every line at one rate (base units per 1 source unit) and absorbs the paisa rounding gap on the

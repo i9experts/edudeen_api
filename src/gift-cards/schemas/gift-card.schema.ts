@@ -79,3 +79,5 @@ export const GiftCardSchema = SchemaFactory.createForClass(GiftCard);
 GiftCardSchema.index({ storeId: 1, code: 1 }, { unique: true });
 GiftCardSchema.index({ storeId: 1, status: 1 });
 GiftCardSchema.index({ purchaserUserId: 1 });
+// Accounting: bought cards by expiry date (breakage).
+GiftCardSchema.index({ issuedBy: 1, expiresAt: 1 });
