@@ -1,5 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import {
+  PICKUP_METHODS,
+  RIDER_STATUSES,
+  type PickupMethod,
+  type RiderStatus,
+} from '../rider.util';
+import {
   CANNOT_FULFIL_REASONS,
   DISPATCH_STATUSES,
   type CannotFulfilReason,
@@ -27,6 +33,18 @@ export class DispatchEvent {
   @Prop({ type: String, default: null }) note: string | null;
 }
 export const DispatchEventSchema = SchemaFactory.createForClass(DispatchEvent);
+
+/** One rider step (with an optional location snapshot from the rider's phone). */
+@Schema({ _id: false })
+export class RiderStep {
+  @Prop({ type: String, required: true }) status: string;
+  @Prop({ type: Date, default: () => new Date() }) at: Date;
+  @Prop({ type: Number, default: null }) lat: number | null;
+  @Prop({ type: Number, default: null }) lng: number | null;
+  @Prop({ type: String, default: null }) note: string | null;
+  @Prop({ type: String, default: null }) actorId: string | null;
+}
+export const RiderStepSchema = SchemaFactory.createForClass(RiderStep);
 
 /**
  * One physical package's way from "new order" to pickup. Kept out of the order document so the alarm, reminders
@@ -68,6 +86,37 @@ export class DispatchJob {
 
   @Prop({ type: [DispatchEventSchema], default: [] }) history: DispatchEvent[];
 
+  // ── Pickup (Phase 2): an Edudeen rider or a courier booking ────────────────
+  @Prop({ type: String, enum: [...PICKUP_METHODS, null], default: null })
+  pickupMethod: PickupMethod | null;
+  @Prop({ type: String, default: null, index: true }) riderId: string | null;
+  @Prop({ type: String, default: null }) riderName: string | null;
+  @Prop({ type: String, default: null }) riderPhone: string | null;
+  @Prop({ type: String, default: null }) riderVehicle: string | null;
+  @Prop({ type: String, enum: [...RIDER_STATUSES, null], default: null })
+  riderStatus: RiderStatus | null;
+  /** Where the rider collects the parcel (snapshot at assignment: seller KYC address, seller profile, or city). */
+  @Prop({ type: String, default: null }) pickupAddress: string | null;
+  @Prop({ type: Date, default: null }) riderAssignedAt: Date | null;
+  @Prop({ type: [RiderStepSchema], default: [] }) riderSteps: RiderStep[];
+  /** 4 digits the seller reads out to the rider at pickup. Never sent to the rider app. */
+  @Prop({ type: String, default: null }) pickupCode: string | null;
+  @Prop({ type: String, default: null }) pickupProofUrl: string | null;
+  @Prop({ type: String, default: null }) deliveryPhotoUrl: string | null;
+  @Prop({ type: String, default: null }) deliverySignatureUrl: string | null;
+  @Prop({ type: String, default: null }) recipientName: string | null;
+  @Prop({ type: Date, default: null }) deliveredAt: Date | null;
+  /** Cash on delivery the rider must collect (order currency) and what they reported collecting. */
+  @Prop({ type: Number, default: 0 }) codDue: number;
+  @Prop({ type: Number, default: null }) codCollected: number | null;
+  @Prop({ type: String, default: null }) failedReason: string | null;
+  /** Courier pickup: what was booked. */
+  @Prop({ type: Object, default: null }) courier: {
+    courier: string;
+    trackingNumber: string;
+    bookedAt: Date;
+  } | null;
+
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -75,6 +124,7 @@ export const DispatchJobSchema = SchemaFactory.createForClass(DispatchJob);
 DispatchJobSchema.index({ orderId: 1, sellerOrderId: 1 }, { unique: true });
 DispatchJobSchema.index({ status: 1, createdAt: 1 });
 DispatchJobSchema.index({ storeId: 1, status: 1, createdAt: -1 });
+DispatchJobSchema.index({ riderId: 1, riderStatus: 1, updatedAt: -1 });
 
 /** Single settings document (escalation minutes). */
 @Schema({ timestamps: true, collection: 'dispatch_settings' })

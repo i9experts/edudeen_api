@@ -9,6 +9,23 @@ import {
   StoreAssignmentSchema,
 } from '../managed-stores/schemas/store-assignment.schema';
 import { StaffRole, StaffRoleSchema } from '../staff/staff.schemas';
+import { StaffModule } from '../staff/staff.module';
+import { OrdersModule } from '../orders/orders.module';
+import { CouriersModule } from '../couriers/couriers.module';
+import { AdminOrdersModule } from '../admin-orders/admin-orders.module';
+import { AccountingModule } from '../accounting/accounting.module';
+import {
+  RiderProfile,
+  RiderProfileSchema,
+  RiderWalletEntry,
+  RiderWalletEntrySchema,
+} from './schemas/rider.schemas';
+import { RidersService } from './riders.service';
+import {
+  AdminRidersController,
+  DispatchAssignController,
+  RiderAppController,
+} from './riders.controller';
 import {
   DispatchJob,
   DispatchJobSchema,
@@ -24,7 +41,10 @@ import {
 @Injectable()
 export class DispatchJobs {
   private readonly logger = new Logger(DispatchJobs.name);
-  constructor(private readonly dispatch: DispatchService) {}
+  constructor(
+    private readonly dispatch: DispatchService,
+    private readonly riders: RidersService,
+  ) {}
 
   /** Every minute: missed jobs, closed packages, reminders, escalations and late-ready alerts. */
   @Cron('*/1 * * * *')
@@ -44,6 +64,13 @@ export class DispatchJobs {
         `dispatch tick failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    try {
+      await this.riders.housekeeping();
+    } catch (err: unknown) {
+      this.logger.error(
+        `rider housekeeping failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 }
 
@@ -51,15 +78,28 @@ export class DispatchJobs {
   imports: [
     AuthModule,
     RedisModule,
+    StaffModule,
+    OrdersModule,
+    CouriersModule,
+    AdminOrdersModule,
+    AccountingModule,
     MongooseModule.forFeature([
       { name: DispatchJob.name, schema: DispatchJobSchema },
       { name: DispatchSettingsDoc.name, schema: DispatchSettingsSchema },
       { name: StoreAssignment.name, schema: StoreAssignmentSchema },
       { name: StaffRole.name, schema: StaffRoleSchema },
+      { name: RiderProfile.name, schema: RiderProfileSchema },
+      { name: RiderWalletEntry.name, schema: RiderWalletEntrySchema },
     ]),
   ],
-  controllers: [SellerDispatchController, AdminDispatchController],
-  providers: [DispatchService, DispatchJobs],
+  controllers: [
+    SellerDispatchController,
+    AdminDispatchController,
+    DispatchAssignController,
+    AdminRidersController,
+    RiderAppController,
+  ],
+  providers: [DispatchService, RidersService, DispatchJobs],
   exports: [DispatchService],
 })
 export class DispatchModule {}

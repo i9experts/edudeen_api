@@ -286,6 +286,8 @@ export class CodRemittanceService {
         if (collector !== 'platform') continue;
         const events = so.trackingEvents ?? [];
         if (events.length && events[events.length - 1]?.status === 'returned') continue;
+        // Edudeen's own riders clear COD through their cash wallet (rider_cod), not a courier remittance.
+        if (/^edudeen rider$/i.test(String(so.tracking?.carrier ?? ''))) continue;
         const delivered = so.deliveredAt ? new Date(so.deliveredAt) : new Date(o.updatedAt);
         if (delivered < since) continue;
         candidates.push({ o, so, tracking: normalizeTracking(so.shipment?.trackingNumber || so.tracking?.trackingNumber) });

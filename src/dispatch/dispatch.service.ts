@@ -20,6 +20,7 @@ import { actingStaffId } from '../common/acting-staff.context';
 import { StoreAssignment } from '../managed-stores/schemas/store-assignment.schema';
 import { StaffRole } from '../staff/staff.schemas';
 import { DispatchJob, DispatchSettingsDoc } from './schemas/dispatch.schemas';
+import { RIDER_ON_THE_ROAD } from './rider.util';
 import {
   CANNOT_FULFIL_REASONS,
   DEFAULT_SETTINGS,
@@ -575,8 +576,16 @@ export class DispatchService {
     } else if (view === 'waiting_pickup') {
       filter.status = 'ready';
       filter.fulfillmentMode = 'platform';
+    } else if (view === 'delivering') {
+      filter.pickupMethod = 'rider';
+      filter.riderStatus = { $in: RIDER_ON_THE_ROAD };
     } else if (view === 'problem') filter.status = 'cannot_fulfil';
-    else if (view !== 'all') filter.status = { $in: OPEN_STATUSES };
+    else if (view !== 'all')
+      // Open orders, plus parcels an Edudeen rider is still carrying ("On the way" column).
+      filter.$or = [
+        { status: { $in: OPEN_STATUSES } },
+        { pickupMethod: 'rider', riderStatus: { $in: RIDER_ON_THE_ROAD } },
+      ];
     if (q.storeId && OID.test(String(q.storeId)))
       filter.storeId = String(q.storeId);
 
@@ -597,7 +606,7 @@ export class DispatchService {
     }
     const limit = Math.min(Math.max(Number(q.limit) || 100, 1), 300);
     const page = Math.max(Number(q.page) || 1, 1);
-    const [rows, total, counts] = await Promise.all([
+    const [rows, total, counts, delivering] = await Promise.all([
       this.jobs
         .find(filter)
         .sort({ createdAt: 1 })
@@ -614,6 +623,11 @@ export class DispatchService {
         },
         { $group: { _id: '$status', n: { $sum: 1 } } },
       ]),
+      this.jobs.countDocuments({
+        pickupMethod: 'rider',
+        riderStatus: { $in: RIDER_ON_THE_ROAD },
+        ...(filter.storeId ? { storeId: filter.storeId } : {}),
+      }),
     ]);
     const storeIds = [...new Set((rows as any[]).map((r) => r.storeId))];
     const stores: any[] = storeIds.length
@@ -638,7 +652,10 @@ export class DispatchService {
       total,
       page,
       limit,
-      counts: Object.fromEntries(counts.map((c) => [c._id, c.n])),
+      counts: {
+        ...Object.fromEntries(counts.map((c) => [c._id, c.n])),
+        delivering,
+      },
       items: (rows as any[]).map((r) => {
         const st = storeById.get(r.storeId);
         const seller = st ? sellerById.get(String(st.sellerId)) : null;
@@ -946,6 +963,33 @@ export class DispatchService {
       escalatedAt: r.escalatedAt ?? null,
       lateAlertAt: r.lateAlertAt ?? null,
       history: (r.history ?? []).slice(-30),
+      // Phase 2: who collects it (an Edudeen rider or a courier) and the rider's progress.
+      pickupMethod: r.pickupMethod ?? null,
+      riderId: r.riderId ?? null,
+      riderName: r.riderName ?? null,
+      riderPhone: r.riderPhone ?? null,
+      riderVehicle: r.riderVehicle ?? null,
+      riderStatus: r.riderStatus ?? null,
+      riderAssignedAt: r.riderAssignedAt ?? null,
+      riderSteps: (r.riderSteps ?? []).map((x: any) => ({
+        status: x.status,
+        at: x.at,
+        lat: x.lat ?? null,
+        lng: x.lng ?? null,
+        note: x.note ?? null,
+      })),
+      // Shown to the seller and the team; the rider must get it from the seller at pickup.
+      pickupCode: r.pickupCode ?? null,
+      pickupAddress: r.pickupAddress ?? null,
+      courier: r.courier ?? null,
+      codDue: r.codDue ?? 0,
+      codCollected: r.codCollected ?? null,
+      deliveredAt: r.deliveredAt ?? null,
+      failedReason: r.failedReason ?? null,
+      recipientName: r.recipientName ?? null,
+      pickupProofUrl: r.pickupProofUrl ?? null,
+      deliveryPhotoUrl: r.deliveryPhotoUrl ?? null,
+      deliverySignatureUrl: r.deliverySignatureUrl ?? null,
     };
   }
 }

@@ -35,6 +35,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '1100', name: 'Stripe clearing', type: 'asset', subtype: 'clearing', description: 'Card payments received by Stripe, not yet paid out to the bank.' },
   { code: '1110', name: 'COD receivable from couriers', type: 'asset', subtype: 'receivable', description: 'Cash on delivery collected by couriers for Edudeen, not yet remitted.' },
   { code: '1120', name: 'Payment gateway clearing', type: 'asset', subtype: 'clearing', description: 'Other online payment rails awaiting settlement.' },
+  { code: '1130', name: 'Cash with riders', type: 'asset', subtype: 'cash', description: 'Cash held by Edudeen\'s own riders: COD collected from buyers, less cash paid to sellers at pickup and cash handed in at the office.' },
   { code: '1200', name: 'Accounts receivable', type: 'asset', subtype: 'receivable' },
   { code: '1300', name: 'Advances to staff', type: 'asset', subtype: 'receivable' },
   { code: '1400', name: 'Prepaid expenses', type: 'asset', subtype: 'other_current_asset' },
@@ -105,6 +106,10 @@ export const POSTING_ACCOUNTS = {
   bank: '1010',
   stripeClearing: '1100',
   codReceivable: '1110',
+  cashWithRiders: '1130',
+  staffAdvances: '1300',
+  otherIncome: '4800',
+  miscExpense: '6900',
   gatewayClearing: '1120',
   sellerPayable: '2000',
   payoutsInTransit: '2010',
@@ -149,6 +154,7 @@ export const SOURCE_TYPES = [
   'gift_card_tx', 'gift_card_breakage',
   'platform_shipping', 'platform_shipping_reversal', 'courier_invoice', 'courier_invoice_payment',
   'reclass_bank_transfer',
+  'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

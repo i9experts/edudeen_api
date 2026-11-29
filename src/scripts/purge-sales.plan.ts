@@ -8,6 +8,8 @@
 export const DELETE_ALL_COLLECTIONS = [
   'orders', 'checkouts', 'paymenttransactions', 'manualpaymentproofs', 'refundrequests', 'sale_credit_jobs',
   'payouts', 'taxreports', 'acct_cod_remittances', 'acct_cod_items', 'acct_courier_invoices', 'acct_courier_invoice_items',
+  // Dispatch (seller alerts, pickups, rider deliveries) and the rider cash wallet are all order activity.
+  'dispatch_jobs', 'rider_wallet_entries',
 ] as const;
 
 /** Collections the purge deletes some documents from, or updates in place. */
@@ -30,6 +32,7 @@ export const KEEP_COLLECTIONS = [
 export const SALE_SOURCES_ALL = [
   'payout_completed', 'platform_shipping', 'platform_shipping_reversal', 'cod_remittance', 'courier_invoice',
   'courier_invoice_payment', 'reclass_bank_transfer',
+  'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
 ] as const;
 
 /** Journal sources shared with kept records: only journals whose source id is a purged record go. */

@@ -28,6 +28,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'operations.view', label: 'See every store in Seller operations (listings, replies, orders, shipments)', group: 'Managed sellers' },
   { key: 'dispatch.view', label: 'See the Dispatch board (new orders, ready times, pickups) for every store', group: 'Orders' },
   { key: 'dispatch.manage', label: 'Act on the Dispatch board for every store, change alert times, and get escalation alerts', group: 'Orders' },
+  { key: 'riders.manage', label: 'Add riders, edit rider profiles, assign riders and record rider cash handovers', group: 'Orders' },
+  { key: 'rider.app', label: 'Use the Rider app: own pickup and delivery jobs and own cash wallet', group: 'Riders' },
   { key: 'moderation.view', label: 'View reports & flagged content', group: 'Moderation' },
   { key: 'moderation.manage', label: 'Resolve reports, remove reviews', group: 'Moderation' },
   { key: 'orders.view', label: 'View orders & refund requests', group: 'Orders' },
@@ -90,6 +92,8 @@ export const ROLE_TEMPLATES: { slug: string; name: string; description: string; 
     permissions: ['content.view', 'content.manage', 'seo.view', 'seo.manage', 'categories.manage', 'staff.view'] },
   { slug: 'dispatcher', name: 'Dispatcher', description: 'Watches the Dispatch board for every store, chases sellers who have not accepted orders and arranges pickups.',
     permissions: ['dispatch.view', 'dispatch.manage', 'orders.view', 'staff.view'] },
+  { slug: 'rider', name: 'Rider', description: 'Edudeen delivery rider: sees only their own pickup and delivery jobs and their cash wallet in the Rider app.',
+    permissions: ['rider.app'] },
   { slug: 'store_operator', name: 'Store Operator', description: 'Runs the managed stores assigned to them: listings, orders, shipping and customer messages, as the seller.',
     permissions: ['stores.operate', 'staff.view'] },
   { slug: 'analyst', name: 'Analyst (read-only)', description: 'Can look at everything except settings, but change nothing.',
@@ -148,6 +152,10 @@ const RULES: Rule[] = [
   // Dispatch board: any staff member reaches the controller, which allows dispatch.view/manage (every store) or
   // stores.operate (their assigned stores) and answers 403 to everyone else.
   { re: /^\/api\/admin\/dispatch(\/|$)/i, read: null, write: null },
+  // Rider app: a rider's own jobs, availability and cash wallet (the service only ever returns the caller's own).
+  { re: /^\/api\/admin\/rider(\/|$)/i, read: 'rider.app', write: 'rider.app' },
+  // Riders admin: list/assign for dispatch.view|manage or riders.manage; handover approval needs an approver (checked in the controller).
+  { re: /^\/api\/admin\/riders(\/|$)/i, read: null, write: null },
   { re: /^\/api\/admin\/managed-stores(\/|$)/i, read: 'managed.manage', write: 'managed.manage' },
   { re: /^\/api\/admin\/marketplace(\/|$)/i, read: 'marketplace.view', write: 'marketplace.manage' },
   { re: /^\/api\/admin\/moderation(\/|$)/i, read: 'moderation.view', write: 'moderation.manage' },

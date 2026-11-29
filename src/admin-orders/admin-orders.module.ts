@@ -19,5 +19,7 @@ import { OrderEvent, OrderEventSchema } from './schemas/order-event.schema';
   ],
   controllers: [AdminOrdersController],
   providers: [AdminOrdersService, AdminCreateOrderService, AdminOrderActionsService],
+  // Dispatch records a rider's failed delivery through the same action.
+  exports: [AdminOrderActionsService],
 })
 export class AdminOrdersModule {}

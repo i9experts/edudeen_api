@@ -101,3 +101,32 @@ The installed app has shortcuts (long-press the icon) to **Seller orders** and *
   on" for that.
 - **iPhone:** web push needs iOS 16.4+ and the app added to the home screen.
 - Escalation to the account manager after 10 minutes covers the cases where the seller doesn't hear it.
+
+## Riders and couriers (Phase 2)
+
+**Adding a rider.** Admin → Riders → Add rider (needs `riders.manage`). This creates a team account with the fixed
+**Rider** role (only `rider.app`) and a rider profile (phone, CNIC stored encrypted, vehicle, city/zone). The rider
+gets the usual team invite email, sets a password, and signs in on the team sign-in page: a rider-only account is
+sent straight to **/rider** (the Rider app; "Add to home screen" installs it) and can never open the admin panel.
+
+**Assigning a pickup.** On the Dispatch board, an Edudeen-shipped order that the seller has accepted shows
+**Assign pickup**: choose a rider (same city, available, fewest open jobs first; each shows their open jobs) or a
+courier (TCS / Leopards / PostEx, booked through the same courier integration the seller's "Book courier" uses).
+The rider gets an urgent push and their phone rings in the Rider app until they accept. A rider can be removed or
+replaced (with a reason, which the rider sees) until they have the parcel; a booked courier cannot be swapped here.
+
+**Rider steps.** Accept (or decline with a reason: the job goes back to the board and the team is alerted) → going
+to the seller → at the seller → **picked up** (the 4-digit pickup code the seller sees on their Orders page, or a
+photo of the parcel; this marks the package *shipped* with carrier "Edudeen rider") → out for delivery →
+**delivered** (who received it and/or a photo, optional signature, and the cash taken for COD; this marks the package
+*delivered*, and a matching COD amount marks it paid) or **could not deliver** (recorded with the admin
+failed-delivery action; retry or return to the seller). Every step keeps a timestamp and, when the phone allows,
+a location (shown as a Maps link on the board). Buyers see the steps on their order page with the rider's first
+name only. A cancelled order is taken off the rider's list by the minute job.
+
+**Cash.** Each rider has a cash wallet (Riders page and the Cash tab of the Rider app). COD collected adds to it;
+cash handed in at the office and adjustments (cash short / over) are recorded by dispatch staff and approved by
+someone else with `accounting.approve`. Postings: `docs/accounting-posting-rules.md` section 14.
+
+**Not covered yet:** the test-sales purge script does not clear `dispatch_jobs`, `rider_wallet_entries` or the
+`rider_*` journals. Delivery photos use the public upload (unguessable link), like other order images.

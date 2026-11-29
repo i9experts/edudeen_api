@@ -390,6 +390,29 @@ courier cost recorded.
 - `clearingAccountFor` maps `bank_transfer` / `manual` but not the order value `manual_bank_transfer`, so bank-transfer
   sales (and their shipping) land in Payment gateway clearing (1120) rather than Bank (1010).
 
+### 14. Rider cash wallet (`rider_cod`, `rider_seller_payment`, `rider_handover`, `rider_adjustment`)
+
+Edudeen's own riders (Dispatch → Riders) carry cash. **Cash with riders (1130)** is the control account, with the
+rider (staff account id, party type `employee`) as the party, so each rider's ledger shows what they hold. One wallet
+row (`rider_wallet_entries`) posts one journal; the source id is the wallet row's id.
+
+| Wallet movement | When | Journal |
+|---|---|---|
+| `cod_collected` | at once, when the rider marks a COD parcel delivered and enters the cash taken | Dr Cash with riders (1130, rider) / Cr COD receivable (1110, **customer party**) — the sale journal (section 1) debited 1110 for COD orders, so this clears the buyer's parcel the same way a courier remittance does (section 10) |
+| `seller_payment` (Phase 3: paying the seller in cash at pickup) | at once | Dr Seller payables (2000, seller) / Cr Cash with riders |
+| `handover` | prepared by dispatch / riders staff, **approved by someone else** (owner exempt) with `accounting.approve` | Dr the bank / cash account chosen (default 1010) / Cr Cash with riders |
+| `adjustment` cash short | prepared, then approved by someone else | Dr the account chosen (default Advances to staff 1300, rider party) / Cr Cash with riders |
+| `adjustment` cash over | prepared, then approved by someone else | Dr Cash with riders / Cr the account chosen (default Other income 4800) |
+
+- Amounts in another currency post at the FX rate of the entry date (Currency, above).
+- A handover cannot exceed what the rider holds minus handovers already waiting.
+- Approval posts first: if the books refuse (closed month, missing account) the handover stays pending with the reason.
+- A COD collection whose journal fails is kept with its error and retried by the minute job.
+- When the cash collected matches the COD due (within Rs 1) the package is marked paid through the normal
+  "Mark paid" path; a short collection alerts the dispatch team and the order stays unpaid until someone checks.
+- Rider-delivered parcels (carrier "Edudeen rider") are left out of **Outstanding COD** (section 10): they are
+  cleared by `rider_cod`, not a courier remittance.
+
 ## Year-end close
 
 - **No closing entries.** Reports compute the year end:
