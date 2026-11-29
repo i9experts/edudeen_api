@@ -19,6 +19,7 @@ import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { DispatchService } from './dispatch.service';
 import { dispatchScope } from './dispatch.controller';
 import { RidersService, type RiderActor } from './riders.service';
+import { PickupSettlementsService } from './pickup-settlements.service';
 
 const actorOf = (req: any): RiderActor => ({
   id: String(req.user.userId),
@@ -41,6 +42,7 @@ export class DispatchAssignController {
   constructor(
     private readonly dispatch: DispatchService,
     private readonly riders: RidersService,
+    private readonly settlements: PickupSettlementsService,
   ) {}
 
   private async writable(req: any, jobId: string) {
@@ -74,10 +76,28 @@ export class DispatchAssignController {
     @Body() body: Record<string, unknown>,
   ) {
     const job = await this.writable(req, jobId);
-    return {
-      success: true,
-      data: await this.riders.assign(actorOf(req), job, body ?? {}),
-    };
+    const actor = actorOf(req);
+    // How the seller is paid for the goods (Phase 3) is validated first, so a refused choice (e.g. over the credit
+    // limit without a reason) never leaves a half-made assignment; it is saved once the pickup is assigned.
+    const plan = await this.settlements.planForAssign(
+      actor,
+      job,
+      body ?? {},
+      body?.method === 'courier' ? 'courier' : 'rider',
+    );
+    const data = await this.riders.assign(actor, job, body ?? {});
+    const sellerPayment = await this.settlements.applyPlan(actor, jobId, plan);
+    return { success: true, data: { ...(data as object), sellerPayment } };
+  }
+
+  /** Seller payment breakdown for the assign dialog: share (sale − MOU commission), default method, credit status. */
+  @Get(':jobId/seller-payment')
+  async sellerPayment(
+    @Req() req: any,
+    @Param('jobId', ParseObjectIdPipe) jobId: string,
+  ) {
+    const job = await this.writable(req, jobId);
+    return { success: true, data: await this.settlements.preview(job) };
   }
 
   @Post(':jobId/unassign')
@@ -225,7 +245,10 @@ export class AdminRidersController {
 @Roles('admin')
 @Controller('api/admin/rider')
 export class RiderAppController {
-  constructor(private readonly riders: RidersService) {}
+  constructor(
+    private readonly riders: RidersService,
+    private readonly settlements: PickupSettlementsService,
+  ) {}
 
   @Get('me')
   async me(@Req() req: any) {
@@ -272,16 +295,22 @@ export class RiderAppController {
     @Param('action') action: string,
     @Body() body: Record<string, unknown>,
   ) {
-    return {
-      success: true,
-      data: await this.riders.step(
-        String(req.user.userId),
-        jobId,
-        String(action),
-        body ?? {},
-        { ip: req.ip, userAgent: req.headers?.['user-agent'] },
-      ),
-    };
+    const riderId = String(req.user.userId);
+    // Cash by rider: the pickup needs the rider's "I paid the seller" confirmation (checked before the step).
+    const sellerCash =
+      action === 'pickup'
+        ? await this.settlements.beforeRiderPickup(riderId, jobId, body ?? {})
+        : null;
+    const data = await this.riders.step(
+      riderId,
+      jobId,
+      String(action),
+      body ?? {},
+      { ip: req.ip, userAgent: req.headers?.['user-agent'] },
+    );
+    if (action === 'pickup')
+      await this.settlements.afterRiderPickup(riderId, jobId, sellerCash);
+    return { success: true, data };
   }
 
   @Get('wallet')

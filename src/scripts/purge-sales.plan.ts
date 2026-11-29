@@ -10,6 +10,8 @@ export const DELETE_ALL_COLLECTIONS = [
   'payouts', 'taxreports', 'acct_cod_remittances', 'acct_cod_items', 'acct_courier_invoices', 'acct_courier_invoice_items',
   // Dispatch (seller alerts, pickups, rider deliveries) and the rider cash wallet are all order activity.
   'dispatch_jobs', 'rider_wallet_entries',
+  // Paying sellers at pickup (per-package settlements and their payments). Per-store terms (pickup_credit_terms) stay.
+  'pickup_settlements', 'pickup_settlement_payments',
 ] as const;
 
 /** Collections the purge deletes some documents from, or updates in place. */
@@ -25,7 +27,7 @@ export const KEEP_COLLECTIONS = [
   'platformaddonpurchases', 'premiumpayments', 'payroll_profiles', 'payroll_runs', 'payroll_claims', 'payroll_advances',
   'payroll_tax_years', 'statutory_payments', 'seller_kyc', 'academy_courses', 'academy_progress', 'social_posts',
   'home_cards', 'banners', 'conversations', 'messages', 'store_assignments', 'acct_accounts', 'acct_periods',
-  'acct_fixed_assets', 'acct_vendors', 'payoutmethods', 'activitylogs',
+  'acct_fixed_assets', 'acct_vendors', 'payoutmethods', 'activitylogs', 'pickup_credit_terms',
 ] as const;
 
 /** Journal sources that only ever come from sales: every journal of these types goes. */
@@ -33,6 +35,7 @@ export const SALE_SOURCES_ALL = [
   'payout_completed', 'platform_shipping', 'platform_shipping_reversal', 'cod_remittance', 'courier_invoice',
   'courier_invoice_payment', 'reclass_bank_transfer',
   'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
+  'pickup_payment',
 ] as const;
 
 /** Journal sources shared with kept records: only journals whose source id is a purged record go. */

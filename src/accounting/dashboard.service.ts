@@ -13,6 +13,9 @@ import { DatabaseService } from '../database/databaseservice';
 import { sendMail } from '../common/mailer.util';
 import { PayrollClaim, PayrollRun, StaffAdvance, TaxYearConfig } from '../payroll/schemas/payroll.schemas';
 import { mouStatus } from '../managed-stores/managed-stores.util';
+import { outstanding as pickupOutstanding, type SettlementLike } from '../dispatch/pickup-settlement.util';
+
+type PickupSettlementRow = SettlementLike & { storeId: string; currency: string };
 import { BASE_CURRENCY } from './accounting.constants';
 import { fiscalYearOf, fiscalYearStart, naturalBalance, periodOf, round2 } from './accounting.util';
 import type { AcctActor } from './accounting.service';
@@ -229,7 +232,31 @@ export class AccountingDashboardService {
     if (this.courierInvoices) {
       try { shippingUncosted = (await this.courierInvoices.pnl({}, now)).uncostedOver30; } catch (err: any) { this.logger.warn(`Shipping cost alert failed: ${err?.message}`); }
     }
-    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch, giftCardUncreditedPkr: giftCardUncreditedPkr > 1 ? giftCardUncreditedPkr : 0, shippingUncosted };
+    // Sellers paid outside the wallet for picked-up goods (Dispatch Phase 3) whose credit terms have run out.
+    const sellerCreditOverdue = await this.sellerCreditOverdue(now).catch((err: any) => {
+      this.logger.warn(`Seller credit alert failed: ${err?.message}`);
+      return null;
+    });
+    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch, giftCardUncreditedPkr: giftCardUncreditedPkr > 1 ? giftCardUncreditedPkr : 0, shippingUncosted, sellerCreditOverdue };
+  }
+
+  /** Overdue seller credit: stores, and amount per currency (pickup_settlements is owned by the dispatch module). */
+  private async sellerCreditOverdue(now: Date): Promise<{ stores: number; byCurrency: { currency: string; amount: number }[] } | null> {
+    // Mocked models in unit tests have no connection: no alert then.
+    const db = (this.journals as Partial<Model<JournalEntry>>).db;
+    if (typeof db?.collection !== 'function') return null;
+    const rows = await db.collection<PickupSettlementRow>('pickup_settlements')
+      .find({ status: 'open', dueAt: { $lt: now } }, { projection: { storeId: 1, currency: 1, method: 1, status: 1, share: 1, finalShare: 1, paidAmount: 1 } })
+      .toArray();
+    const stores = new Set<string>();
+    const byCur = new Map<string, number>();
+    for (const r of rows) {
+      const o = pickupOutstanding(r);
+      if (o <= 0.005) continue;
+      stores.add(String(r.storeId));
+      byCur.set(r.currency, round2((byCur.get(r.currency) ?? 0) + o));
+    }
+    return stores.size ? { stores: stores.size, byCurrency: [...byCur.entries()].map(([currency, amount]) => ({ currency, amount })) } : null;
   }
 
   // ── Finance pack ────────────────────────────────────────────────────────────

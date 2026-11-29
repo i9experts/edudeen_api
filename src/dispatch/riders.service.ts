@@ -842,6 +842,15 @@ export class RidersService {
         assignedAt: r.riderAssignedAt ?? null,
         deliveredAt: r.deliveredAt ?? null,
         failedReason: r.failedReason ?? null,
+        // Cash the rider hands the seller at pickup (Phase 3); other methods are not the rider's business.
+        sellerCash:
+          r.sellerPayment?.method === 'cash'
+            ? {
+                amount: r.sellerPayment.share,
+                currency: r.sellerPayment.currency,
+                paid: (r.sellerPayment.paidAmount ?? 0) > 0,
+              }
+            : null,
       };
     });
   }
@@ -1125,6 +1134,52 @@ export class RidersService {
       );
     }
     void actor;
+  }
+
+  // ── Phase 3: the rider pays the seller at pickup ──────────────────────────
+  /** Cash the rider handed the seller (posted at once, like COD: Dr Seller payables / Cr Cash with riders). Once per job. */
+  async recordSellerCash(
+    job: any,
+    amount: number,
+    currency: string,
+    paymentId: string,
+  ): Promise<{
+    entryId: string | null;
+    journalId: string | null;
+    riderBalance: number;
+  }> {
+    await this.addEntry(
+      {
+        riderId: job.riderId,
+        type: 'seller_payment',
+        amount: r2(amount),
+        currency,
+        status: 'posted',
+        key: `seller_payment:${String(job._id)}`,
+        jobId: String(job._id),
+        orderId: job.orderId,
+        orderNumber: job.orderNumber,
+        storeId: job.storeId,
+        note: `Paid the seller in cash for order #${job.orderNumber ?? ''}`,
+        reference: paymentId,
+        preparedBy: job.riderId,
+        approvedBy: 'system',
+        approvedAt: new Date(),
+      },
+      {},
+    );
+    const entry: any = await this.wallet
+      .findOne({ key: `seller_payment:${String(job._id)}` })
+      .lean();
+    const all: any[] = await this.wallet
+      .find({ riderId: job.riderId })
+      .select('type amount direction status currency')
+      .lean();
+    return {
+      entryId: entry ? String(entry._id) : null,
+      journalId: entry?.journalId ?? null,
+      riderBalance: walletBalance(all).balance,
+    };
   }
 
   // ── Wallet ────────────────────────────────────────────────────────────────
@@ -1556,6 +1611,7 @@ export class RidersService {
       pickupProofUrl: j.pickupProofUrl ?? null,
       deliveryPhotoUrl: j.deliveryPhotoUrl ?? null,
       deliverySignatureUrl: j.deliverySignatureUrl ?? null,
+      sellerPayment: j.sellerPayment ?? null,
       riderSteps: (j.riderSteps ?? []).map((s: any) => ({
         status: s.status,
         at: s.at,

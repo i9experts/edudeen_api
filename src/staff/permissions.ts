@@ -156,6 +156,8 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/rider(\/|$)/i, read: 'rider.app', write: 'rider.app' },
   // Riders admin: list/assign for dispatch.view|manage or riders.manage; handover approval needs an approver (checked in the controller).
   { re: /^\/api\/admin\/riders(\/|$)/i, read: null, write: null },
+  // Seller credit (paying sellers at pickup): dispatch / managed stores / accounting rights, checked in the service.
+  { re: /^\/api\/admin\/seller-credit(\/|$)/i, read: null, write: null },
   { re: /^\/api\/admin\/managed-stores(\/|$)/i, read: 'managed.manage', write: 'managed.manage' },
   { re: /^\/api\/admin\/marketplace(\/|$)/i, read: 'marketplace.view', write: 'marketplace.manage' },
   { re: /^\/api\/admin\/moderation(\/|$)/i, read: 'moderation.view', write: 'moderation.manage' },

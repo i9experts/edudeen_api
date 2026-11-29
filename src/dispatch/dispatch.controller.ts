@@ -21,6 +21,7 @@ import {
   type BoardQuery,
   type DispatchActor,
 } from './dispatch.service';
+import { PickupSettlementsService } from './pickup-settlements.service';
 
 const sellerActor = (req: any): DispatchActor => ({
   // A store team member acts under the owner's token; record the member themselves.
@@ -45,7 +46,23 @@ const sellerActor = (req: any): DispatchActor => ({
 @Roles('seller')
 @Controller('api/orders/dispatch')
 export class SellerDispatchController {
-  constructor(private readonly dispatch: DispatchService) {}
+  constructor(
+    private readonly dispatch: DispatchService,
+    private readonly settlements: PickupSettlementsService,
+  ) {}
+
+  /** Orders Edudeen paid (or owes) for at pickup instead of through the wallet, and what is still owed. */
+  @Get(':storeId/settlements')
+  async settlementsForStore(
+    @Req() req: any,
+    @Param('storeId', ParseObjectIdPipe) storeId: string,
+  ) {
+    await this.dispatch.assertStore(String(req.user.userId), storeId);
+    return {
+      success: true,
+      data: await this.settlements.sellerView(storeId),
+    };
+  }
 
   @Get(':storeId')
   async list(

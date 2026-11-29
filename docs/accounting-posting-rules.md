@@ -413,6 +413,45 @@ row (`rider_wallet_entries`) posts one journal; the source id is the wallet row'
 - Rider-delivered parcels (carrier "Edudeen rider") are left out of **Outstanding COD** (section 10): they are
   cleared by `rider_cod`, not a courier remittance.
 
+### 15. Paying the seller at pickup (`pickup_payment`, Dispatch Phase 3)
+
+For a package Edudeen picks up, the team chooses how the seller is paid for the goods — their **share** = the
+package's settlement amount − MOU / plan commission − card processing fee (+ shipping credit), computed by the same
+rules as the sale credit (`FinanceService.pickupShareEstimate`). The store's default comes from its terms
+(Stores → drawer → *Seller payment at pickup*; `pickup_credit_terms`); **`wallet` is today's behaviour** and is the
+default for every store.
+
+| Method | Seller is paid | Journal |
+|---|---|---|
+| `wallet` | by the wallet and payouts, as before | sections 1 and 5 (nothing new) |
+| `credit` | later, by "Pay seller" (bank / office cash / online, partial allowed), due pickup + terms days (default 15) | `pickup_payment`: Dr Seller payables (2000, seller) / Cr the account chosen (default Bank — main 1010; office cash 1000) |
+| `cash` (rider) | by the rider at pickup, who confirms it in the Rider app | `rider_seller_payment` (section 14): Dr 2000 (seller) / Cr Cash with riders 1130 |
+| `bank_transfer` / `online` | at pickup, with a reference | `pickup_payment` as for credit |
+
+**No double payment.** The sale credit (section 1, `seller_tx` sale: Cr 2000) still posts, so Seller payables holds
+what Edudeen owes. For every method but `wallet`, the package's credit is taken **out of the wallet exactly once**:
+`pickup_settlements.offsetApplied` is claimed by a conditional update inside the same Mongo transaction that writes a
+wallet `adjustment` (−net) and closes the sale row (status `completed`, so the 7-day clearing never moves it to
+*available*, and a payout can never include it). That happens either inside `recordSale` (settlement made before
+the sale is credited — the usual case) or in `offsetPickupSettlement` (sale already credited). The wallet-side
+`adjustment` rows carry `metadata.pickupSettlement` and **post nothing** (skip): the seller is still owed the amount,
+now through the settlement, and the payment journal above reduces 2000. Per seller, 2000 = wallet + settlement
+outstanding.
+
+- Switching back to `wallet` (only while nothing is paid) or voiding reverses the offset once (wallet +net, no journal).
+- Order cancelled / refunded before the sale was credited: what is owed becomes 0, anything paid shows as
+  **overpaid** and is recovered by wallet deduction (wallet −X, no journal: 2000 is unchanged), or cash / bank
+  received (Dr the account / Cr 2000). Refunded after the offset: the normal refund debit on the wallet carries it.
+- Credit limit: assignment on credit over the store's limit is refused unless a dispatch manager / finance approver
+  gives a reason (kept on the settlement). Aging buckets 0–7 / 8–15 / 16–30 / 30+ days since pickup; the Accounting
+  dashboard alerts on overdue seller credit.
+- Approvals: staff payments and recoveries above *auto-approve up to* (Seller credit → settings; default 0) wait for
+  another person with `accounting.approve`; the owner posts directly. Cash by rider posts at once (the rider wallet
+  handover is the control). A payment is claimed pending → posted before it posts, so it can never post twice;
+  if the books refuse it goes back to pending with the reason.
+- The gift-card part of a package (section 12) is credited to the wallet separately and stays in the wallet.
+- Packages already settled by Stripe Connect can only use `wallet`.
+
 ## Year-end close
 
 - **No closing entries.** Reports compute the year end:

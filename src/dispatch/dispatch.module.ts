@@ -14,6 +14,17 @@ import { OrdersModule } from '../orders/orders.module';
 import { CouriersModule } from '../couriers/couriers.module';
 import { AdminOrdersModule } from '../admin-orders/admin-orders.module';
 import { AccountingModule } from '../accounting/accounting.module';
+import { FinanceModule } from '../finance/finance.module';
+import {
+  PickupCreditTerms,
+  PickupCreditTermsSchema,
+  PickupPayment,
+  PickupPaymentSchema,
+  PickupSettlement,
+  PickupSettlementSchema,
+} from './schemas/pickup-settlement.schemas';
+import { PickupSettlementsService } from './pickup-settlements.service';
+import { SellerCreditController } from './seller-credit.controller';
 import {
   RiderProfile,
   RiderProfileSchema,
@@ -44,6 +55,7 @@ export class DispatchJobs {
   constructor(
     private readonly dispatch: DispatchService,
     private readonly riders: RidersService,
+    private readonly settlements: PickupSettlementsService,
   ) {}
 
   /** Every minute: missed jobs, closed packages, reminders, escalations and late-ready alerts. */
@@ -71,6 +83,13 @@ export class DispatchJobs {
         `rider housekeeping failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
+    try {
+      await this.settlements.housekeeping();
+    } catch (err: unknown) {
+      this.logger.error(
+        `seller payment housekeeping failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
   }
 }
 
@@ -83,6 +102,7 @@ export class DispatchJobs {
     CouriersModule,
     AdminOrdersModule,
     AccountingModule,
+    FinanceModule,
     MongooseModule.forFeature([
       { name: DispatchJob.name, schema: DispatchJobSchema },
       { name: DispatchSettingsDoc.name, schema: DispatchSettingsSchema },
@@ -90,6 +110,9 @@ export class DispatchJobs {
       { name: StaffRole.name, schema: StaffRoleSchema },
       { name: RiderProfile.name, schema: RiderProfileSchema },
       { name: RiderWalletEntry.name, schema: RiderWalletEntrySchema },
+      { name: PickupSettlement.name, schema: PickupSettlementSchema },
+      { name: PickupPayment.name, schema: PickupPaymentSchema },
+      { name: PickupCreditTerms.name, schema: PickupCreditTermsSchema },
     ]),
   ],
   controllers: [
@@ -98,8 +121,14 @@ export class DispatchJobs {
     DispatchAssignController,
     AdminRidersController,
     RiderAppController,
+    SellerCreditController,
   ],
-  providers: [DispatchService, RidersService, DispatchJobs],
-  exports: [DispatchService],
+  providers: [
+    DispatchService,
+    RidersService,
+    PickupSettlementsService,
+    DispatchJobs,
+  ],
+  exports: [DispatchService, PickupSettlementsService],
 })
 export class DispatchModule {}

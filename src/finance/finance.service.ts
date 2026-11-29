@@ -2,7 +2,8 @@
 import { managedCommissionRate } from '../managed-stores/managed-stores.util';
 import { Injectable, NotFoundException, BadRequestException, ConflictException, ServiceUnavailableException, Logger, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import { Connection, ClientSession, isValidObjectId } from 'mongoose';
+import { Connection, ClientSession, isValidObjectId, Types } from 'mongoose';
+import { offsetDescription, settlementStatus } from '../dispatch/pickup-settlement.util';
 import { DatabaseService } from 'src/database/databaseservice';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { AddPayoutMethodDto } from './dto/add-payout-method.dto';
@@ -2534,7 +2535,167 @@ export class FinanceService {
           );
         }
       }
+
+      // Dispatch Phase 3: a package Edudeen paid for outside the wallet (credit / cash / bank / online at pickup) is
+      // taken straight back out in this same transaction, so this credit can never be paid out a second time.
+      await this.offsetPickupSettlementInSale({ storeId, sellerId, orderId, currency, netAmount, saleTxId: saleTx._id, balance, session });
     });
+  }
+
+  // ── Dispatch Phase 3: packages paid outside the wallet ─────────────────────
+  // A pickup_settlements row (src/dispatch) says how the seller is paid for one package Edudeen picked up. For every
+  // method but 'wallet', the package's net credit must leave the wallet exactly once: here (sale credited after the
+  // settlement exists, the usual order) or in offsetPickupSettlement (sale already credited). The settlement row's
+  // `offsetApplied` flag is claimed atomically inside the transaction, so the two paths can never both apply it.
+
+  private pickupSettlementCollection(): any {
+    const c: any = this.connection as any;
+    return typeof c?.collection === 'function' ? c.collection('pickup_settlements') : null;
+  }
+
+  private async offsetPickupSettlementInSale(a: {
+    storeId: string; sellerId: string; orderId: string; currency: string; netAmount: number; saleTxId: unknown; balance: any; session: ClientSession;
+  }) {
+    const coll = this.pickupSettlementCollection();
+    if (!coll) return;
+    const net = this.round(a.netAmount);
+    const now = new Date();
+    const res: any = await coll.findOneAndUpdate(
+      { storeId: a.storeId, orderId: a.orderId, method: { $ne: 'wallet' }, status: { $ne: 'void' }, offsetApplied: { $ne: true } },
+      { $set: { offsetApplied: true, offsetAmount: net, finalShare: net, offsetAt: now }, $push: { history: { action: 'wallet_offset', at: now, actorId: 'system', note: `Sale credited (${net}); taken out of the wallet` } } },
+      { session: a.session, returnDocument: 'after' },
+    );
+    const doc: any = res && typeof res === 'object' && 'value' in res && 'ok' in res ? res.value : res;
+    if (!doc) return;
+    // The credit just went to pending: take it back out and close the sale row so clearing never moves it.
+    a.balance.pendingBalance = this.round(a.balance.pendingBalance - net);
+    this.reevaluateDebtFlag(a.balance);
+    await a.balance.save({ session: a.session });
+    await this.txModel.updateOne({ _id: a.saleTxId as any }, { $set: { status: 'completed', 'metadata.settledOutsideWallet': String(doc._id) } }, { session: a.session });
+    const tx = await new this.txModel({
+      storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+      type: 'adjustment', amount: -net,
+      balanceBefore: a.balance.availableBalance, balanceAfter: a.balance.availableBalance,
+      description: offsetDescription(doc.method, doc.orderNumber),
+      referenceId: a.orderId, referenceType: 'order', status: 'completed',
+      metadata: { pickupSettlement: true, settlementId: String(doc._id), method: doc.method, bucket: 'pending' },
+    }).save({ session: a.session });
+    await coll.updateOne(
+      { _id: doc._id },
+      { $set: { offsetTxId: String(tx._id), status: settlementStatus({ ...doc, finalShare: net }) } },
+      { session: a.session },
+    );
+  }
+
+  /** Sale already credited when the settlement was made: neutralise it now (pending if not cleared yet, else available). */
+  async offsetPickupSettlement(settlementId: string): Promise<{ status: 'applied' | 'already' | 'not_credited' | 'skipped'; amount?: number }> {
+    const coll = this.pickupSettlementCollection();
+    if (!coll || !isValidObjectId(settlementId)) return { status: 'skipped' };
+    return this.withTransaction(async (session) => {
+      const s: any = await coll.findOne({ _id: new Types.ObjectId(settlementId) }, { session });
+      if (!s || s.method === 'wallet' || s.status === 'void') return { status: 'skipped' as const };
+      if (s.offsetApplied) return { status: 'already' as const };
+      const sale: any = await this.txModel.findOne({ storeId: s.storeId, referenceId: s.orderId, referenceType: 'order', type: 'sale' }).session(session).lean();
+      if (!sale) return { status: 'not_credited' as const };
+      const net = this.round(Number(sale.metadata?.netAmount ?? 0));
+      const now = new Date();
+      const claim = await coll.updateOne(
+        { _id: s._id, offsetApplied: { $ne: true } },
+        { $set: { offsetApplied: true, offsetAmount: net, finalShare: net, offsetAt: now }, $push: { history: { action: 'wallet_offset', at: now, actorId: 'system', note: `Sale already credited (${net}); taken out of the wallet` } } },
+        { session },
+      );
+      if (claim.modifiedCount !== 1) return { status: 'already' as const };
+      const currency = sale.currency || s.currency;
+      const balance = await this.getOrCreateBalance(s.storeId, s.sellerId, currency, session);
+      // Claim the sale row: still pending → it never reaches "available"; already cleared → take it from available.
+      const flip = await this.txModel.updateOne({ _id: sale._id, status: 'pending' }, { $set: { status: 'completed', 'metadata.settledOutsideWallet': settlementId } }, { session });
+      const bucket = flip.modifiedCount === 1 ? 'pending' : 'available';
+      if (bucket === 'pending') balance.pendingBalance = this.round(balance.pendingBalance - net);
+      else balance.availableBalance = this.round(balance.availableBalance - net);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: s.storeId, sellerId: s.sellerId, currency,
+        type: 'adjustment', amount: -net,
+        balanceBefore: balance.availableBalance, balanceAfter: balance.availableBalance,
+        description: offsetDescription(s.method, s.orderNumber),
+        referenceId: s.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, settlementId, method: s.method, bucket },
+      }).save({ session });
+      await coll.updateOne({ _id: s._id }, { $set: { offsetTxId: String(tx._id), status: settlementStatus({ ...s, finalShare: net }) } }, { session });
+      return { status: 'applied' as const, amount: net };
+    });
+  }
+
+  /** The settlement was voided or switched back to the wallet: give the package back to the wallet (once). */
+  async reversePickupOffset(settlementId: string, reason: string): Promise<{ status: 'reversed' | 'not_applied' | 'skipped'; amount?: number }> {
+    const coll = this.pickupSettlementCollection();
+    if (!coll || !isValidObjectId(settlementId)) return { status: 'skipped' };
+    return this.withTransaction(async (session) => {
+      const s: any = await coll.findOne({ _id: new Types.ObjectId(settlementId) }, { session });
+      if (!s) return { status: 'skipped' as const };
+      if (!s.offsetApplied) return { status: 'not_applied' as const };
+      const amount = this.round(Number(s.offsetAmount) || 0);
+      const now = new Date();
+      const claim = await coll.updateOne(
+        { _id: s._id, offsetApplied: true },
+        { $set: { offsetApplied: false, offsetAmount: null, offsetAt: null, offsetTxId: null }, $push: { history: { action: 'wallet_offset_reversed', at: now, actorId: 'system', note: `${amount} returned to the wallet: ${reason}`.slice(0, 300) } } },
+        { session },
+      );
+      if (claim.modifiedCount !== 1) return { status: 'not_applied' as const };
+      const sale: any = await this.txModel.findOne({ storeId: s.storeId, referenceId: s.orderId, referenceType: 'order', type: 'sale' }).session(session).lean();
+      const currency = sale?.currency || s.currency;
+      const balance = await this.getOrCreateBalance(s.storeId, s.sellerId, currency, session);
+      balance.availableBalance = this.round(balance.availableBalance + amount);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      await new this.txModel({
+        storeId: s.storeId, sellerId: s.sellerId, currency,
+        type: 'adjustment', amount,
+        balanceBefore: this.round(balance.availableBalance - amount), balanceAfter: balance.availableBalance,
+        description: `${s.orderNumber ? `Order #${s.orderNumber}` : 'Order'} — back to your wallet (${reason})`.slice(0, 300),
+        referenceId: s.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, settlementId, reversal: true },
+      }).save({ session });
+      return { status: 'reversed' as const, amount };
+    });
+  }
+
+  /** Recovery of an overpaid pickup by deducting it from the seller's available balance (once per payment id). */
+  async deductPickupRecovery(a: { storeId: string; sellerId: string; currency: string; amount: number; settlementId: string; paymentId: string; orderId: string; orderNumber?: string | null }): Promise<{ txId: string; already: boolean }> {
+    const amount = this.round(Math.abs(a.amount));
+    if (!(amount > 0)) throw new BadRequestException('Enter an amount above 0.');
+    return this.withTransaction(async (session) => {
+      const existing: any = await this.txModel.findOne({ storeId: a.storeId, type: 'adjustment', 'metadata.pickupPaymentId': a.paymentId }).session(session).lean();
+      if (existing) return { txId: String(existing._id), already: true };
+      const balance = await this.getOrCreateBalance(a.storeId, a.sellerId, a.currency, session);
+      const before = balance.availableBalance;
+      balance.availableBalance = this.round(balance.availableBalance - amount);
+      this.reevaluateDebtFlag(balance, 'Pickup overpayment recovered from the wallet');
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+        type: 'adjustment', amount: -amount, balanceBefore: before, balanceAfter: balance.availableBalance,
+        description: `${a.orderNumber ? `Order #${a.orderNumber}` : 'Order'} — overpaid at pickup, recovered from your wallet`,
+        referenceId: a.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, recovery: true, settlementId: a.settlementId, pickupPaymentId: a.paymentId },
+      }).save({ session });
+      return { txId: String(tx._id), already: false };
+    });
+  }
+
+  /** The seller's share of one package as the sale credit will compute it (same commission rules as recordSale). */
+  async pickupShareEstimate(order: any, so: any) {
+    const itemsTotal = this.round(so.settlementAmount != null ? Number(so.settlementAmount) : Number(so.subtotal ?? 0) + Number(so.platformSponsoredDiscountUSD ?? 0));
+    const currency = so.settlementCurrency ?? order.currency ?? 'USD';
+    const shippingCredit = shippingCreditFor(order, so);
+    const { rate, source, platformFee } = await this.platformCommission(String(so.storeId), itemsTotal, currency, feeItemsFor(so), order.fxSnapshots ?? []);
+    const processingFee = order.paymentType === 'stripe' ? this.round((itemsTotal + shippingCredit) * PAYMENT_PROCESSING_RATE + PAYMENT_PROCESSING_FIXED) : 0;
+    return {
+      itemsTotal, currency, shippingCredit,
+      commission: this.round(platformFee), commissionRate: rate, commissionSource: source ?? null, processingFee,
+      share: this.round(itemsTotal - platformFee - processingFee + shippingCredit),
+    };
   }
 
   // ── Durable sale-credit outbox ───────────────────────────────────────────

@@ -155,6 +155,7 @@ export const SOURCE_TYPES = [
   'platform_shipping', 'platform_shipping_reversal', 'courier_invoice', 'courier_invoice_payment',
   'reclass_bank_transfer',
   'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
+  'pickup_payment',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

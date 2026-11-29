@@ -110,6 +110,15 @@ export class DispatchJob {
   @Prop({ type: Number, default: 0 }) codDue: number;
   @Prop({ type: Number, default: null }) codCollected: number | null;
   @Prop({ type: String, default: null }) failedReason: string | null;
+  /** Phase 3: how the seller is paid for this package (snapshot of its pickup_settlements row). */
+  @Prop({ type: Object, default: null }) sellerPayment: {
+    settlementId: string;
+    method: string;
+    share: number;
+    currency: string;
+    status: string;
+    paidAmount: number;
+  } | null;
   /** Courier pickup: what was booked. */
   @Prop({ type: Object, default: null }) courier: {
     courier: string;
@@ -133,6 +142,8 @@ export class DispatchSettingsDoc {
   @Prop({ type: Number, default: 5 }) ackReminderMin: number;
   @Prop({ type: Number, default: 10 }) ackEscalateMin: number;
   @Prop({ type: Number, default: 15 }) readyLateMin: number;
+  /** Phase 3: staff payments to sellers up to this amount post without a second approver (0 = always approve). */
+  @Prop({ type: Number, default: 0 }) sellerPayAutoApproveUpTo: number;
   @Prop({ type: String, default: null }) updatedBy: string | null;
 }
 export const DispatchSettingsSchema =

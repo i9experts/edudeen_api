@@ -141,6 +141,9 @@ export function postSellerTx(tx: SellerTxInput, ctx: SellerTxContext = {}): Rule
     }
     case 'adjustment': {
       if (md.shippingCredit === true) return { skip: 'shipping line already included in the sale' };
+      // Dispatch Phase 3: the package was paid outside the wallet. Seller payables already carry the sale; the
+      // payment journal (bank / cash / rider cash) reduces them, so the wallet-side row moves nothing in the books.
+      if (md.pickupSettlement === true) return { skip: 'paid outside the wallet (pickup settlement): the payment journal reduces Seller payables' };
       if (md.codCommissionReversal === true || md.codCommissionReversalRef) {
         const source = ctx.saleMeta?.feeRateSource ?? null;
         const managed = source ? source === 'managed_mou' : ctx.managementType === 'managed';

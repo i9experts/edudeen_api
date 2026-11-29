@@ -289,7 +289,7 @@ export class DispatchService {
   }
 
   // ── Seller side ───────────────────────────────────────────────────────────
-  private async assertStore(sellerId: string, storeId: string) {
+  async assertStore(sellerId: string, storeId: string) {
     if (!OID.test(storeId)) throw new BadRequestException('Invalid store.');
     const store = await this.db.repositories.storeModel
       .findOne({ _id: storeId, sellerId, isDelete: { $ne: true } })
@@ -990,6 +990,8 @@ export class DispatchService {
       pickupProofUrl: r.pickupProofUrl ?? null,
       deliveryPhotoUrl: r.deliveryPhotoUrl ?? null,
       deliverySignatureUrl: r.deliverySignatureUrl ?? null,
+      // Phase 3: how the seller is paid for the goods (null = wallet). The seller sees it on their own orders too.
+      sellerPayment: r.sellerPayment ?? null,
     };
   }
 }
