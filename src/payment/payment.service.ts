@@ -1,3 +1,4 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { resolvePackageDispatchDays } from 'src/common/dispatch.util';
 import { STORE_SHIPPING_SELECT, isStoreShippingConfigured } from 'src/store/store-shipping.util';
 import {
@@ -62,6 +63,7 @@ export class PaymentService {
     private readonly commissionRulesService: CommissionRulesService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
+    @Optional() private readonly events?: EventEmitter2,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -2454,6 +2456,9 @@ export class PaymentService {
           .catch(() => {});
       }
     }
+
+    // Dispatch: the seller's ringing "new order" alert and accept step (DispatchService listens; never blocks the order).
+    try { this.events?.emit('orders.created', { orderIds: createdOrders.map((o: any) => String(o._id)) }); } catch { /* best effort */ }
 
     // Low / out-of-stock alerts: only when THIS order pushes a variant across the line (no repeat alerts per sale).
     void this.notifyStockCrossings(createdOrders).catch(() => {});

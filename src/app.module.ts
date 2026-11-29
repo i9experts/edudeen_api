@@ -88,6 +88,7 @@ import { PhoneVerificationModule } from './phone-verification/phone-verification
 import { AcademyModule } from './academy/academy.module';
 import { SocialPostsModule } from './social-posts/social-posts.module';
 import { ManagedStoresModule } from './managed-stores/managed-stores.module';
+import { DispatchModule } from './dispatch/dispatch.module';
 import { OperationsModule } from './operations/operations.module';
 import { AccountingModule } from './accounting/accounting.module';
 import { PayrollModule } from './payroll/payroll.module';
@@ -187,6 +188,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     AcademyModule,
     SocialPostsModule,
     ManagedStoresModule,
+    DispatchModule,
     OperationsModule,
     AccountingModule,
     PayrollModule,

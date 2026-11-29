@@ -26,6 +26,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'stores.operate', label: 'Run the stores assigned to them (as the seller)', group: 'Managed sellers', sensitive: true },
   { key: 'managed.manage', label: 'Managed sellers: MOU, commission, shipping mode and store assignments', group: 'Managed sellers', sensitive: true },
   { key: 'operations.view', label: 'See every store in Seller operations (listings, replies, orders, shipments)', group: 'Managed sellers' },
+  { key: 'dispatch.view', label: 'See the Dispatch board (new orders, ready times, pickups) for every store', group: 'Orders' },
+  { key: 'dispatch.manage', label: 'Act on the Dispatch board for every store, change alert times, and get escalation alerts', group: 'Orders' },
   { key: 'moderation.view', label: 'View reports & flagged content', group: 'Moderation' },
   { key: 'moderation.manage', label: 'Resolve reports, remove reviews', group: 'Moderation' },
   { key: 'orders.view', label: 'View orders & refund requests', group: 'Orders' },
@@ -86,6 +88,8 @@ export const ROLE_TEMPLATES: { slug: string; name: string; description: string; 
     permissions: ['payroll.view', 'payroll.prepare', 'accounting.view', 'staff.view'] },
   { slug: 'content_editor', name: 'Content Editor', description: 'Site content, FAQs, banners and SEO text.',
     permissions: ['content.view', 'content.manage', 'seo.view', 'seo.manage', 'categories.manage', 'staff.view'] },
+  { slug: 'dispatcher', name: 'Dispatcher', description: 'Watches the Dispatch board for every store, chases sellers who have not accepted orders and arranges pickups.',
+    permissions: ['dispatch.view', 'dispatch.manage', 'orders.view', 'staff.view'] },
   { slug: 'store_operator', name: 'Store Operator', description: 'Runs the managed stores assigned to them: listings, orders, shipping and customer messages, as the seller.',
     permissions: ['stores.operate', 'staff.view'] },
   { slug: 'analyst', name: 'Analyst (read-only)', description: 'Can look at everything except settings, but change nothing.',
@@ -141,6 +145,9 @@ const RULES: Rule[] = [
   // Read-only. Any staff member reaches the controller, which shows all stores (operations.view) or only the
   // stores assigned to them (stores.operate) and answers 403 to everyone else.
   { re: /^\/api\/admin\/operations(\/|$)/i, read: null, write: DENY },
+  // Dispatch board: any staff member reaches the controller, which allows dispatch.view/manage (every store) or
+  // stores.operate (their assigned stores) and answers 403 to everyone else.
+  { re: /^\/api\/admin\/dispatch(\/|$)/i, read: null, write: null },
   { re: /^\/api\/admin\/managed-stores(\/|$)/i, read: 'managed.manage', write: 'managed.manage' },
   { re: /^\/api\/admin\/marketplace(\/|$)/i, read: 'marketplace.view', write: 'marketplace.manage' },
   { re: /^\/api\/admin\/moderation(\/|$)/i, read: 'moderation.view', write: 'moderation.manage' },

@@ -76,6 +76,9 @@ export const NOTIFICATION_TYPES = {
   KYC_REJECTED: 'kyc_rejected',
   MOU_EXPIRING: 'mou_expiring',
   MOU_EXPIRED: 'mou_expired',
+  // Dispatch alarm and team alerts: transactional, deliberately not in NOTIFICATION_CATEGORY (never muted).
+  DISPATCH_NEW_ORDER: 'dispatch_new_order',
+  DISPATCH_ALERT: 'dispatch_alert',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
