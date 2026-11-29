@@ -9,7 +9,8 @@ import { createMemberAccessMiddleware } from './store-team/member-access.middlew
 import { StoreTeamService } from './store-team/store-team.service';
 import { ActivityLogService } from './activity-log/activity-log.service';
 import { normalizeRequestPath } from './common/request-path.util';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { UnhandledExceptionFilter } from './common/unhandled-exception.filter';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -90,6 +91,8 @@ async function bootstrap() {
   // services let a client write fields it was never meant to (ownership ids, status, flags). Parameters typed `any`
   // (no DTO class) are not touched by the pipe and must pick their fields explicitly. See validation.config.ts.
   app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_OPTIONS));
+  // Unexpected errors get an error id in the logs (and the message for admin accounts) — see the filter.
+  app.useGlobalFilters(new UnhandledExceptionFilter(app.get(HttpAdapterHost).httpAdapter));
 
   const config = new DocumentBuilder()
     .setTitle('Edudeen API')
