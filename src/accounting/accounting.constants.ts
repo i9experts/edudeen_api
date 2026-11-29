@@ -148,6 +148,7 @@ export const SOURCE_TYPES = [
   'stripe_btx', 'stripe_fees', 'cod_remittance', 'statutory_payment',
   'gift_card_tx', 'gift_card_breakage',
   'platform_shipping', 'platform_shipping_reversal', 'courier_invoice', 'courier_invoice_payment',
+  'reclass_bank_transfer',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

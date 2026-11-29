@@ -113,7 +113,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/finance\/payouts\/[^/]+\/(approve|reject|retry|destination)/i, read: 'finance.payouts', write: 'finance.payouts' },
   { re: /^\/api\/admin\/finance(\/|$)/i, read: 'finance.view', write: 'finance.manage' },
   { re: /^\/api\/admin\/commission-rules(\/|$)/i, read: 'finance.view', write: 'finance.manage' },
-  { re: /^\/api\/admin\/accounting\/(journals\/[^/]+\/(approve|reject|reverse)|periods\/|assets\/[^/]+\/dispose|posting\/backfill|settings$|cod-remittances\/[^/]+\/(approve|reject)|courier-invoices\/[^/]+\/(approve|reject|payment\/approve|payment\/reject)|stripe\/(settings|repair-gift-cards)$|gift-card-settlements$)/i, read: 'accounting.view', write: 'accounting.approve' },
+  { re: /^\/api\/admin\/accounting\/(journals\/[^/]+\/(approve|reject|reverse)|periods\/|assets\/[^/]+\/dispose|posting\/(backfill|repair-bank-transfers)|settings$|cod-remittances\/[^/]+\/(approve|reject)|courier-invoices\/[^/]+\/(approve|reject|payment\/approve|payment\/reject)|stripe\/(settings|repair-gift-cards)$|gift-card-settlements$)/i, read: 'accounting.view', write: 'accounting.approve' },
   { re: /^\/api\/admin\/accounting(\/|$)/i, read: 'accounting.view', write: 'accounting.prepare' },
   // Payroll: every staff member reaches their own self-service and the claims queue (the service decides who sees
   // and decides which claims: their manager, claims.approve, payroll.approve; payroll.view reads).

@@ -10,6 +10,8 @@ import { parseDay } from '../accounting.util';
 import { AccountingService } from '../accounting.service';
 import { AcctPostingState, AcctSourceMark, JournalEntry } from '../schemas/accounting.schemas';
 import { ShippingIncomeService } from '../shipping/shipping-income.service';
+import type { AcctActor } from '../accounting.service';
+import { BANK_REPAIR_SOURCES, orderIdForShippingSource, reclassLines } from './bank-transfer-repair';
 import {
   convertDraftLines, postAddon, postGiftCardBreakage, postGiftCardTx, postPayoutCompleted, postPlanInvoice, postPlanRefund, postPremiumPayment, postSellerTx,
   type GiftCardInput, type PostingDraft, type RuleResult,
@@ -330,6 +332,69 @@ export class PostingService {
   }
 
   // ── Status for the admin screen ─────────────────────────────────────────────
+  /**
+   * Sales paid by manual bank transfer that were posted to Payment gateway clearing (1120) before the rule knew
+   * the `manual_bank_transfer` order value. Dry run by default; `apply` posts one reclassification journal per
+   * affected entry (idempotent by source), moving its 1120 lines to Bank — main (1010).
+   */
+  async repairBankTransfers(actor: AcctActor, apply: boolean) {
+    const r = this.db.repositories;
+    const candidates: any[] = await this.journals
+      .find({ status: 'posted', 'source.type': { $in: [...BANK_REPAIR_SOURCES] }, 'lines.accountCode': '1120' })
+      .select('number date source lines').lean();
+    const done = new Set(
+      ((await this.journals.find({ 'source.type': 'reclass_bank_transfer' }).select('source.id').lean()) as any[]).map((j) => String(j.source?.id)),
+    );
+    // Order id behind each candidate: seller ledger rows carry it as referenceId; shipping sources in their id.
+    const txIds = candidates.filter((j) => j.source.type === 'seller_tx' && /^[a-f0-9]{24}$/i.test(j.source.id)).map((j) => j.source.id);
+    const txs: any[] = txIds.length ? await r.transactionModel.find({ _id: { $in: txIds } }).select('referenceId referenceType metadata').lean() : [];
+    const txById = new Map(txs.map((t) => [String(t._id), t]));
+    const orderOf = (j: any): string | null => {
+      if (j.source.type !== 'seller_tx') return orderIdForShippingSource(j.source.id);
+      const t = txById.get(String(j.source.id));
+      return t && t.referenceId && /^[a-f0-9]{24}$/i.test(String(t.referenceId)) ? String(t.referenceId) : null;
+    };
+    const orderIds = [...new Set(candidates.map(orderOf).filter(Boolean) as string[])];
+    const orders: any[] = orderIds.length ? await r.orderModel.find({ _id: { $in: orderIds } }).select('paymentType orderNumber').lean() : [];
+    const bankOrders = new Map(orders.filter((o) => o.paymentType === 'manual_bank_transfer').map((o) => [String(o._id), o.orderNumber ?? null]));
+    const isBank = (j: any) => {
+      const t = j.source.type === 'seller_tx' ? txById.get(String(j.source.id)) : null;
+      if (t?.metadata?.paymentMethodType === 'manual_bank_transfer') return true;
+      const oid = orderOf(j);
+      return !!oid && bankOrders.has(oid);
+    };
+
+    const plan = candidates.filter((j) => isBank(j) && !done.has(String(j._id)))
+      .map((j) => ({ journal: j, lines: reclassLines(j.lines) }))
+      .filter((p) => p.lines.length > 0);
+    const amount = (p: { lines: any[] }) => p.lines.filter((l) => l.accountCode === '1010').reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0);
+    const summary = {
+      apply,
+      toFix: plan.length,
+      alreadyFixed: candidates.filter((j) => done.has(String(j._id))).length,
+      netToBankPkr: Math.round(plan.reduce((s, p) => s + amount(p), 0) * 100) / 100,
+      sample: plan.slice(0, 20).map((p) => ({ journalId: String(p.journal._id), number: p.journal.number, date: p.journal.date, amountPkr: Math.round(amount(p) * 100) / 100 })),
+      fixed: 0,
+      errors: [] as { journalId: string; error: string }[],
+    };
+    if (!apply) return summary;
+    for (const p of plan) {
+      try {
+        const res = await this.ledger.postJournal({
+          date: new Date(p.journal.date),
+          memo: `Reclassification: bank transfer posted to Payment gateway clearing — ${p.journal.number}`,
+          lines: p.lines as any,
+          source: { type: 'reclass_bank_transfer', id: String(p.journal._id), ref: p.journal.number },
+          kind: 'auto', preparedBy: actor.id, approvedBy: actor.id,
+        });
+        if (!res.duplicate) summary.fixed += 1;
+      } catch (e: any) {
+        summary.errors.push({ journalId: String(p.journal._id), error: String(e?.message ?? e).slice(0, 200) });
+      }
+    }
+    return summary;
+  }
+
   async status() {
     const [states, counts, errors, skippedCounts] = await Promise.all([
       this.states.find({}).lean(),

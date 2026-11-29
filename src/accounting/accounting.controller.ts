@@ -14,6 +14,7 @@ import { parseDay } from './accounting.util';
 import { EXPORT_FORMATS, exportTable, type ExportFormat } from './export.util';
 import { AccountingDashboardService } from './dashboard.service';
 import { GiftCardLedgerService } from './gift-cards/gift-card-ledger.service';
+import { ActivityLogService } from '../activity-log/activity-log.service';
 import {
   BackfillDto, CreateAccountDto, CreateAssetDto, CreateJournalDto, DisposeAssetDto, ReasonDto, ReverseDto, UpdateAccountDto, UpdateAssetDto,
   UpdateJournalDto, VendorDto,
@@ -37,6 +38,7 @@ export class AccountingController {
     private readonly posting: PostingService,
     private readonly dash: AccountingDashboardService,
     private readonly giftLedger: GiftCardLedgerService,
+    private readonly activity: ActivityLogService,
   ) {}
 
   private actor(req: any): AcctActor {
@@ -187,6 +189,21 @@ export class AccountingController {
     const from = parseDay(dto.from ?? BOOKS_START);
     if (!from) throw new BadRequestException('Choose a valid date.');
     return { success: true, data: await this.posting.runAll({ from }) };
+  }
+
+  /** Bank-transfer sales posted to Payment gateway clearing before the rule fix: dry run unless `apply` is true. */
+  @Post('posting/repair-bank-transfers')
+  async repairBankTransfers(@Req() req: any, @Body() body: { apply?: unknown }) {
+    const actor = this.actor(req);
+    const apply = body?.apply === true;
+    const data = await this.posting.repairBankTransfers(actor, apply);
+    if (apply) {
+      void this.activity.log({
+        category: 'accounting', action: 'bank_transfer_repair', description: `Bank transfer sales reclassified: ${data.fixed} entries moved to Bank — main`,
+        actorId: actor.id, actorRole: 'admin', targetType: 'accounting', ip: actor.ip, userAgent: actor.userAgent,
+      }).catch(() => undefined);
+    }
+    return { success: true, data };
   }
 
   // Reports
