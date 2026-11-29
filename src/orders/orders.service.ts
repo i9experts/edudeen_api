@@ -1,3 +1,4 @@
+import { holdBlockReason, sellerHoldView } from './order-hold.util';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
 import { actingStaffId } from '../common/acting-staff.context';
 import {
@@ -649,6 +650,7 @@ export class OrdersService {
           // Ship-by = payment time (COD: order creation) + DISPATCH_HOURS; null when nothing is waiting to ship.
           shipBy: sellerShipBy(order, so)?.toISOString() ?? null,
           possibleDuplicate: dupMap.get(String(order._id)) ?? null,
+          hold: sellerHoldView(order),
         };
       }),
     );
@@ -753,6 +755,7 @@ export class OrdersService {
           address: needsAddress ? addressWarnings(order.shippingAddress, user?.phone) : [],
         },
         returnStatus: so.returnStatus ?? 'none',
+        hold: sellerHoldView(order),
         isPaid: order.isPaid || so.isPaid === true,
         codAmount: so.codAmount ?? 0,
         codCollector: so.codCollector ?? null,
@@ -946,6 +949,8 @@ export class OrdersService {
     }
     // Completing credits the seller's ledger, so the buyer must have paid.
     // A COD order is completed via "Mark Paid" once the cash is collected.
+    const held = holdBlockReason(order as any, status);
+    if (held) throw new BadRequestException(held);
     if (status === 'completed' && !order.isPaid && (order.sellerOrders[sellerOrderIndex] as any).isPaid !== true) {
       throw new BadRequestException('Mark this order as paid before completing it');
     }

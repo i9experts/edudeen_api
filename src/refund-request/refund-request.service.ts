@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
+import { computeRefundLines, sumAmounts, sumGiftCard, type RefundLine } from './refund-amounts.util';
 import { DatabaseService } from 'src/database/databaseservice';
 import { FinanceService } from 'src/finance/finance.service';
 import { PaymentService } from 'src/payment/payment.service';
@@ -346,6 +347,7 @@ export class RefundRequestService {
     let settlementCurrency: string;
     let buyerRefundCurrency: string;
     let sellerDebitAmount: number;
+    let lines: RefundLine[] = [];
     try {
       order = await this.databaseService.repositories.orderModel.findOne({
         _id: request.orderId, isDelete: false,
@@ -367,8 +369,14 @@ export class RefundRequestService {
         throw new BadRequestException('One or more items were already refunded or cancelled');
       }
 
-      // Capped by what is still refundable per item (totalPrice minus anything already refunded).
-      buyerRefundAmount = this.round(items.reduce((sum: number, i: any) => sum + Math.max(0, i.totalPrice - (i.refundedAmount ?? 0)), 0));
+      // Per line: whole remainder, or (admin refunds) the chosen units. Capped by what is still refundable.
+      const qtyById = new Map(((request as any).quantities ?? []).map((q: any) => [String(q.itemId), q.quantity]));
+      try {
+        lines = computeRefundLines(items, items.map((i: any) => ({ itemId: String(i._id), quantity: (qtyById.get(String(i._id)) as number | undefined) ?? null })));
+      } catch (e: any) {
+        throw new BadRequestException(e?.message ?? 'Nothing left to refund on these items');
+      }
+      buyerRefundAmount = sumAmounts(lines);
       // A free order has no money to return, but its items can still be refunded to revoke access.
       if (!(buyerRefundAmount > 0) && order.paymentType !== 'free') throw new BadRequestException('Nothing left to refund on these items');
 
@@ -398,7 +406,7 @@ export class RefundRequestService {
         actorId, actorRole, targetType: 'order',
       });
       // The gift-card part of the refunded items goes back on the card (idempotent per request).
-      await this.paymentService.restoreGiftCardForItems(order, sellerOrder, items, `refund-request-${request._id}`);
+      await this.paymentService.restoreGiftCardForItems(order, sellerOrder, lines.map((l) => ({ giftCardDiscountUSD: l.giftCardShare })), `refund-request-${request._id}`);
     } catch (err) {
       await revertClaim();
       throw err;
@@ -448,10 +456,17 @@ export class RefundRequestService {
         (so: any) => so._id.toString() === request.sellerOrderId,
       );
       if (liveSellerOrder) {
+        const lineById = new Map(lines.map((l) => [l.itemId, l]));
         for (const item of liveSellerOrder.items as any[]) {
-          if (request.itemIds.includes(item._id.toString())) {
+          const line = lineById.get(item._id.toString());
+          if (!line) continue;
+          if (line.completesLine) {
             item.status = 'refunded';
             item.refundedAmount = item.totalPrice;
+            item.refundedQuantity = item.quantity;
+          } else {
+            item.refundedAmount = this.round((item.refundedAmount ?? 0) + line.amount);
+            item.refundedQuantity = (item.refundedQuantity ?? 0) + line.quantity;
           }
         }
         await liveOrder.save();
@@ -460,12 +475,17 @@ export class RefundRequestService {
 
     // Returned physical goods go back into stock; digital items have no
     // stock (their access is revoked by the 'refunded' status above).
-    for (const item of items) {
-      if (item.type === 'physical' && item.variantId) {
-        await this.databaseService.repositories.productVariantModel.updateOne(
-          { _id: item.variantId, unlimitedStock: { $ne: true } },
-          { $inc: { stock: item.quantity } },
-        );
+    // (Admin refunds can opt out, e.g. damaged goods that can't be resold.)
+    if ((request as any).restock !== false) {
+      const qtyOf = new Map(lines.map((l) => [l.itemId, l.quantity]));
+      for (const item of items) {
+        const qty = qtyOf.get(String(item._id)) ?? 0;
+        if (item.type === 'physical' && item.variantId && qty > 0) {
+          await this.databaseService.repositories.productVariantModel.updateOne(
+            { _id: item.variantId, unlimitedStock: { $ne: true } },
+            { $inc: { stock: qty } },
+          );
+        }
       }
     }
 
@@ -502,6 +522,100 @@ export class RefundRequestService {
       message: 'Refund approved',
       data: { buyerRefundAmount, buyerRefundCurrency, sellerDebitAmount, settlementCurrency, stripeRefundId },
     };
+  }
+
+  // ── Admin refunds (order console) ────────────────────────────────────────────
+  /** What a refund of these lines would do, without changing anything (the admin refund modal's live totals). */
+  async refundPreview(orderId: string, sellerOrderId: string, requested: { itemId: string; quantity?: number | null }[]) {
+    const { order, sellerOrder } = await this.loadOrderAndSellerOrder(orderId, sellerOrderId);
+    const items = (sellerOrder.items as any[]).filter((i) => requested.some((r) => String(r.itemId) === String(i._id)));
+    let lines: RefundLine[];
+    try { lines = computeRefundLines(items, requested); } catch (e: any) { throw new BadRequestException(e?.message ?? 'Nothing to refund'); }
+    const buyerAmount = sumAmounts(lines);
+    const currency = order.currency || 'USD';
+    const settlementCurrency = sellerOrder.settlementCurrency ?? currency;
+    let sellerDebit: number | null = null;
+    try { sellerDebit = this.exchangeRateService.convertWithSnapshots(buyerAmount, currency, settlementCurrency, (order.fxSnapshots as any) ?? []); } catch { sellerDebit = null; }
+    const paid = isPackagePaid(order as any, sellerOrder);
+    return {
+      success: true,
+      data: {
+        lines,
+        currency,
+        buyerAmount,
+        giftCardRestore: sumGiftCard(lines),
+        sellerDebit, settlementCurrency,
+        paid,
+        method: order.paymentType === 'stripe' ? 'card' : order.paymentType === 'free' ? 'none' : 'manual',
+        settledViaConnect: !!sellerOrder.settledViaConnect,
+        packageStatus: sellerOrder.status,
+      },
+    };
+  }
+
+  /**
+   * Edudeen team refund from the order console: files an admin refund request for the chosen lines (whole or some
+   * units) and approves it straight away through approve() — the same money path as every other refund (seller debit
+   * or COD commission credit-back, gift card restore, targeted Stripe refund, stock). Card orders are refunded through
+   * Stripe; cash / bank-transfer buyers are paid back by hand, so the method and reference are recorded.
+   */
+  async adminRefund(actorId: string, dto: {
+    orderId: string; sellerOrderId: string; lines: { itemId: string; quantity?: number | null }[]; reason: string;
+    restock?: boolean; manualMethod?: string | null; manualReference?: string | null;
+  }) {
+    const { order, sellerOrder } = await this.loadOrderAndSellerOrder(dto.orderId, dto.sellerOrderId);
+    const reason = String(dto.reason ?? '').trim();
+    if (reason.length < 5) throw new BadRequestException('Give a reason (at least 5 characters)');
+    if (!Array.isArray(dto.lines) || !dto.lines.length) throw new BadRequestException('Choose at least one item');
+    const items = (sellerOrder.items as any[]).filter((i) => dto.lines.some((l) => String(l.itemId) === String(i._id)));
+    if (items.length !== new Set(dto.lines.map((l) => String(l.itemId))).size) throw new BadRequestException('One or more items were not found on this package');
+    const freeMsg = refundBlockReason(order as any, items);
+    if (freeMsg) throw new BadRequestException(freeMsg);
+    for (const item of items) {
+      if (item.status === 'cancelled') throw new BadRequestException(`"${item.name}" was cancelled — nothing was charged for it`);
+      if (item.type === 'physical' && !['shipped', 'delivered', 'completed'].includes(sellerOrder.status)) {
+        throw new BadRequestException(`"${item.name}" has not shipped yet — cancel it instead (the buyer is refunded automatically)`);
+      }
+    }
+    if (!isPackagePaid(order as any, sellerOrder) && order.paymentType !== 'free') throw new BadRequestException('This package has not been paid — there is nothing to refund');
+    try { computeRefundLines(items, dto.lines); } catch (e: any) { throw new BadRequestException(e?.message ?? 'Nothing to refund'); }
+    const manual = order.paymentType !== 'stripe' && order.paymentType !== 'free';
+    const method = String(dto.manualMethod ?? '').trim();
+    if (manual && !['cash', 'bank_transfer', 'jazzcash', 'easypaisa', 'other'].includes(method)) {
+      throw new BadRequestException('Choose how the buyer was paid back (cash, bank transfer, JazzCash, Easypaisa or other)');
+    }
+
+    const create = async () => {
+      const open = await this.model.findOne({ sellerOrderId: dto.sellerOrderId, itemIds: { $in: items.map((i) => String(i._id)) }, status: 'pending', isDelete: false }).lean();
+      if (open) throw new BadRequestException('A refund request for one of these items is waiting for review — approve or reject it from Refunds instead');
+      return this.model.create({
+        orderId: dto.orderId, sellerOrderId: dto.sellerOrderId, storeId: sellerOrder.storeId,
+        itemIds: items.map((i) => String(i._id)),
+        quantities: dto.lines.filter((l) => l.quantity != null).map((l) => ({ itemId: String(l.itemId), quantity: Math.floor(Number(l.quantity)) })),
+        restock: dto.restock !== false,
+        manualRefund: manual ? { method, reference: String(dto.manualReference ?? '').trim().slice(0, 120) || null } : null,
+        requestedBy: actorId, requestedByRole: 'admin', reason: reason.slice(0, 500), status: 'pending',
+        history: [trailEntry('requested', actorId, 'admin')],
+      });
+    };
+    let created: any;
+    if (this.redis?.isConnected) {
+      let failure: unknown = null;
+      const outcome = await this.redis.withLock(`refund-claim:${dto.sellerOrderId}`, 15000, async () => {
+        try { created = await create(); } catch (e) { failure = e; }
+      });
+      if (outcome === 'lock_not_acquired') throw new BadRequestException('Another refund on this package is being processed — try again in a moment');
+      if (failure) throw failure;
+    } else {
+      created = await create();
+    }
+    try {
+      return await this.approve(actorId, 'admin', String(created._id));
+    } catch (err) {
+      // Nothing was refunded (approve() undoes its own claim): drop the helper request so it never sits in a review queue.
+      await this.model.updateOne({ _id: created._id }, { $set: { isDelete: true, resolutionNotes: `Admin refund failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}` } }).catch(() => undefined);
+      throw err;
+    }
   }
 
   /** Best-effort trail write; a failure here must never undo or block a decision that already happened. */

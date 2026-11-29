@@ -73,6 +73,17 @@ export class RefundRequest {
   @Prop({ type: String, default: null })
   stripeRefundId: string | null;
 
+  // Admin refunds: units per line (absent = whole remaining line), whether returned physical units go back to stock,
+  // and how a cash / bank-transfer buyer was paid back (no money API for those).
+  @Prop({ type: [Object], default: undefined })
+  quantities?: { itemId: string; quantity: number }[];
+
+  @Prop({ type: Boolean, default: true })
+  restock: boolean;
+
+  @Prop({ type: Object, default: null })
+  manualRefund: { method: string; reference: string | null } | null;
+
   @Prop({ type: String, default: null })
   reviewedBy: string | null;
 

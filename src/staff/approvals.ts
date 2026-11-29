@@ -13,6 +13,8 @@ export const APPROVAL_ROUTES: ApprovalRoute[] = [
   { key: 'payout', label: 'Approve a seller payout', method: 'PATCH', re: /^\/api\/admin\/finance\/payouts\/[^/]+\/approve$/i },
   { key: 'payout_retry', label: 'Retry a failed payout', method: 'PATCH', re: /^\/api\/admin\/finance\/payouts\/[^/]+\/retry$/i },
   { key: 'refund', label: 'Approve a refund', method: 'PATCH', re: /^\/api\/refund-request\/[^/]+\/approve$/i },
+  { key: 'admin_order_refund', label: 'Refund an order from the order console', method: 'POST', re: /^\/api\/admin\/orders\/[^/]+\/(refund|return-to-sender)$/i, required: true },
+  { key: 'admin_order_goodwill', label: 'Give a buyer an Edudeen-funded goodwill coupon', method: 'POST', re: /^\/api\/admin\/orders\/[^/]+\/goodwill$/i, required: true },
   { key: 'payment_proof', label: 'Approve a payment proof', method: 'PATCH', re: /^\/api\/admin\/manual-payments\/[^/]+\/approve$/i },
   { key: 'order_mark_paid', label: 'Mark an order as paid by hand', method: 'PUT', re: /^\/api\/orders\/mark-paid\/[^/]+$/i, required: true },
   { key: 'manual_payment_account', label: 'Change the platform payment account', method: 'PUT', re: /^\/api\/admin\/platform-config\/manual-payment$/i, required: true },

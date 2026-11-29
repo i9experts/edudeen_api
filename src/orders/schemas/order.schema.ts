@@ -151,6 +151,11 @@ export class OrderItem {
   @Prop({ default: 0 })
   refundedAmount: number;
 
+  // Units of this line refunded so far (admin partial-quantity refunds). 0 on older orders; a line refunded in full
+  // has status 'refunded' whatever this says.
+  @Prop({ type: Number, default: 0 })
+  refundedQuantity: number;
+
   @Prop({ default: 0 })
   downloadCount!: number;
 
@@ -405,6 +410,13 @@ export class SellerOrder {
   @Prop({ type: String, default: null })
   cancelReason: string | null;
 
+  // Delivery problems the Edudeen team recorded on this package (failed attempt, rescheduled, returned to sender).
+  @Prop({ type: [Object], default: [] })
+  deliveryIssues: { kind: 'failed_attempt' | 'rescheduled' | 'returned_to_sender'; reason: string | null; note: string | null; rescheduledFor: Date | null; by: string; at: Date }[];
+
+  @Prop({ type: Number, default: 0 })
+  deliveryAttempts: number;
+
   @Prop({
     type: String,
     enum: [
@@ -630,6 +642,18 @@ export class Order {
   })
   attributionSource: string;
 
+  // Admin hold: sellers see "On hold — don't ship" and can't move the order to shipped while it is set.
+  @Prop({ type: Object, default: null })
+  adminHold: { onHold: boolean; reason: string; sellerNote: string | null; heldBy: string; heldAt: Date; releasedBy?: string | null; releasedAt?: Date | null } | null;
+
+  // Internal risk flags (never shown to the buyer or seller).
+  @Prop({ type: [Object], default: [] })
+  adminFlags: { kind: 'suspicious' | 'fraud' | 'cod_risk' | 'other'; note: string | null; by: string; at: Date }[];
+
+  // Phone confirmation attempts for cash-on-delivery orders.
+  @Prop({ type: [Object], default: [] })
+  codConfirmations: { outcome: 'confirmed' | 'no_answer' | 'refused' | 'wrong_number'; note: string | null; by: string; at: Date }[];
+
   @Prop({ default: false })
   isDelete: boolean;
 
@@ -669,6 +693,7 @@ OrderSchema.index({ 'sellerOrders.items.status': 1 });
 // Seller sidebar "returns pending" count ($match on returnStatus 'requested') used to scan the collection.
 OrderSchema.index({ 'sellerOrders.items.returnStatus': 1 });
 OrderSchema.index({ paymentStatus: 1 });
+OrderSchema.index({ 'adminHold.onHold': 1 }, { partialFilterExpression: { 'adminHold.onHold': true } });
 OrderSchema.index({ createdAt: -1 });
 // perf: compound indexes for hot query paths (additive)
 OrderSchema.index({ 'sellerOrders.storeId': 1, createdAt: -1 });

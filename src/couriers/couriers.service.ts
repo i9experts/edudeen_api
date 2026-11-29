@@ -1,4 +1,5 @@
-﻿import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+﻿import { isOnHold } from '../orders/order-hold.util';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { actingStaffId } from '../common/acting-staff.context';
 import { courierDeliveryEnabled, DEFAULT_COURIER_SETTINGS, DELIVERY_COURIER_IDS } from 'src/checkout/courier-settings.util';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
@@ -107,6 +108,7 @@ export class CouriersService {
     if (so.fulfillmentType === 'digital') throw new BadRequestException('Digital orders are not shipped');
     if (!['pending', 'processing'].includes(so.status)) throw new BadRequestException(`This order is already ${so.status}`);
     if (so.shipment?.trackingNumber) throw new BadRequestException('A shipment is already booked for this order');
+    if (isOnHold(order)) throw new BadRequestException("This order is on hold by the Edudeen team — don't book a courier yet");
     const a = order.shippingAddress;
     if (!a?.addressLine1 || !a?.city || !a?.phoneNumber) throw new BadRequestException('The delivery address is incomplete');
 
