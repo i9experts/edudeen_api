@@ -86,6 +86,7 @@ import { AdminStoresModule } from './admin-stores/admin-stores.module';
 import { StoreTeamModule } from './store-team/store-team.module';
 import { PhoneVerificationModule } from './phone-verification/phone-verification.module';
 import { AcademyModule } from './academy/academy.module';
+import { SocialPostsModule } from './social-posts/social-posts.module';
 import { ManagedStoresModule } from './managed-stores/managed-stores.module';
 import { OperationsModule } from './operations/operations.module';
 import { AccountingModule } from './accounting/accounting.module';
@@ -184,6 +185,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     StoreTeamModule,
     PhoneVerificationModule,
     AcademyModule,
+    SocialPostsModule,
     ManagedStoresModule,
     OperationsModule,
     AccountingModule,

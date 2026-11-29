@@ -32,6 +32,8 @@ export const AI_FEATURE_DEFS = {
   semantic_search:   { label: 'Semantic search (embeddings)', group: 'platform', credits: 0 },
   // --- Phase 5 follow-ups ---
   quiz_generator:    { label: 'Quiz generator',            group: 'studio',   credits: 8 },
+  // --- Marketing ---
+  social_post:       { label: 'Social post writer (per language)', group: 'studio', credits: 5 },
 } as const;
 
 export type AiFeatureKey = keyof typeof AI_FEATURE_DEFS;
