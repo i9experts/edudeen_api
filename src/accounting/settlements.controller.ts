@@ -19,7 +19,8 @@ import { EXPORT_FORMATS, exportTable, type ExportFormat } from './export.util';
 import { AcctSettings } from './schemas/accounting.schemas';
 import { StripeSettlementService } from './stripe/stripe-settlement.service';
 import { CodRemittanceService } from './cod/cod-remittance.service';
-import { CodRemittanceUpdateDto, ReasonDto, StripeSettingsDto, StripeSyncDto } from './dto/accounting.dto';
+import { CourierInvoiceService } from './shipping/courier-invoice.service';
+import { CodRemittanceUpdateDto, CourierInvoicePaymentDto, CourierInvoiceUpdateDto, ReasonDto, StripeSettingsDto, StripeSyncDto } from './dto/accounting.dto';
 
 const STATEMENT_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -38,6 +39,7 @@ export class SettlementsController {
   constructor(
     private readonly stripe: StripeSettlementService,
     private readonly cod: CodRemittanceService,
+    private readonly invoices: CourierInvoiceService,
     private readonly ledger: AccountingService,
     private readonly activity: ActivityLogService,
     @InjectModel(AcctSettings.name) private readonly settings: Model<AcctSettings>,
@@ -163,6 +165,90 @@ export class SettlementsController {
     const { body, contentType, ext } = await exportTable(table, format);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Disposition', `attachment; filename="outstanding-cod-${new Date().toISOString().slice(0, 10)}.${ext}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(body);
+  }
+
+  // ── Courier invoices (prepaid parcels Edudeen booked) ───────────────────────
+  @Post('courier-invoices/preview')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: STATEMENT_MAX_BYTES } }))
+  previewInvoice(@UploadedFile() file: Express.Multer.File | undefined, @Body() body: Record<string, string>) {
+    if (!file?.buffer?.length) throw new BadRequestException('Upload the courier invoice (.csv or .xlsx).');
+    let override: Record<string, string> | null = null;
+    if (body?.mapping) { try { override = JSON.parse(body.mapping); } catch { throw new BadRequestException('Invalid column mapping.'); } }
+    return { success: true, data: { fileName: file.originalname, ...this.invoices.preview(file.buffer, String(body?.courier ?? 'other'), override) } };
+  }
+
+  @Get('courier-invoices')
+  async listInvoices(@Query() q: Record<string, string>) {
+    return { success: true, data: await this.invoices.list({ ...q, page: Number(q.page) || 1, limit: Number(q.limit) || 30 }) };
+  }
+
+  @Get('courier-invoices/:id')
+  async getInvoice(@Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.get(id) }; }
+
+  /** Multipart: `file` (optional invoice file) + the header fields; `mapping` and `lines` are JSON strings when given. */
+  @Post('courier-invoices')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: STATEMENT_MAX_BYTES } }))
+  async createInvoice(@Req() req: any, @UploadedFile() file: Express.Multer.File | undefined, @Body() body: Record<string, string>) {
+    const json = (v: string | undefined, what: string) => {
+      if (!v) return null;
+      try { return JSON.parse(v); } catch { throw new BadRequestException(`Invalid ${what}.`); }
+    };
+    const lines = json(body?.lines, 'parcel lines');
+    if (lines && (!Array.isArray(lines) || lines.length > 500)) throw new BadRequestException('Add at most 500 parcels by hand; upload the invoice for more.');
+    const data = await this.invoices.create(this.actor(req), {
+      courier: body?.courier, invoiceRef: body?.invoiceRef || null, invoiceDate: body?.invoiceDate, dueDate: body?.dueDate || null,
+      otherCharges: Number(body?.otherCharges) || 0, otherChargesAccount: body?.otherChargesAccount || null, invoiceTotal: Number(body?.invoiceTotal) || 0,
+      notes: body?.notes || null, file: file?.buffer ?? null, fileName: file?.originalname ? String(file.originalname).slice(0, 200) : null,
+      mapping: json(body?.mapping, 'column mapping'),
+      lines: (lines ?? []).map((l: any) => ({ trackingNumber: String(l?.trackingNumber ?? ''), charge: Number(l?.charge) || 0 })),
+    });
+    return { success: true, data };
+  }
+
+  @Patch('courier-invoices/:id')
+  async updateInvoice(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: CourierInvoiceUpdateDto) {
+    return { success: true, data: await this.invoices.update(this.actor(req), id, dto) };
+  }
+
+  @Post('courier-invoices/:id/submit')
+  async submitInvoice(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.submit(this.actor(req), id) }; }
+
+  @Post('courier-invoices/:id/approve')
+  async approveInvoice(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.approve(this.actor(req), id) }; }
+
+  @Post('courier-invoices/:id/reject')
+  async rejectInvoice(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: ReasonDto) {
+    return { success: true, data: await this.invoices.reject(this.actor(req), id, dto.reason) };
+  }
+
+  @Post('courier-invoices/:id/void')
+  async voidInvoice(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.voidDraft(this.actor(req), id) }; }
+
+  @Post('courier-invoices/:id/payment')
+  async recordInvoicePayment(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: CourierInvoicePaymentDto) {
+    return { success: true, data: await this.invoices.recordPayment(this.actor(req), id, dto) };
+  }
+
+  @Post('courier-invoices/:id/payment/approve')
+  async approveInvoicePayment(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.approvePayment(this.actor(req), id) }; }
+
+  @Post('courier-invoices/:id/payment/reject')
+  async rejectInvoicePayment(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return { success: true, data: await this.invoices.rejectPayment(this.actor(req), id) }; }
+
+  @Get('shipping-pnl')
+  async shippingPnl(@Query() q: Record<string, string>) {
+    return { success: true, data: await this.invoices.pnl({ from: q.from || undefined, to: q.to || undefined, courier: q.courier || undefined }) };
+  }
+
+  @Get('shipping-pnl/export')
+  async exportShippingPnl(@Query() q: Record<string, string>, @Res() res: Response) {
+    const format = (EXPORT_FORMATS as readonly string[]).includes(q.format) ? (q.format as ExportFormat) : 'csv';
+    const table = await this.invoices.pnlTable({ from: q.from || undefined, to: q.to || undefined, courier: q.courier || undefined });
+    const { body, contentType, ext } = await exportTable(table, format);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="shipping-pnl-${new Date().toISOString().slice(0, 10)}.${ext}"`);
     res.setHeader('Cache-Control', 'no-store');
     res.send(body);
   }

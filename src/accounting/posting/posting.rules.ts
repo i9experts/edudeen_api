@@ -25,7 +25,7 @@ export function clearingAccountFor(paymentMethodType: string | null | undefined)
   const pm = String(paymentMethodType ?? '').toLowerCase();
   if (pm === 'stripe' || pm === 'card') return A.stripeClearing;
   if (pm === 'cash_on_delivery' || pm === 'cod') return A.codReceivable;
-  if (pm === 'bank_transfer' || pm === 'manual' || pm === 'manual_transfer' || pm === 'jazzcash' || pm === 'easypaisa') return A.bank;
+  if (pm === 'bank_transfer' || pm === 'manual_bank_transfer' || pm === 'manual' || pm === 'manual_transfer' || pm === 'jazzcash' || pm === 'easypaisa') return A.bank;
   return A.gatewayClearing;
 }
 

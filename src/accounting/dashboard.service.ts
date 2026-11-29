@@ -6,6 +6,7 @@ import archiver from 'archiver';
 import { CodRemittanceService } from './cod/cod-remittance.service';
 import { StripeSettlementService } from './stripe/stripe-settlement.service';
 import { GiftCardLedgerService } from './gift-cards/gift-card-ledger.service';
+import { CourierInvoiceService } from './shipping/courier-invoice.service';
 import { PassThrough } from 'node:stream';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
@@ -56,6 +57,7 @@ export class AccountingDashboardService {
     @Optional() private readonly cod?: CodRemittanceService,
     @Optional() private readonly stripe?: StripeSettlementService,
     @Optional() private readonly giftLedger?: GiftCardLedgerService,
+    @Optional() private readonly courierInvoices?: CourierInvoiceService,
   ) {}
 
   // ── Dashboard ───────────────────────────────────────────────────────────────
@@ -159,6 +161,10 @@ export class AccountingDashboardService {
       journals: { count: journals, latest: latest.map((j: any) => ({ id: String(j._id), number: j.number ?? null, date: j.date, memo: j.memo, total: j.total ?? null })) },
     };
     if (this.cod) out.codRemittances = (await this.cod.list({ status: 'submitted', limit: 1 })).total;
+    if (this.courierInvoices) {
+      out.courierInvoices = (await this.courierInvoices.list({ status: 'submitted', limit: 1 })).total;
+      out.courierInvoicePayments = (await this.courierInvoices.list({ paymentStatus: 'pending', limit: 1 })).total;
+    }
     // Tax / EOBI payments recorded and waiting for an approver.
     out.statutoryPayments = await this.statutory.countDocuments({ status: 'submitted' });
     if (withPayroll) {
@@ -218,7 +224,12 @@ export class AccountingDashboardService {
     if (this.giftLedger) {
       try { giftCardUncreditedPkr = await this.giftLedger.owedToSellersPkr(); } catch (err: any) { this.logger.warn(`Gift card owed-to-sellers alert failed: ${err?.message}`); }
     }
-    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch, giftCardUncreditedPkr: giftCardUncreditedPkr > 1 ? giftCardUncreditedPkr : 0 };
+    // Parcels Edudeen shipped, delivered more than 30 days ago, with no courier cost recorded (invoice or COD statement).
+    let shippingUncosted = 0;
+    if (this.courierInvoices) {
+      try { shippingUncosted = (await this.courierInvoices.pnl({}, now)).uncostedOver30; } catch (err: any) { this.logger.warn(`Shipping cost alert failed: ${err?.message}`); }
+    }
+    return { mou, unverifiedTaxYears: taxYears, codOverdue, stripeReview, statutory, giftCardMismatch, giftCardUncreditedPkr: giftCardUncreditedPkr > 1 ? giftCardUncreditedPkr : 0, shippingUncosted };
   }
 
   // ── Finance pack ────────────────────────────────────────────────────────────

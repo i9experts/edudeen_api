@@ -116,3 +116,86 @@ export class CodRemittanceItem {
 }
 export const CodRemittanceItemSchema = SchemaFactory.createForClass(CodRemittanceItem);
 CodRemittanceItemSchema.index({ sellerOrderId: 1 });
+
+// ── Courier invoices (prepaid parcels Edudeen booked) ───────────────────────────────
+export const INVOICE_LINE_STATUSES = ['matched', 'unknown', 'duplicate'] as const;
+export type InvoiceLineStatus = (typeof INVOICE_LINE_STATUSES)[number];
+
+@Schema({ _id: false })
+export class CourierInvoiceLine {
+  @Prop({ type: String, required: true }) trackingNumber: string;
+  @Prop({ type: String, default: null }) orderId: string | null;
+  @Prop({ type: String, default: null }) orderNumber: string | null;
+  @Prop({ type: String, default: null }) sellerOrderId: string | null;
+  @Prop({ type: String, default: null }) storeId: string | null;
+  /** Edudeen keeps the buyer's shipping on this parcel (platform fulfilment / Edudeen's COD courier). */
+  @Prop({ type: Boolean, default: false }) platformShipping: boolean;
+  /** What the courier charged for this parcel, PKR (negative = credit note line). */
+  @Prop({ type: Number, default: 0 }) charge: number;
+  @Prop({ type: String, enum: INVOICE_LINE_STATUSES, default: 'unknown' }) status: InvoiceLineStatus;
+  @Prop({ type: String, default: null }) note: string | null;
+  @Prop({ type: String, default: null }) duplicateOf: string | null;
+}
+export const CourierInvoiceLineSchema = SchemaFactory.createForClass(CourierInvoiceLine);
+
+@Schema({ _id: false })
+export class CourierInvoicePayment {
+  @Prop({ type: Date, required: true }) date: Date;
+  @Prop({ type: Number, required: true }) amount: number;
+  @Prop({ type: String, required: true }) bankAccount: string;
+  @Prop({ type: String, default: null }) reference: string | null;
+  @Prop({ type: String, default: null }) preparedBy: string | null;
+}
+export const CourierInvoicePaymentSchema = SchemaFactory.createForClass(CourierInvoicePayment);
+
+/**
+ * A courier's invoice for prepaid parcels Edudeen booked (shipping it pays the courier for). Prepared by finance,
+ * approved by someone else: approval posts Dr Courier & shipping expense / Cr Courier payables (2110) and claims every
+ * parcel in `acct_courier_invoice_items` so a parcel is never charged twice. Paying it is a second prepare → approve
+ * step (Dr 2110 / Cr bank). COD parcels' charges come from COD remittances instead.
+ */
+@Schema({ timestamps: true, collection: 'acct_courier_invoices' })
+export class CourierInvoice {
+  @Prop({ type: String, enum: COD_COURIERS, required: true }) courier: CodCourier;
+  @Prop({ type: String, default: null }) invoiceRef: string | null;
+  @Prop({ type: Date, required: true }) invoiceDate: Date;
+  @Prop({ type: Date, default: null }) dueDate: Date | null;
+  @Prop({ type: [CourierInvoiceLineSchema], default: [] }) lines: CourierInvoiceLine[];
+  /** PKR. parcelsTotal = sum of counted lines; otherCharges and invoiceTotal are entered from the invoice. */
+  @Prop({ type: Number, default: 0 }) parcelsTotal: number;
+  @Prop({ type: Number, default: 0 }) otherCharges: number;
+  @Prop({ type: String, default: '5010' }) otherChargesAccount: string;
+  @Prop({ type: Number, default: 0 }) invoiceTotal: number;
+  @Prop({ type: String, default: null }) notes: string | null;
+  @Prop({ type: String, default: null }) fileName: string | null;
+  @Prop({ type: Object, default: null }) mapping: { tracking: string; charge: string } | null;
+  @Prop({ type: String, enum: ['draft', 'submitted', 'approved', 'void'], default: 'draft' }) status: 'draft' | 'submitted' | 'approved' | 'void';
+  @Prop({ type: String, default: null }) preparedBy: string | null;
+  @Prop({ type: String, default: null }) submittedBy: string | null;
+  @Prop({ type: Date, default: null }) submittedAt: Date | null;
+  @Prop({ type: String, default: null }) approvedBy: string | null;
+  @Prop({ type: Date, default: null }) approvedAt: Date | null;
+  @Prop({ type: String, default: null }) rejectReason: string | null;
+  /** Payment: recorded by a preparer (pending), approved by someone else (posted). */
+  @Prop({ type: String, enum: ['unpaid', 'pending', 'paid'], default: 'unpaid' }) paymentStatus: 'unpaid' | 'pending' | 'paid';
+  @Prop({ type: CourierInvoicePaymentSchema, default: null }) pendingPayment: CourierInvoicePayment | null;
+  @Prop({ type: [CourierInvoicePaymentSchema], default: [] }) payments: CourierInvoicePayment[];
+  @Prop({ type: [String], default: [] }) journalIds: string[];
+}
+export const CourierInvoiceSchema = SchemaFactory.createForClass(CourierInvoice);
+CourierInvoiceSchema.index({ status: 1, invoiceDate: -1 });
+CourierInvoiceSchema.index({ 'lines.trackingNumber': 1 });
+
+/** Claims a parcel's courier charge for exactly one approved invoice (unique on the normalised tracking number). */
+@Schema({ timestamps: true, collection: 'acct_courier_invoice_items' })
+export class CourierInvoiceItem {
+  @Prop({ type: String, required: true, unique: true }) trackingNumber: string;
+  @Prop({ type: String, required: true }) invoiceId: string;
+  @Prop({ type: String, default: null }) orderId: string | null;
+  @Prop({ type: String, default: null }) sellerOrderId: string | null;
+  @Prop({ type: String, required: true }) courier: string;
+  @Prop({ type: Number, default: 0 }) charge: number;
+  @Prop({ type: Date, required: true }) invoiceDate: Date;
+}
+export const CourierInvoiceItemSchema = SchemaFactory.createForClass(CourierInvoiceItem);
+CourierInvoiceItemSchema.index({ sellerOrderId: 1 });

@@ -49,6 +49,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '2020', name: 'Buyer refunds payable', type: 'liability', subtype: 'payable' },
   { code: '2030', name: 'Stripe Connect seller funds in transit', type: 'liability', subtype: 'payable', description: 'Destination charges for sellers paid through their own Stripe account: their share until Stripe transfers it.' },
   { code: '2100', name: 'Accounts payable — vendors', type: 'liability', subtype: 'payable' },
+  { code: '2110', name: 'Courier payables', type: 'liability', subtype: 'payable', description: 'Approved courier invoices for parcels Edudeen booked (TCS, Leopards, PostEx), until paid from the bank.' },
   { code: '2200', name: 'Sales tax payable', type: 'liability', subtype: 'tax_payable' },
   { code: '2210', name: 'Withholding tax payable', type: 'liability', subtype: 'tax_payable' },
   { code: '2220', name: 'Income tax withheld — salaries', type: 'liability', subtype: 'tax_payable' },
@@ -121,6 +122,8 @@ export const POSTING_ACCOUNTS = {
   suspense: '1990',
   gatewayFees: '5000',
   courierExpense: '5010',
+  courierPayable: '2110',
+  shippingIncome: '4300',
   chargebackLoss: '5130',
   giftCardLiability: '2410',
   giftCardOwedSellers: '2420',
@@ -144,6 +147,7 @@ export const SOURCE_TYPES = [
   'depreciation', 'asset_purchase', 'asset_disposal', 'opening_balance', 'reversal', 'payroll',
   'stripe_btx', 'stripe_fees', 'cod_remittance', 'statutory_payment',
   'gift_card_tx', 'gift_card_breakage',
+  'platform_shipping', 'platform_shipping_reversal', 'courier_invoice', 'courier_invoice_payment',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

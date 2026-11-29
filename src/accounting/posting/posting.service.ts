@@ -9,6 +9,7 @@ import { BASE_CURRENCY, BOOKS_START, type SourceType } from '../accounting.const
 import { parseDay } from '../accounting.util';
 import { AccountingService } from '../accounting.service';
 import { AcctPostingState, AcctSourceMark, JournalEntry } from '../schemas/accounting.schemas';
+import { ShippingIncomeService } from '../shipping/shipping-income.service';
 import {
   convertDraftLines, postAddon, postGiftCardBreakage, postGiftCardTx, postPayoutCompleted, postPlanInvoice, postPlanRefund, postPremiumPayment, postSellerTx,
   type GiftCardInput, type PostingDraft, type RuleResult,
@@ -70,6 +71,7 @@ export class PostingService {
     @InjectModel(AcctPostingState.name) private readonly states: Model<AcctPostingState>,
     @InjectModel(PremiumPayment.name) private readonly premiumPayments: Model<PremiumPayment>,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly shipping?: ShippingIncomeService,
   ) {}
 
   /** Runs every source once. Safe on several instances: a Redis lock when available, and the unique source index always. */
@@ -100,6 +102,15 @@ export class PostingService {
       stats.ms = Date.now() - started;
       out[source] = stats;
       await this.states.updateOne({ sourceType: source }, { $set: { lastRunAt: new Date(), lastRun: stats } }, { upsert: true });
+    }
+    // Shipping Edudeen keeps on packages it ships (one journal per package, scanned from orders).
+    if (this.shipping) {
+      const started = Date.now();
+      const stats = { posted: 0, skipped: 0, errors: 0, ms: 0 };
+      try { await this.shipping.run(fx, stats, opts.from ?? null); } catch (err: any) { stats.errors++; this.logger.error(`Posting platform_shipping failed: ${err?.message}`); }
+      stats.ms = Date.now() - started;
+      out.platform_shipping = stats;
+      await this.states.updateOne({ sourceType: 'platform_shipping' }, { $set: { lastRunAt: new Date(), lastRun: stats } }, { upsert: true });
     }
     return out;
   }
@@ -331,7 +342,7 @@ export class PostingService {
     const sk = new Map(skippedCounts.map((x) => [x._id, x.n]));
     return {
       booksStart: BOOKS_START,
-      sources: [...RUNNER_SOURCES, 'depreciation'].map((k) => ({
+      sources: [...RUNNER_SOURCES, 'platform_shipping', 'depreciation'].map((k) => ({
         source: k, posted: c.get(k)?.n ?? 0, totalPkr: c.get(k)?.total ?? 0, skipped: sk.get(k) ?? 0,
         watermark: s.get(k)?.watermark ?? null, lastRunAt: s.get(k)?.lastRunAt ?? null, lastRun: s.get(k)?.lastRun ?? null,
         errors: errors.filter((e) => e.sourceType === k).length,

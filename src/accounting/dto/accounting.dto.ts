@@ -136,3 +136,29 @@ export class CodRemittanceUpdateDto {
   @IsOptional() @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => CodLineDto) upsertLines?: CodLineDto[];
   @IsOptional() @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) @MaxLength(60, { each: true }) removeTrackings?: string[];
 }
+
+export class CourierInvoiceLineDto {
+  @IsString() @MaxLength(60) trackingNumber: string;
+  @Type(() => Number) @IsNumber() @Min(-10_000_000) @Max(10_000_000) charge: number;
+}
+
+export class CourierInvoiceUpdateDto {
+  @IsOptional() @IsIn(['tcs', 'leopards', 'postex', 'other']) courier?: string;
+  @IsOptional() @IsString() @MaxLength(80) invoiceRef?: string | null;
+  @IsOptional() @Matches(DAY) invoiceDate?: string;
+  @IsOptional() @Matches(DAY) dueDate?: string | null;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(100_000_000) otherCharges?: number;
+  @IsOptional() @IsString() @Matches(/^\d{3,6}$/) otherChargesAccount?: string | null;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(1_000_000_000) invoiceTotal?: number;
+  @IsOptional() @IsString() @MaxLength(500) notes?: string | null;
+  /** Add or replace parcels (by tracking number). */
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => CourierInvoiceLineDto) upsertLines?: CourierInvoiceLineDto[];
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsString({ each: true }) @MaxLength(60, { each: true }) removeTrackings?: string[];
+}
+
+export class CourierInvoicePaymentDto {
+  @Matches(DAY) date: string;
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(0.01) @Max(1_000_000_000) amount?: number;
+  @IsString() @Matches(/^\d{3,6}$/) bankAccount: string;
+  @IsOptional() @IsString() @MaxLength(80) reference?: string | null;
+}

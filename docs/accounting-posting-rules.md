@@ -323,6 +323,73 @@ actually settled stays in Stripe clearing (same as marketplace sales).
 **Edge cases:** a balance put back on a card after its breakage was booked re-opens 2410 for that card (shows as
 a reconciliation difference); disabled cards still count as owed to the holder until refunded or expired.
 
+### 13. Shipping Edudeen keeps (`platform_shipping`) and courier invoices (`courier_invoice`)
+
+**Who keeps the buyer's shipping today** (from `FinanceService.shippingCreditFor`):
+
+| Package | Seller credited the shipping? | Who has the money |
+|---|---|---|
+| Seller ships, buyer paid by card / bank transfer | Yes (`shippingCredit`, inside the `sale` entry) | Seller, via the payable |
+| Seller ships, cash on delivery by the seller's rider | No | Seller (never reached Edudeen) |
+| Edudeen ships (`fulfillmentMode = platform`), any rail | **No** | **Edudeen** |
+| Cash on delivery by Edudeen's courier (`codCollector = platform`) | **No** | **Edudeen** (the courier keeps the delivery charge for it) |
+
+So sellers are **not** over-credited. Before this section the shipping Edudeen keeps was never booked at all: the
+`sale` entry only carries `shippingCredit`, which is 0 for these packages.
+
+**Shipping income.** A package whose shipping Edudeen keeps posts one journal when it is **delivered** (or
+completed), dated `deliveredAt` (else `paidAt`, else the order's last update). Source id `<orderId>:<sellerOrderId>`.
+
+- Dr the order's payment rail (the same account as its sale: Stripe clearing 1100, COD receivable 1110, bank 1010,
+  or gateway clearing 1120) with the buyer as party / Cr **Shipping income (4300)**, store tagged.
+- In the order currency, converted at that day's rate like every other auto entry.
+- **Skipped:** digital packages, no shipping charged (free shipping), free orders, and packages paid through the
+  seller's own Stripe account (Connect: the shipping was inside Edudeen's application fee, which section 9 books as
+  commission).
+- **Cancelled after it was booked** (`platform_shipping_reversal`): the cancellation refunds a fully cancelled
+  package's shipping to the buyer, so the income is reversed. **Returns are not reversed**: a return refunds the
+  items only, never the delivery charge.
+- **Delivered before 1 July 2026:** not posted (opening balances).
+- Scanned from orders by `updatedAt` every 15 minutes with the other sources (Posting status row
+  `platform_shipping`); **Backfill from a date** covers it too.
+
+**Free shipping / Edudeen-paid delivery** is not negative income: what the courier charges is an expense when its
+cost is known (below).
+
+**Courier invoices** (Accounting → Courier invoices), for **prepaid** parcels Edudeen booked (COD parcels' charges
+come from COD remittances, section 10):
+
+1. Upload the courier's invoice (CSV or .xlsx; tracking and charge columns found automatically for TCS, Leopards and
+   PostEx, editable) or type the parcels in; enter the invoice total and any other charges (fuel surcharge, tax on the
+   invoice).
+2. Parcels are matched by tracking number: matched, unknown (not our parcel), or duplicate (charged on another
+   approved invoice, or listed twice). Duplicates block approval.
+3. Prepared by finance, approved by someone else (owner exempt). Approval claims each matched parcel in
+   `acct_courier_invoice_items` (unique tracking number) and posts:
+   - Dr Courier & shipping expense (5010) per parcel, store tagged; unknown parcels to Suspense (1990);
+   - Dr other charges to their account (default 5010);
+   - any gap between the invoice total and its lines to Suspense;
+   - Cr **Courier payables (2110)** for the invoice total, courier as vendor party (`courier:<id>`).
+4. **Paying it** is a second prepare → approve step: Dr Courier payables / Cr the bank or cash account (source
+   `courier_invoice_payment:<invoice>:<n>`). Partial payments are allowed.
+
+No cost is accrued at booking: the courier booking APIs return no charge (only the checkout quote, which is what the
+buyer paid), so the cost is booked from the invoice.
+
+**Shipping P&L** (Accounting → Reports → Shipping P&L): parcels Edudeen shipped, delivered in the range, by month
+and courier: shipping income (the booked journal amount; estimated at the order's rate if not posted yet) against
+courier cost (approved invoice lines + approved COD statement charges), margin on parcels with a known cost, and
+parcels still without a cost, aged. The finance dashboard warns when parcels delivered more than 30 days ago have no
+courier cost recorded.
+
+**Found while building this (not changed):**
+- Checkout takes a store package's type from its **first** item (`payment.service.ts`, `storeItems[0].type`). If
+  that item is digital, the package is 'digital' with `shippingFee` 0 even when it also holds physical items, so any
+  shipping charged for that store is attributed to no package: neither credited to the seller nor booked here.
+  Worth checking whether such carts are charged shipping at all.
+- `clearingAccountFor` maps `bank_transfer` / `manual` but not the order value `manual_bank_transfer`, so bank-transfer
+  sales (and their shipping) land in Payment gateway clearing (1120) rather than Bank (1010).
+
 ## Year-end close
 
 - **No closing entries.** Reports compute the year end:
@@ -338,8 +405,8 @@ a reconciliation difference); disabled cards still count as owed to the holder u
   (sections 9 and 10).
 - **Suspense (1990)** must be reviewed: unmatched card receipts, gift card payments with no card issued,
   gift card refunds, unknown COD parcels and statement differences land there for a manual reclassification.
-- **Shipping income when Edudeen ships** (`fulfillmentMode = platform`). The shipping is still
-  credited to the seller's balance today, as on the seller ledger.
+- **Shipping on store packages whose first item is digital** (physical items after it): attributed to no package
+  (section 13).
 - **Gift cards bought before 1 July 2026:** their balance at that day must be entered on 2410 in the opening
   balances (the gift card report suggests the amount).
 - **Gift card credits for packages completed before automatic crediting** are not credited by themselves: an

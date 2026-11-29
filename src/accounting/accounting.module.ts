@@ -55,11 +55,17 @@ import {
   StripeSettlementService,
 } from './stripe/stripe-settlement.service';
 import { CodRemittanceService } from './cod/cod-remittance.service';
+import { CourierInvoiceService } from './shipping/courier-invoice.service';
+import { ShippingIncomeService } from './shipping/shipping-income.service';
 import {
   CodRemittance,
   CodRemittanceItem,
   CodRemittanceItemSchema,
   CodRemittanceSchema,
+  CourierInvoice,
+  CourierInvoiceItem,
+  CourierInvoiceItemSchema,
+  CourierInvoiceSchema,
   StripeBalanceTxn,
   StripeBalanceTxnSchema,
 } from './schemas/settlement.schemas';
@@ -93,6 +99,8 @@ import {
       { name: StripeBalanceTxn.name, schema: StripeBalanceTxnSchema },
       { name: CodRemittance.name, schema: CodRemittanceSchema },
       { name: CodRemittanceItem.name, schema: CodRemittanceItemSchema },
+      { name: CourierInvoice.name, schema: CourierInvoiceSchema },
+      { name: CourierInvoiceItem.name, schema: CourierInvoiceItemSchema },
       // Read-only here (dashboard alerts / approvals); the statutory module owns it.
       { name: StatutoryPayment.name, schema: StatutoryPaymentSchema },
     ]),
@@ -107,6 +115,8 @@ import {
     AccountingJobs,
     StripeSettlementService,
     CodRemittanceService,
+    ShippingIncomeService,
+    CourierInvoiceService,
     {
       // Read-only Stripe client for the settlement sync (same key as checkout); null when Stripe isn't configured.
       provide: ACCT_STRIPE_READER,
