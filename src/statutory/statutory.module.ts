@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
+import { RedisModule } from '../redis/redis.module';
 import { UploadModule } from '../upload/upload.module';
 import { AccountingModule } from '../accounting/accounting.module';
 import {
@@ -28,6 +29,8 @@ import { StatutoryJobs } from './statutory.jobs';
 /** Tax & EOBI payments: liabilities from approved payroll, payments (PSID / CPR) posted to the books, filing files. */
 @Module({
   imports: [
+    // JwtAuthGuard (used on every controller here) injects RedisService: without this it gets undefined at runtime.
+    RedisModule,
     AuthModule,
     UploadModule,
     AccountingModule,

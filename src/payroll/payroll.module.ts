@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuthModule } from '../auth/auth.module';
+import { RedisModule } from '../redis/redis.module';
 import { UploadModule } from '../upload/upload.module';
 import { AccountingModule } from '../accounting/accounting.module';
 import {
@@ -34,6 +35,8 @@ import {
 /** Payroll & incentives: pay profiles, claims, advances, monthly runs posted to the company books (AccountingModule). */
 @Module({
   imports: [
+    // JwtAuthGuard (used on every controller here) injects RedisService: without this it gets undefined at runtime.
+    RedisModule,
     AuthModule,
     UploadModule,
     AccountingModule,
