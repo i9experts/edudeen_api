@@ -39,6 +39,7 @@ import { ProductBulkService } from './product-bulk.service';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { BROWSE_VERSION_KEY } from '../common/guest-cache.util';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
@@ -46,7 +47,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 export class productController implements OnModuleInit, OnModuleDestroy {
   // Guest browse/rail lists are cached for a minute; any catalog/product/category/campaign change bumps the version (below).
   private static readonly BROWSE_TTL_S = 60;
-  private static readonly BROWSE_VER_KEY = 'pbc:ver';
+  private static readonly BROWSE_VER_KEY = BROWSE_VERSION_KEY;
   private static readonly BROWSE_TOPICS = new Set(['catalog', 'products', 'categories', 'campaigns', 'store', 'storefront', 'marketplace', 'config']);
   private unsubscribe: (() => void) | null = null;
 
@@ -252,13 +253,17 @@ export class productController implements OnModuleInit, OnModuleDestroy {
   @UseGuards(OptionalJwtAuthGuard)
   @Get('also-bought/:id')
   async getAlsoBought(@Req() req: any, @Param('id') id: string, @Query('limit') limit?: string) {
-    return this.ProductsService.getAlsoBought(id, clampInt(limit, 8, 1, 20), req.user?.userId ?? null);
+    const userId = req.user?.userId ?? null;
+    const lim = clampInt(limit, 8, 1, 20);
+    return this.cachedBrowse(!userId, { alsoBought: String(id), lim }, () => this.ProductsService.getAlsoBought(id, lim, userId));
   }
 
   @UseGuards(OptionalJwtAuthGuard)
   @Get('also-viewed/:id')
   async getAlsoViewed(@Req() req: any, @Param('id') id: string, @Query('limit') limit?: string) {
-    return this.ProductsService.getAlsoViewed(id, clampInt(limit, 12, 1, 20), req.user?.userId ?? null);
+    const userId = req.user?.userId ?? null;
+    const lim = clampInt(limit, 12, 1, 20);
+    return this.cachedBrowse(!userId, { alsoViewed: String(id), lim }, () => this.ProductsService.getAlsoViewed(id, lim, userId));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

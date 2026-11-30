@@ -62,7 +62,15 @@ describe('CuratedCollectionsService.overview', () => {
     const productsService: any = {
       getShapedProductsByIds: jest.fn((ids: string[]) => Promise.resolve(ids.filter((id) => id !== 'c2').map((id) => ({ _id: id, name: id })))),
     };
-    const redis: any = { get: jest.fn(() => Promise.resolve(cached)), set: jest.fn(() => Promise.resolve()), del: jest.fn() };
+    // Only the row-list key starts filled; the guest copy of the whole response is written and read like real Redis.
+    const store = new Map<string, string>();
+    const redis: any = {
+      store,
+      get: jest.fn((k: string) => Promise.resolve(k.startsWith('curated:overview:v1:') ? cached : store.get(k) ?? null)),
+      set: jest.fn((k: string, v: string) => { store.set(k, v); return Promise.resolve(); }),
+      del: jest.fn(),
+      incrBy: jest.fn(() => Promise.resolve()),
+    };
     const svc = new CuratedCollectionsService(model, { repositories } as any, productsService, redis);
     return { svc, productModel, productsService, redis, model };
   }
@@ -88,6 +96,19 @@ describe('CuratedCollectionsService.overview', () => {
     expect(res.data).toHaveLength(1);
     expect(productModel.find).not.toHaveBeenCalled();
     expect(productsService.getShapedProductsByIds).toHaveBeenCalledWith(['c1'], null);
+  });
+
+  it('shares one guest copy for a minute, but always shapes a signed-in viewer\'s own prices', async () => {
+    const rows = [{ type: 'pick', key: 'p', title: 'P', subtitle: '', slug: 'p', total: 1, productIds: ['c1'] }];
+    const { svc, productsService, redis } = setup(JSON.stringify(rows));
+    await svc.overview(null);
+    await svc.overview(null);
+    expect(productsService.getShapedProductsByIds).toHaveBeenCalledTimes(1);
+    expect(redis.set).toHaveBeenCalledWith(expect.stringMatching(/^curated:overview-page:/), expect.any(String), 60);
+    await svc.overview('user-1');
+    await svc.overview('user-1');
+    expect(productsService.getShapedProductsByIds).toHaveBeenCalledTimes(3);
+    expect(productsService.getShapedProductsByIds).toHaveBeenLastCalledWith(['c1'], 'user-1');
   });
 
   it('works without redis', async () => {

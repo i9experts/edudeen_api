@@ -9,6 +9,7 @@ import { filterRailEligible } from '../products/home-rail.util';
 import { CURRICULA } from '../products/schemas/product.schema';
 import { getDescendantIds } from '../categories/category-tree.util';
 import { RedisService } from '../redis/redis.service';
+import { guestCached } from '../common/guest-cache.util';
 import { CuratedCollection, CuratedCollectionDocument } from './schemas/curated-collection.schema';
 import { attachProducts, categoryRowOrder, clampPerRow, OVERVIEW_MAX_PICKS, type OverviewRow } from './collections-overview.util';
 
@@ -114,13 +115,31 @@ export class CuratedCollectionsService {
     return { _id: c._id, title: c.title, slug: c.slug, subtitle: c.subtitle, description: c.description, image: c.image };
   }
 
+  // Signed-out visitors all see the same shelves, so their copy is shared for a minute (see guestCached).
+  private static readonly GUEST_TTL_S = 60;
+  private static readonly PICKS_VERSION_KEY = 'curated:ver';
+  private guest<T>(viewerId: string | null | undefined, scope: string, keyParts: unknown, load: () => Promise<T>): Promise<T> {
+    return guestCached(this.redis, {
+      guest: !viewerId, scope, keyParts, ttlS: CuratedCollectionsService.GUEST_TTL_S,
+      extraVersionKey: CuratedCollectionsService.PICKS_VERSION_KEY,
+    }, load);
+  }
+
   async homeShelves(viewerId?: string | null) {
+    return this.guest(viewerId, 'curated:home', null, () => this.buildHomeShelves(viewerId));
+  }
+
+  private async buildHomeShelves(viewerId?: string | null) {
     const rows = await (this.model as any).find({ ...this.liveFilter(), showOnHome: true }).sort({ order: 1, createdAt: -1 }).limit(6).lean();
     const shelves = await Promise.all(rows.map(async c => ({ ...this.shape(c), products: filterRailEligible(await this.resolveProducts(c, 12, viewerId)) })));
     return { success: true, data: shelves.filter(s => s.products.length > 0) };
   }
 
   async bySlug(slug: string, viewerId?: string | null) {
+    return this.guest(viewerId, 'curated:page', String(slug ?? ''), () => this.buildBySlug(slug, viewerId));
+  }
+
+  private async buildBySlug(slug: string, viewerId?: string | null) {
     const c = await (this.model as any).findOne({ ...this.liveFilter(), slug: String(slug ?? '') }).lean();
     if (!c) throw new NotFoundException('This collection is not available');
     return { success: true, data: { ...this.shape(c), products: await this.resolveProducts(c, MAX_PICKED, viewerId) } };
@@ -134,6 +153,10 @@ export class CuratedCollectionsService {
    *  The row list (ids only) is cached 5 minutes; products are shaped per viewer so prices and discounts stay theirs. */
   async overview(viewerId: string | null, perRowInput?: unknown) {
     const perRow = clampPerRow(perRowInput);
+    return this.guest(viewerId, 'curated:overview-page', perRow, () => this.buildOverview(viewerId, perRow));
+  }
+
+  private async buildOverview(viewerId: string | null, perRow: number) {
     let rows: OverviewRow[] | null = null;
     try {
       const hit = await this.redis?.get(this.overviewKey(perRow));
@@ -201,7 +224,10 @@ export class CuratedCollectionsService {
     const redis = this.redis;
     if (!redis) return;
     try {
-      await Promise.all(Array.from({ length: 13 }, (_, i) => redis.del(this.overviewKey(i + 4))));
+      await Promise.all([
+        ...Array.from({ length: 13 }, (_, i) => redis.del(this.overviewKey(i + 4))),
+        redis.incrBy(CuratedCollectionsService.PICKS_VERSION_KEY, 1, 86400), // guest copies of shelves + overview
+      ]);
     } catch (e) {
       this.logger.warn(`overview cache clear failed: ${(e as Error)?.message}`);
     }

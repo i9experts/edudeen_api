@@ -1414,21 +1414,33 @@ export class StoreService {
         // A price range only narrows the set; ordering/paging stay on the plain path below.
         filter._id = { $in: list.length ? list.map((r) => r._id) : ['__none__'] };
         const sort = qSort === 'best_rated' ? { averageRating: -1, createdAt: -1 } : { createdAt: -1 };
-        total    = await productModel.countDocuments(filter);
-        products = await productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean();
+        [total, products] = await Promise.all([
+          productModel.countDocuments(filter),
+          productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean(),
+        ]);
       }
     } else {
       const sort = qSort === 'best_rated' ? { averageRating: -1, createdAt: -1 } : { createdAt: -1 };
-      total    = await productModel.countDocuments(filter);
-      products = await productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean();
+      [total, products] = await Promise.all([
+        productModel.countDocuments(filter),
+        productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean(),
+      ]);
     }
 
     // Cheapest active variant per product — powers the card price and, when
     // the buyer has an active subscription to this store, the member price.
+    // Variants, the seller badge and the store's running campaigns are independent: fetched together (one round trip).
     const productIds = products.map((p: any) => p._id.toString());
-    const variants = await this.databaseService.repositories.productVariantModel.find({
-      productId: { $in: productIds }, status: 'active', isDelete: false,
-    }).sort({ price: 1 }).lean();
+    const [variants, seller, storeCampaigns] = await Promise.all([
+      this.databaseService.repositories.productVariantModel.find({
+        productId: { $in: productIds }, status: 'active', isDelete: false,
+      }).sort({ price: 1 }).lean(),
+      // Every product on this page belongs to the same store/seller — one lookup, not per-product. Same
+      // `sellerName`/`sellerVerified` fields the generic `ProductCard` (app) reads on every other listing endpoint.
+      this.databaseService.repositories.sellerModel.findById(store.sellerId).select('name isVerified').lean(),
+      // Same active-campaign resolution checkout pricing uses, once for the page.
+      this.marketingService.getActiveCampaignsForStore(storeId),
+    ]);
     const cheapestByProduct = new Map<string, any>();
     // Every active variant per product — the shared `variants[]` shape every
     // other listing endpoint returns (getProductsByCategoryId, search,
@@ -1443,18 +1455,6 @@ export class StoreService {
       variantsByProduct.get(v.productId)!.push(v);
     }
 
-    // Every product on this page belongs to the same store/seller — one
-    // lookup, not per-product. Same `sellerName`/`sellerVerified` fields the
-    // generic `ProductCard` (app) reads on every other listing endpoint.
-    const seller = await this.databaseService.repositories.sellerModel
-      .findById(store.sellerId)
-      .select('name isVerified')
-      .lean();
-
-    // Every product on this page belongs to the same store, so this is one
-    // lookup for the whole page, not per-product — same active-campaign
-    // resolution checkout pricing uses.
-    const storeCampaigns = await this.marketingService.getActiveCampaignsForStore(storeId);
     // Strict per-product participation (marketing/campaign-eligibility.util.ts): only products ticked for the campaign
     // carry it, priced from the LIST price (owner rule R1) per variant.
     const enrichedProducts = products.map((p: any) => {

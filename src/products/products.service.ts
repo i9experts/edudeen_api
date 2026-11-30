@@ -45,6 +45,7 @@ import { assertClassRangeRule, assertTitleRule, normalizeTitle, productWarnings,
 import { titleKey, titlesSimilar, samePrice } from './listing-duplicate.util';
 import { CONTACT_FLAG, scanImagesForContactInfo, scanListingText } from './contact-info.util';
 import { RedisService } from 'src/redis/redis.service';
+import { TtlCache } from '../common/ttl-cache.util';
 import { aggregateProductSales } from 'src/analytics/utils/order-aggregation.util';
 import {
   PREVIEW_RATE_LIMIT_MAX,
@@ -76,6 +77,9 @@ function assertValidPrice(value: unknown, field: string, { nullable = false } = 
 
 @Injectable()
 export class ProductsService {
+  /** Ids of live stores, shared by every public listing on this instance (see restrictToActiveStores). */
+  private readonly activeStoreIds = new TtlCache<string[]>(30_000, 1);
+
   constructor(
     private databaseService: DatabaseService,
     private activityLogService: ActivityLogService,
@@ -107,15 +111,12 @@ export class ProductsService {
   private async attachCampaignBadges<T extends { storeId?: string }>(
     products: T[],
     customerId?: string | null,
+    prefetched?: Map<string, any[]>,
   ): Promise<T[]> {
     const storeIds = [
       ...new Set(products.map((p) => p.storeId).filter(Boolean)),
     ] as string[];
-    // Premium early access: an active member also sees a campaign starting within their earlyAccessHours.
-    const ent = customerId && this.premiumService ? await this.premiumService.getEntitlements(customerId) : null;
-    const campaignsByStore = storeIds.length
-      ? await this.marketingService.getActiveCampaignsForStores(storeIds, ent?.isPremium ? { earlyAccessHours: ent.earlyAccessHours } : {})
-      : new Map();
+    const campaignsByStore = prefetched ?? (await this.loadCampaignsForStores(storeIds, customerId));
 
     // Per-product participation (marketing/campaign-eligibility.util.ts): a product only carries the sale when it is
     // in the campaign. Two batched queries for the page, none when no store is in a campaign.
@@ -162,9 +163,58 @@ export class ProductsService {
     });
   }
 
+  /** Active campaigns per store for a page of products (one query). Premium early access: an active member also sees
+   *  a campaign starting within their earlyAccessHours. */
+  private async loadCampaignsForStores(storeIds: string[], customerId?: string | null): Promise<Map<string, any[]>> {
+    if (!storeIds.length) return new Map();
+    const ent = customerId && this.premiumService ? await this.premiumService.getEntitlements(customerId) : null;
+    return this.marketingService.getActiveCampaignsForStores(storeIds, ent?.isPremium ? { earlyAccessHours: ent.earlyAccessHours } : {});
+  }
+
   /** Edudeen Premium decoration (no-op when the premium module is absent). See PremiumEntitlementsService.decorateProducts. */
-  private async withPremium<T extends Record<string, any>>(products: T[], customerId?: string | null): Promise<T[]> {
-    return this.premiumService ? this.premiumService.decorateProducts(products, customerId ?? null) : products;
+  private async withPremium<T extends Record<string, any>>(products: T[], customerId?: string | null, storeSettings?: Map<string, any>): Promise<T[]> {
+    return this.premiumService ? this.premiumService.decorateProducts(products, customerId ?? null, storeSettings ? { storeSettings } : {}) : products;
+  }
+
+  /**
+   * Everything a product card needs on top of the product document (variants, store name and holiday, seller badge,
+   * course summary, running sale, Premium price), for a whole page at once. All lookups run in PARALLEL: they only
+   * depend on the page's ids, so a page costs one database round trip of latency here instead of seven in a row.
+   */
+  private async decorateForListing(products: any[], customerId?: string | null): Promise<any[]> {
+    if (!products.length) return [];
+    const { productVariantModel, sellerModel, storeModel } = this.databaseService.repositories;
+    const productIds = products.map((p) => p._id.toString());
+    const storeIds = [...new Set(products.map((p) => p.storeId).filter(Boolean).map(String))];
+    const sellerIds = [...new Set(products.map((p) => p.sellerId).filter(Boolean))];
+    const [variants, sellers, storeNameMap, holidayMap, withSummary, campaignsByStore, premiumSettings] = await Promise.all([
+      productVariantModel.find({ productId: { $in: productIds }, status: 'active', isDelete: false }).lean(),
+      sellerModel.find({ _id: { $in: sellerIds } }).select('name isVerified').lean(),
+      resolveStoreNames(storeModel, storeIds),
+      resolveStoreHolidays(storeModel, storeIds),
+      this.attachCourseSummary(products),
+      this.loadCampaignsForStores(storeIds, customerId),
+      // Optional: on failure decorateProducts loads (and guards) it itself.
+      this.premiumService ? this.premiumService.loadStoreSettings(storeIds).catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+
+    const variantMap: Record<string, any[]> = {};
+    for (const v of variants as any[]) (variantMap[v.productId] ??= []).push(v);
+    const sellerMap = new Map((sellers as any[]).map((s) => [s._id.toString(), s]));
+
+    const shaped = withSummary.map((p: any) => {
+      const seller = sellerMap.get(p.sellerId?.toString());
+      return this.sanitizeDigitalForPublicView({
+        ...p,
+        // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
+        sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
+        storeName: storeNameMap.get(String(p.storeId)) ?? null,
+        storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
+        sellerVerified: seller ? !!seller.isVerified : false,
+        variants: variantMap[p._id.toString()] || [],
+      });
+    });
+    return this.withPremium(await this.attachCampaignBadges(shaped, customerId, campaignsByStore), customerId, premiumSettings);
   }
 
   // Strips the private Cloudinary file manifest (publicId/name/size/mimeType)
@@ -578,11 +628,13 @@ export class ProductsService {
    *  `storeId.$in` the query already has (e.g. a campaign's participating
    *  stores) instead of overwriting it. */
   private async restrictToActiveStores(query: any): Promise<void> {
-    const activeIds: string[] = (
+    // Every public listing needs this list; it changes only when a store is approved, suspended or deleted, so each
+    // API instance keeps it for 30 s instead of paying a database round trip per request. Copied: the query owns it.
+    const activeIds: string[] = [...(await this.activeStoreIds.get('active', async () => (
       await this.databaseService.repositories.storeModel
         .find({ status: 'active', isDelete: false }, { _id: 1 })
         .lean()
-    ).map((s: any) => s._id.toString());
+    ).map((s: any) => s._id.toString())))];
 
     if (query.storeId?.$in) {
       const existing = new Set(query.storeId.$in as string[]);
@@ -836,61 +888,7 @@ export class ProductsService {
       }
     }
 
-    const productIds = products.map((p) => p._id.toString());
-
-    // 2️⃣ Variants, seller + store names: independent
-    // batched lookups for the whole page, run in parallel (one round trip of latency, not four).
-    const storeIds = [
-      ...new Set(products.map((p) => p.storeId).filter(Boolean)),
-    ];
-    const sellerIds = [
-      ...new Set(products.map((p) => p.sellerId).filter(Boolean)),
-    ];
-    const [variants, sellers, storeNameMap, holidayMap] = await Promise.all([
-      productVariantModel
-        .find({
-          productId: { $in: productIds },
-          status: 'active',
-          isDelete: false,
-        })
-        .lean(),
-      sellerModel
-        .find({ _id: { $in: sellerIds } })
-        .select('name isVerified')
-        .lean(),
-      resolveStoreNames(
-        this.databaseService.repositories.storeModel,
-        storeIds as string[],
-      ),
-      resolveStoreHolidays(this.databaseService.repositories.storeModel, storeIds as string[]),
-    ]);
-
-    const variantMap: Record<string, any[]> = {};
-    for (const v of variants) {
-      if (!variantMap[v.productId]) {
-        variantMap[v.productId] = [];
-      }
-      variantMap[v.productId].push(v);
-    }
-    const sellerMap = new Map(
-      sellers.map((s) => [s._id.toString(), s]),
-    );
-
-    const productsWithVariants = await this.withPremium(await this.attachCampaignBadges(
-      (await this.attachCourseSummary(products)).map((p) => {
-        const seller = sellerMap.get(p.sellerId?.toString());
-        return this.sanitizeDigitalForPublicView({
-          ...p,
-          // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
-          sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
-          storeName: storeNameMap.get(String(p.storeId)) ?? null,
-          storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
-          sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
-        });
-      }),
-      customerId,
-    ), customerId);
+    const productsWithVariants = await this.decorateForListing(products, customerId);
 
     return {
       message: 'Products fetched successfully',
@@ -926,61 +924,7 @@ export class ProductsService {
     products: any[],
     customerId?: string | null,
   ) {
-    const productVariantModel =
-      this.databaseService.repositories.productVariantModel;
-    const sellerModel = this.databaseService.repositories.sellerModel;
-
-    const productIds = products.map((p) => p._id.toString());
-    const variants = await productVariantModel
-      .find({
-        productId: { $in: productIds },
-        status: 'active',
-        isDelete: false,
-      })
-      .lean();
-
-    const variantMap: Record<string, any[]> = {};
-    for (const v of variants) {
-      if (!variantMap[v.productId]) variantMap[v.productId] = [];
-      variantMap[v.productId].push(v);
-    }
-
-    const storeIds = [
-      ...new Set(products.map((p) => p.storeId).filter(Boolean)),
-    ];
-    // Batch-resolve seller name + verification badge across every distinct
-    // seller present in this batch — same one-query-instead-of-N pattern as
-    // getProductsByCategoryId, so search results and getShapedProductsByIds
-    // (recently-viewed, recent searches) carry the same badge.
-    const sellerIds = [
-      ...new Set(products.map((p) => p.sellerId).filter(Boolean)),
-    ];
-    const sellers = await sellerModel
-      .find({ _id: { $in: sellerIds } })
-      .select('name isVerified')
-      .lean();
-    const sellerMap = new Map(sellers.map((s) => [s._id.toString(), s]));
-    const storeNameMap = await resolveStoreNames(
-      this.databaseService.repositories.storeModel,
-      storeIds as string[],
-    );
-    const holidayMap = await resolveStoreHolidays(this.databaseService.repositories.storeModel, storeIds as string[]);
-
-    return this.withPremium(await this.attachCampaignBadges(
-      (await this.attachCourseSummary(products)).map((p) => {
-        const seller = sellerMap.get(p.sellerId?.toString());
-        return this.sanitizeDigitalForPublicView({
-          ...p,
-          // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
-          sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
-          storeName: storeNameMap.get(String(p.storeId)) ?? null,
-          storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
-          sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
-        });
-      }),
-      customerId,
-    ), customerId);
+    return this.decorateForListing(products, customerId);
   }
 
   /** Matching product ids ordered by relevance tier, then featured, then newest (capped at 500 matches). */
@@ -1493,7 +1437,8 @@ export class ProductsService {
       viaPreviousSlug = !!product;
     }
 
-    if (!product || !(await this.isStoreLive(product.storeId))) {
+    // The store's status is checked with the store lookup below (one round trip, not a separate one first).
+    if (!product || typeof product.storeId !== 'string' || !isValidObjectId(product.storeId)) {
       return {
         message: 'Product not found',
         success: false,
@@ -1535,6 +1480,29 @@ export class ProductsService {
 
     const pricedVariants = rawVariants;
 
+    // Everything else the page needs depends only on the product and its store, so it is fetched together: one
+    // round trip of latency instead of one per lookup.
+    const storeIds = [String(product.storeId)];
+    const [campaignsByStore, courseSummary, isBestseller, publicCoupon, premiumSettings, [canReview, hasReviewed]] = await Promise.all([
+      this.loadCampaignsForStores(storeIds, customerId),
+      (product as any).deliveryFormat === 'course'
+        ? this.attachCourseSummary([product as any]).then(([w]) => (w as any).courseSummary)
+        : Promise.resolve(undefined),
+      this.isBestsellerProduct(String(product._id), (product as any).purchaseCount),
+      this.findPublicCouponBadge(product as any),
+      this.premiumService ? this.premiumService.loadStoreSettings(storeIds).catch(() => undefined) : Promise.resolve(undefined),
+      // Only for a logged-in caller: may THIS buyer review the product? Same rule as RatingService.addReview.
+      // `hasReviewed` uses the same filter addReview uses to detect an existing review.
+      customerId
+        ? Promise.all([
+            checkVerifiedPurchase(this.databaseService.repositories.orderModel, customerId, product._id.toString(), null),
+            this.databaseService.repositories.ratingModel
+              .exists({ userId: customerId, productId: product._id.toString(), isDelete: false })
+              .then((hit: unknown) => !!hit),
+          ])
+        : Promise.resolve([undefined, undefined] as [undefined, undefined]),
+    ]);
+
     // The campaign price is computed per variant (same helper as the listings), so the variants go through the
     // badge step with the product. While a campaign's sale runs on a variant the seller's own markdown is hidden.
     const [withCampaign] = await this.attachCampaignBadges([
@@ -1551,22 +1519,19 @@ export class ProductsService {
         // Only the 4 public holiday fields, and only while a holiday is in force.
         storeHoliday: publicHoliday(store),
       }),
-    ], customerId);
+    ], customerId, campaignsByStore);
     const { variants: campaignVariants, ...productWithSeller } = withCampaign as any;
     let variants: any[] = campaignVariants ?? pricedVariants;
     // Canonical URL slug; slugRedirect = the request used an OLD slug, so the web should replace the URL.
-    if ((product as any).deliveryFormat === 'course') {
-      const [withSummary] = await this.attachCourseSummary([productWithSeller as any]);
-      (productWithSeller as any).courseSummary = (withSummary as any).courseSummary;
-    }
+    if ((product as any).deliveryFormat === 'course') (productWithSeller as any).courseSummary = courseSummary;
     (productWithSeller as any).canonicalSlug = product.slug;
     (productWithSeller as any).slugRedirect = viaPreviousSlug;
-    (productWithSeller as any).isBestseller = await this.isBestsellerProduct(String(product._id), (product as any).purchaseCount);
-    (productWithSeller as any).publicCoupon = await this.findPublicCouponBadge(product as any);
+    (productWithSeller as any).isBestseller = isBestseller;
+    (productWithSeller as any).publicCoupon = publicCoupon;
 
     // Edudeen Premium: teaser percent for everyone, member price on the variants for active members.
     {
-      const [decorated] = await this.withPremium([{ ...(productWithSeller as any), variants }], customerId);
+      const [decorated] = await this.withPremium([{ ...(productWithSeller as any), variants }], customerId, premiumSettings);
       if (decorated) {
         if (decorated.premiumPercent) {
           (productWithSeller as any).premiumPercent = decorated.premiumPercent;
@@ -1586,18 +1551,6 @@ export class ProductsService {
             variants[0],
           )
         : null;
-
-    // Only for a logged-in caller: may THIS buyer review the product? Same rule as RatingService.addReview.
-    // One indexed-by-user query on the single-product endpoint — never on list endpoints.
-    // `hasReviewed` (same filter addReview uses to detect an existing review) is one more query, run alongside.
-    const [canReview, hasReviewed] = customerId
-      ? await Promise.all([
-          checkVerifiedPurchase(this.databaseService.repositories.orderModel, customerId, product._id.toString(), null),
-          this.databaseService.repositories.ratingModel
-            .exists({ userId: customerId, productId: product._id.toString(), isDelete: false })
-            .then((hit: unknown) => !!hit),
-        ])
-      : [undefined, undefined];
 
     return {
       message: 'Product fetched successfully',
