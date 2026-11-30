@@ -29,7 +29,7 @@ export class UpdateVariantDto {
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(3)
+  @ArrayMaxSize(10)
   @ValidateNested({ each: true })
   @Type(() => VariantOptionDto)
   options?: VariantOptionDto[];
