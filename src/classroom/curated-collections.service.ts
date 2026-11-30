@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -8,7 +8,9 @@ import { sanitizeDigitalForPublicView } from '../products/product-public-view.ut
 import { filterRailEligible } from '../products/home-rail.util';
 import { CURRICULA } from '../products/schemas/product.schema';
 import { getDescendantIds } from '../categories/category-tree.util';
+import { RedisService } from '../redis/redis.service';
 import { CuratedCollection, CuratedCollectionDocument } from './schemas/curated-collection.schema';
+import { attachProducts, categoryRowOrder, clampPerRow, OVERVIEW_MAX_PICKS, type OverviewRow } from './collections-overview.util';
 
 export const MAX_PICKED = 60;
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -67,7 +69,10 @@ export class CuratedCollectionsService {
     @InjectModel(CuratedCollection.name) private readonly model: Model<CuratedCollectionDocument>,
     private readonly databaseService: DatabaseService,
     private readonly productsService: ProductsService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
+
+  private readonly logger = new Logger(CuratedCollectionsService.name);
 
   private liveFilter() {
     const now = new Date();
@@ -80,19 +85,25 @@ export class CuratedCollectionsService {
     };
   }
 
+  /** Products a pick's rule matches (live listings only), excluding the given ids. */
+  private async ruleFilter(rule: any, exclude: unknown[]) {
+    const filter: any = { status: 'active', isDelete: false, isTest: { $ne: true }, _id: { $nin: exclude } };
+    if (rule.educationLevel) filter.educationLevel = rule.educationLevel;
+    if (rule.curriculum) filter.curricula = rule.curriculum;
+    if (rule.categoryId) {
+      const catIds = isValidObjectId(rule.categoryId) ? await getDescendantIds(this.databaseService.repositories.categoryModel, String(rule.categoryId)) : [String(rule.categoryId)];
+      filter.$or = [{ categoryId: rule.categoryId }, { subCategoryId: { $in: catIds } }];
+    }
+    if (rule.tags?.length) filter.tags = { $in: rule.tags };
+    return filter;
+  }
+
   /** Hand-picked products first (in the admin's order), then rule matches by sales. */
   private async resolveProducts(c: any, limit: number, viewerId?: string | null) {
     const picked = c.productIds?.length ? await this.productsService.getShapedProductsByIds(c.productIds.slice(0, limit), viewerId ?? null) : [];
     let products: any[] = picked;
     if (products.length < limit && hasRule(c.rule)) {
-      const filter: any = { status: 'active', isDelete: false, isTest: { $ne: true }, _id: { $nin: products.map((p: any) => p._id) } };
-      if (c.rule.educationLevel) filter.educationLevel = c.rule.educationLevel;
-      if (c.rule.curriculum) filter.curricula = c.rule.curriculum;
-      if (c.rule.categoryId) {
-        const catIds = isValidObjectId(c.rule.categoryId) ? await getDescendantIds(this.databaseService.repositories.categoryModel, String(c.rule.categoryId)) : [String(c.rule.categoryId)];
-        filter.$or = [{ categoryId: c.rule.categoryId }, { subCategoryId: { $in: catIds } }];
-      }
-      if (c.rule.tags?.length) filter.tags = { $in: c.rule.tags };
+      const filter = await this.ruleFilter(c.rule, products.map((p: any) => p._id));
       const ids = (await this.databaseService.repositories.productModel.find(filter).sort({ purchaseCount: -1, averageRating: -1 }).limit(limit - products.length).select('_id').lean()).map((p: any) => String(p._id));
       products = [...products, ...(await this.productsService.getShapedProductsByIds(ids, viewerId ?? null))];
     }
@@ -113,6 +124,87 @@ export class CuratedCollectionsService {
     const c = await (this.model as any).findOne({ ...this.liveFilter(), slug: String(slug ?? '') }).lean();
     if (!c) throw new NotFoundException('This collection is not available');
     return { success: true, data: { ...this.shape(c), products: await this.resolveProducts(c, MAX_PICKED, viewerId) } };
+  }
+
+  // ── Shop by collection ────────────────────────────────────────────────────
+  private static readonly OVERVIEW_CACHE_TTL = 300;
+  private overviewKey = (perRow: number) => `curated:overview:v1:${perRow}`;
+
+  /** "Shop by collection": every live pick, then the main categories with products, each with its first products.
+   *  The row list (ids only) is cached 5 minutes; products are shaped per viewer so prices and discounts stay theirs. */
+  async overview(viewerId: string | null, perRowInput?: unknown) {
+    const perRow = clampPerRow(perRowInput);
+    let rows: OverviewRow[] | null = null;
+    try {
+      const hit = await this.redis?.get(this.overviewKey(perRow));
+      if (hit) rows = JSON.parse(hit);
+    } catch (e) {
+      this.logger.warn(`overview cache read failed: ${(e as Error)?.message}`);
+    }
+    if (!rows) {
+      rows = await this.buildOverviewRows(perRow);
+      try {
+        await this.redis?.set(this.overviewKey(perRow), JSON.stringify(rows), CuratedCollectionsService.OVERVIEW_CACHE_TTL);
+      } catch (e) {
+        this.logger.warn(`overview cache write failed: ${(e as Error)?.message}`);
+      }
+    }
+    const ids = [...new Set(rows.flatMap((r) => r.productIds))];
+    const shaped = ids.length ? (await this.productsService.getShapedProductsByIds(ids, viewerId ?? null)).map((p: any) => sanitizeDigitalForPublicView(p)) : [];
+    return { success: true, data: attachProducts(rows, shaped) };
+  }
+
+  private async buildOverviewRows(perRow: number): Promise<OverviewRow[]> {
+    const { productModel, categoryModel, storeModel } = this.databaseService.repositories;
+    const activeStoreIds = (await storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean()).map((s: any) => String(s._id));
+    // Same visibility as the catalogue grid: live listing, not a test, sold by an active store.
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true }, storeId: { $in: activeStoreIds } };
+    const rankSort = { purchaseCount: -1, averageRating: -1, createdAt: -1 } as const;
+    const idsOf = (docs: any[]) => docs.map((d) => String(d._id));
+
+    const picks = await (this.model as any).find(this.liveFilter()).sort({ order: 1, createdAt: -1 }).limit(OVERVIEW_MAX_PICKS).lean();
+    const pickRows = await Promise.all(picks.map(async (c: any): Promise<OverviewRow> => {
+      const wanted = (c.productIds ?? []).filter((id: unknown) => isValidObjectId(id)).slice(0, MAX_PICKED);
+      const liveSet = new Set(wanted.length ? idsOf(await productModel.find({ ...base, _id: { $in: wanted } }).select('_id').lean()) : []);
+      const picked = wanted.map(String).filter((id: string) => liveSet.has(id));
+      let ruleIds: string[] = [];
+      let ruleTotal = 0;
+      if (hasRule(c.rule) && picked.length < MAX_PICKED) {
+        const filter = { ...(await this.ruleFilter(c.rule, picked)), storeId: base.storeId };
+        [ruleTotal, ruleIds] = await Promise.all([
+          productModel.countDocuments(filter),
+          picked.length < perRow ? productModel.find(filter).sort(rankSort).limit(perRow - picked.length).select('_id').lean().then(idsOf) : Promise.resolve([]),
+        ]);
+      }
+      return {
+        type: 'pick', key: `pick:${c.slug}`, title: c.title, subtitle: c.subtitle ?? '', slug: c.slug,
+        total: Math.min(MAX_PICKED, picked.length + ruleTotal),
+        productIds: [...picked.slice(0, perRow), ...ruleIds].slice(0, perRow),
+      };
+    }));
+
+    const [roots, countRows] = await Promise.all([
+      categoryModel.find({ parentId: null, status: 'active', isDelete: { $ne: true } }).select('_id name slug description sortOrder').lean(),
+      productModel.aggregate([{ $match: base }, { $group: { _id: '$categoryId', count: { $sum: 1 } } }]),
+    ]);
+    const counts = new Map<string, number>((countRows ?? []).map((r: any) => [String(r._id), r.count]));
+    const categoryRows = await Promise.all(categoryRowOrder(roots as any[], counts).map(async (cat: any): Promise<OverviewRow> => ({
+      type: 'category', key: `category:${cat.slug}`, title: cat.name, subtitle: cat.description ?? '', slug: cat.slug, total: cat.count,
+      productIds: idsOf(await productModel.find({ ...base, categoryId: String(cat._id) }).sort(rankSort).limit(perRow).select('_id').lean()),
+    })));
+
+    return [...pickRows, ...categoryRows].filter((r) => r.productIds.length > 0);
+  }
+
+  /** Admin edits to picks show up on the next request instead of after the 5-minute cache. */
+  private async clearOverviewCache() {
+    const redis = this.redis;
+    if (!redis) return;
+    try {
+      await Promise.all(Array.from({ length: 13 }, (_, i) => redis.del(this.overviewKey(i + 4))));
+    } catch (e) {
+      this.logger.warn(`overview cache clear failed: ${(e as Error)?.message}`);
+    }
   }
 
   // ── Admin ─────────────────────────────────────────────────────────────────
@@ -136,6 +228,7 @@ export class CuratedCollectionsService {
     const input = cleanCollectionInput(body);
     if (await this.model.exists({ slug: input.slug })) throw new BadRequestException('Another collection already uses that web address');
     const c = await this.model.create(input);
+    await this.clearOverviewCache();
     return { success: true, message: 'Collection created', data: c };
   }
 
@@ -152,6 +245,7 @@ export class CuratedCollectionsService {
     }
     const c = await this.model.findByIdAndUpdate(id, { $set: input }, { returnDocument: 'after' });
     if (!c) throw new NotFoundException('Collection not found');
+    await this.clearOverviewCache();
     return { success: true, message: 'Collection saved', data: c };
   }
 
@@ -159,6 +253,7 @@ export class CuratedCollectionsService {
     if (!isValidObjectId(id)) throw new NotFoundException('Collection not found');
     const c = await this.model.findByIdAndDelete(id);
     if (!c) throw new NotFoundException('Collection not found');
+    await this.clearOverviewCache();
     return { success: true, message: 'Collection deleted' };
   }
 

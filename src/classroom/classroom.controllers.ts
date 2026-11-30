@@ -147,6 +147,13 @@ export class CuratedCollectionsController {
     return this.collections.homeShelves(req.user?.userId ?? null);
   }
 
+  /** "Shop by collection" rows: live picks, then main categories, each with its first products. Public. */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Get('overview')
+  overview(@Req() req: any, @Query('perRow') perRow?: string) {
+    return this.collections.overview(req.user?.userId ?? null, perRow);
+  }
+
   @UseGuards(OptionalJwtAuthGuard)
   @Get(':slug')
   bySlug(@Req() req: any, @Param('slug') slug: string) {
