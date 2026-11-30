@@ -30,6 +30,8 @@
     "seed:premium-demo:apply": "node --env-file=.env --experimental-strip-types src/scripts/seed-premium-demo-products.ts --apply",
     "seed:academy": "node --env-file=.env --experimental-strip-types src/scripts/seed-academy-courses.ts",
     "seed:academy:apply": "node --env-file=.env --experimental-strip-types src/scripts/seed-academy-courses.ts --apply",
+    "seed:picks": "node --env-file=.env --experimental-strip-types src/scripts/seed-picks.ts",
+    "seed:picks:apply": "node --env-file=.env --experimental-strip-types src/scripts/seed-picks.ts --apply",
     "purge:sales": "node --env-file=.env --experimental-strip-types src/scripts/purge-sales.ts",
     "purge:sales:apply": "node --env-file=.env --experimental-strip-types src/scripts/purge-sales.ts --apply --confirm=DELETE-ALL-SALES",
     "fix:premium-conflicts": "node --env-file=.env --experimental-strip-types src/scripts/fix-premium-offer-conflicts.ts",
