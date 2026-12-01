@@ -53,14 +53,13 @@ describe('product sheet', () => {
       ws.getCell(r, col('fileName')).value = 'maths5.pdf';
       ws.getCell(r, col('classFrom')).value = 'Class 5'; ws.getCell(r, col('classTo')).value = '5';
       ws.getCell(r, col('photo1')).value = 'https://example.com/a.jpg';
-      ws.getCell(r, col('publish')).value = 'No';
       ws.getCell(r, col('tags')).value = 'maths|worksheets';
     });
     const raw = await readSheet(file, createColumns('digital'));
     const { rows } = parseCreateRows(raw, 'digital', cats);
     expect(rows).toHaveLength(1);
     expect(rows[0].errors).toEqual([]);
-    expect(rows[0].row).toMatchObject({ categoryId: 'a1', subCategoryId: 'a2', classFrom: 'class-5', classTo: 'class-5', fileName: 'maths5.pdf', sheetPublish: false, images: ['https://example.com/a.jpg'], tags: ['maths', 'worksheets'], price: '500' });
+    expect(rows[0].row).toMatchObject({ categoryId: 'a1', subCategoryId: 'a2', classFrom: 'class-5', classTo: 'class-5', fileName: 'maths5.pdf', images: ['https://example.com/a.jpg'], tags: ['maths', 'worksheets'], price: '500' });
   });
 
   it('reports readable errors for bad cells and missing columns', async () => {
@@ -71,7 +70,6 @@ describe('product sheet', () => {
       ws.getCell(r, col('classFrom')).value = 'Class 99';
       ws.getCell(r, col('photo1')).value = 'not-a-link';
       ws.getCell(r, col('opt1n')).value = 'Colour';
-      ws.getCell(r, col('goLive')).value = 'tomorrow';
     });
     const raw = await readSheet(file, createColumns('physical'));
     const { rows } = parseCreateRows(raw, 'physical', cats);
@@ -81,7 +79,6 @@ describe('product sheet', () => {
     expect(msg).toMatch(/Class from "Class 99"/);
     expect(msg).toMatch(/Photo 1 link/);
     expect(msg).toMatch(/Option 1/);
-    expect(msg).toMatch(/Go-live date/);
     // A digital template uploaded as physical: required columns are missing.
     const digital = await filled('digital', (ws, col, r) => { ws.getCell(r, col('title')).value = 'x'; });
     const rawD = await readSheet(digital, createColumns('digital'));

@@ -16,7 +16,7 @@ export type SheetType = 'physical' | 'digital';
 export const isSheetType = (v: unknown): v is SheetType => v === 'physical' || v === 'digital';
 
 type Kind = 'text' | 'long' | 'money' | 'int' | 'list' | 'yesno' | 'url' | 'urls' | 'date' | 'id' | 'info';
-type ListKey = 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
+type ListKey = 'board' | 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
 
 export interface SheetCol {
   key: string;
@@ -70,7 +70,7 @@ export const CREATE_COLS: SheetCol[] = [
   c('ageMin', 'Age from', 'both', 'int', 10, 'Optional. Youngest age in years (0-99).', ['5', '']),
   c('ageMax', 'Age to', 'both', 'int', 10, 'Optional. Oldest age in years (0-99).', ['9', '']),
   c('language', 'Language', 'both', 'list', 16, 'Optional. Language of the content.', ['', 'English'], { list: 'language' }),
-  c('board', 'Exam board', 'both', 'text', 22, 'Optional. One or more boards from the Lists sheet, separated by | (example: Punjab Board | Federal Board (FBISE)).', ['', 'Punjab Board']),
+  c('board', 'Exam board', 'both', 'list', 22, 'Optional. Pick a board from the drop-down (same list as the Add product form). For more than one board type them separated by | (example: Punjab Board | Sindh Board) and press Yes on the warning.', ['', ''], { list: 'board' }),
   c('tags', 'Tags', 'both', 'text', 24, 'Optional. Words buyers may search, separated by | (max 30).', ['maths|abacus', 'science|worksheets']),
   c('photo1', 'Photo 1 link', 'both', 'url', 36, 'Link (https://...) to the main photo. At least 1 photo is needed to publish. Upload photos first, then paste the links.', ['', '']),
   c('photo2', 'Photo 2 link', 'both', 'url', 30, 'Optional more photos (up to 6).', ['', '']),
@@ -85,15 +85,10 @@ export const CREATE_COLS: SheetCol[] = [
   c('publisher', 'Publisher', 'both', 'text', 20, 'Optional (books).', ['', '']),
   c('edition', 'Edition', 'both', 'text', 12, 'Optional (books).', ['', '']),
   c('pages', 'Pages', 'both', 'int', 8, 'Optional. Whole number 1-5000.', ['', '']),
-  c('isbn', 'ISBN', 'both', 'text', 16, 'Optional. 10 or 13 digits.', ['', ''], { asText: true }),
   c('binding', 'Binding', 'both', 'list', 12, 'Optional.', ['', ''], { list: 'binding' }),
   c('series', 'Series', 'both', 'text', 20, 'Optional. Must match a series from Store settings > Product series.', ['', '']),
   c('seriesOrder', 'Position in series', 'both', 'int', 12, 'Optional. Whole number 1-999.', ['', '']),
-  c('sku', 'SKU', 'physical', 'text', 14, 'Optional. Your own product code. Empty = made for you.', ['', ''], { asText: true }),
   c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['Standard', ''], { list: 'parcel' }),
-  c('pkgL', 'Packed length (cm)', 'physical', 'money', 12, 'Optional. Fill length, width AND height together.', ['', '']),
-  c('pkgW', 'Packed width (cm)', 'physical', 'money', 12, 'Optional.', ['', '']),
-  c('pkgH', 'Packed height (cm)', 'physical', 'money', 12, 'Optional.', ['', '']),
   c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, 'Optional. 1-7 working days. Empty = your store setting.', ['', '']),
   c('opt1n', 'Option 1 name', 'physical', 'text', 14, 'Optional, e.g. Colour or Size. Use OTHER words if you like (Edition, Material...).', ['Colour', '']),
   c('opt1v', 'Option 1 value', 'physical', 'text', 14, 'e.g. Red', ['Blue', '']),
@@ -108,9 +103,6 @@ export const CREATE_COLS: SheetCol[] = [
   c('stamping', 'Stamp buyer name on PDF', 'digital', 'yesno', 14, 'Yes (default) puts the buyer name on every PDF page to discourage sharing.', ['', 'Yes'], { list: 'yesno' }),
   c('preview', 'Buyer preview', 'digital', 'yesno', 12, 'Yes (default) lets buyers look at the first pages.', ['', 'Yes'], { list: 'yesno' }),
   c('license', 'Licence', 'digital', 'list', 14, 'Who may use it. Default Personal use.', ['', 'Personal use'], { list: 'license' }),
-  c('publish', 'Publish now', 'both', 'list', 12, 'Yes = goes live (or into Edudeen review) when you press Publish. No = saved as a draft. Empty = Yes.', ['No', 'No'], { list: 'yesno' }),
-  c('goLive', 'Go-live date (Pakistan time)', 'both', 'date', 22, 'Optional. Example: 2026-12-20 09:00. Empty = live straight away.', ['', ''], { asText: true }),
-  c('listed', 'Show on Edudeen marketplace', 'both', 'list', 14, 'Yes (default) or No (only on your own store page).', ['', ''], { list: 'yesno' }),
 ];
 
 export const EDIT_COLS: SheetCol[] = [
@@ -136,8 +128,8 @@ export const EDIT_COLS: SheetCol[] = [
 
 const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
   'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
-  'author', 'publisher', 'edition', 'pages', 'isbn', 'binding', 'series', 'seriesOrder', 'sku', 'parcelType', 'pkgL', 'pkgW', 'pkgH', 'dispatchDays',
-  'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'goLive', 'listed'];
+  'author', 'publisher', 'edition', 'pages', 'binding', 'series', 'seriesOrder', 'parcelType', 'dispatchDays',
+  'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'listed'];
 CREATE_COLS.sort((x, y) => { const i = CREATE_ORDER.indexOf(x.key); const j = CREATE_ORDER.indexOf(y.key); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
 
 const colsFor = (cols: SheetCol[], type: SheetType) => cols.filter((x) => x.types === 'both' || x.types === type);
@@ -183,6 +175,7 @@ function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
     case 'category': return cats.map((x) => x.path);
     case 'class': return CLASS_LEVELS.map((x) => x.label);
     case 'language': return labelsOf(LANGUAGES);
+    case 'board': return labelsOf(BOARDS);
     case 'yesno': return YES_NO;
     case 'binding': return labelsOf(BINDINGS);
     case 'cardStyle': return labelsOf(CARD_STYLES);
@@ -203,18 +196,12 @@ function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[])
   keys.forEach((k, i) => {
     const vals = listValues(k, cats);
     const col = colLetter(i + 1);
-    ws.getCell(`${col}1`).value = { category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
+    ws.getCell(`${col}1`).value = { board: 'Exam boards', category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
     ws.getCell(`${col}1`).font = { bold: true };
     vals.forEach((v, r) => { ws.getCell(`${col}${r + 2}`).value = v; });
     ws.getColumn(i + 1).width = k === 'category' ? 50 : 20;
     ref.set(k, `Lists!$${col}$2:$${col}$${Math.max(2, vals.length + 1)}`);
   });
-  // Exam boards are a reference list only (several can be typed in one cell).
-  const bcol = keys.length + 1;
-  ws.getCell(`${colLetter(bcol)}1`).value = 'Exam boards (type one or more, separated by |)';
-  ws.getCell(`${colLetter(bcol)}1`).font = { bold: true };
-  BOARDS.forEach((b, r) => { ws.getCell(`${colLetter(bcol)}${r + 2}`).value = b.label; });
-  ws.getColumn(bcol).width = 40;
   return ref;
 }
 
@@ -222,7 +209,9 @@ function validationFor(col: SheetCol, ref: Map<ListKey, string>): ExcelJS.DataVa
   const base = { allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop' as const, promptTitle: col.header, prompt: col.hint.slice(0, 250) };
   switch (col.kind) {
     case 'list': case 'yesno':
-      return { ...base, type: 'list', formulae: [ref.get(col.list ?? 'yesno')!], errorTitle: col.header, error: `Choose a value from the drop-down list for "${col.header}".` } as any;
+      return col.key === 'board'
+        ? ({ ...base, type: 'list', formulae: [ref.get('board')!], errorStyle: 'warning', errorTitle: 'Exam board', error: 'This is not in the list. Press Yes only if you typed several boards separated by |.' } as any)
+        : ({ ...base, type: 'list', formulae: [ref.get(col.list ?? 'yesno')!], errorTitle: col.header, error: `Choose a value from the drop-down list for "${col.header}".` } as any);
     case 'money':
       return { ...base, type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], errorTitle: col.header, error: `${col.header} must be a plain number (no Rs, no commas), 0 or more.` } as any;
     case 'int':
@@ -369,7 +358,7 @@ const STEPS: [string, string][] = [
   ['Click a heading or a cell to read help', 'Every heading has a red corner note, and a yellow tip shows when you select a cell.'],
   ['Photos need links', 'Excel cannot hold picture files. Upload your photos first (Add product > Photos, or any image site) and paste the https:// link in Photo 1 link, Photo 2 link...'],
   ['Digital products: write the file name', 'Write the exact name of the PDF (example: class5-science.pdf). On the Bulk upload page press "Upload filled template", then drop all your PDFs together: each one goes to the row with the same name.'],
-  ['Upload and publish', 'Save the file (keep .xlsx or save as CSV UTF-8) and upload it on Bulk upload > Upload filled template. Check every row, fix anything shown in red, then press Publish. Rows with Publish now = No stay drafts.'],
+  ['Upload and publish', 'Save the file (keep .xlsx or save as CSV UTF-8) and upload it on Bulk upload > Upload filled template. Check every row, fix anything shown in red, then press Publish (or Save all as drafts).'],
 ];
 const MISTAKES = [
   'Price with Rs, a comma or text (write 1500, not Rs 1,500).',
@@ -438,7 +427,7 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Edudeen';
   const ws = wb.addWorksheet('Products', { properties: { tabColor: { argb: 'FF2F6AA8' } } });
-  const listKeys: ListKey[] = ['category', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
+  const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
     tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'A product with options (size, colour): put each extra variant on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
