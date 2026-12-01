@@ -1,0 +1,634 @@
+/* eslint-disable prettier/prettier */
+import * as ExcelJS from 'exceljs';
+import { BadRequestException } from '@nestjs/common';
+import { CLASS_LEVELS } from './class-levels';
+import { parseCsv } from './product-import.util';
+import { toCsv } from '../analytics/utils/csv.util';
+
+/**
+ * Excel / CSV "template" for creating many products and "edit file" for changing many existing ones.
+ * Pure helpers (no database): the service passes the category list in and applies the parsed rows through the normal
+ * create / edit code, so every rule of the single-product form still runs there.
+ */
+export const SHEET_MAX_ROWS = 500;
+export const SHEET_MAX_BYTES = 5_000_000;
+export type SheetType = 'physical' | 'digital';
+export const isSheetType = (v: unknown): v is SheetType => v === 'physical' || v === 'digital';
+
+type Kind = 'text' | 'long' | 'money' | 'int' | 'list' | 'yesno' | 'url' | 'urls' | 'date' | 'id' | 'info';
+type ListKey = 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
+
+export interface SheetCol {
+  key: string;
+  header: string;
+  types: 'both' | SheetType;
+  /** Required for these types (publishing / saving a draft both need it). */
+  required?: SheetType[];
+  width: number;
+  kind: Kind;
+  list?: ListKey;
+  hint: string;
+  example: { physical: string; digital: string };
+  /** Text format ('@') so Excel does not turn ISBN / SKU into numbers or dates. */
+  asText?: boolean;
+}
+
+const YES_NO = ['Yes', 'No'];
+export const LANGUAGES: { value: string; label: string }[] = [
+  { value: 'ur', label: 'Urdu' }, { value: 'en', label: 'English' }, { value: 'ar', label: 'Arabic' }, { value: 'mixed', label: 'Urdu + English' },
+];
+export const BOARDS: { value: string; label: string }[] = [
+  { value: 'federal', label: 'Federal Board (FBISE)' }, { value: 'punjab', label: 'Punjab Board' }, { value: 'sindh', label: 'Sindh Board' },
+  { value: 'kpk', label: 'KPK Board' }, { value: 'balochistan', label: 'Balochistan Board' }, { value: 'ajk_gb', label: 'AJK / Gilgit-Baltistan' },
+  { value: 'cambridge_o', label: 'Cambridge O Level' }, { value: 'cambridge_a', label: 'Cambridge A Level' }, { value: 'igcse', label: 'IGCSE' },
+  { value: 'ib', label: 'IB' }, { value: 'aku_eb', label: 'Aga Khan Board (AKU-EB)' }, { value: 'madrasa', label: 'Madrasa / Wifaq' },
+];
+const BINDINGS = [{ value: 'paperback', label: 'Paperback' }, { value: 'hardcover', label: 'Hardcover' }, { value: 'spiral', label: 'Spiral' }];
+const CARD_STYLES = [{ value: 'book', label: 'Book cover' }, { value: 'flat', label: 'Plain photo' }];
+const PARCELS = [{ value: 'standard', label: 'Standard' }, { value: 'document', label: 'Document' }, { value: 'fragile', label: 'Fragile' }, { value: 'bulky', label: 'Bulky' }];
+const LICENSES = [{ value: 'personal', label: 'Personal use' }, { value: 'single_classroom', label: 'One classroom' }, { value: 'school', label: 'Whole school' }, { value: 'commercial', label: 'Commercial' }];
+const WEIGHT_UNITS = [{ value: 'kg', label: 'kg' }, { value: 'g', label: 'g' }];
+
+const c = (key: string, header: string, types: SheetCol['types'], kind: Kind, width: number, hint: string, ex: [string, string], extra: Partial<SheetCol> = {}): SheetCol =>
+  ({ key, header, types, kind, width, hint, example: { physical: ex[0], digital: ex[1] }, ...extra });
+
+/** Column order = what the seller sees. Required ones come first. */
+export const CREATE_COLS: SheetCol[] = [
+  c('title', 'Title', 'both', 'text', 38, 'Product name, at least 10 characters, start with a capital letter. Example: Class 5 Maths Worksheets Pack.', ['(Example) Wooden abacus counting frame for kids', '(Example) Class 5 science worksheets pack'], { required: ['physical', 'digital'] }),
+  c('description', 'Description', 'both', 'long', 50, 'At least 20 characters. Do not write phone numbers, WhatsApp or e-mail here (the product is held for review).', ['A sturdy wooden counting frame that helps children learn numbers and simple sums.', 'Twenty printable worksheets covering the class 5 science syllabus with an answer key.'], { required: ['physical', 'digital'] }),
+  c('price', 'Price', 'both', 'money', 12, 'Number only, in your store currency. No Rs, no commas. Write 0 only if the product is free (and Free = Yes for downloads).', ['1500', '500'], { required: ['physical', 'digital'] }),
+  c('compare', 'Compare-at price', 'both', 'money', 16, 'Optional. The old price shown crossed out. Must be MORE than the price.', ['1800', '']),
+  c('category', 'Category', 'both', 'list', 34, 'Pick from the drop-down (Main > Sub). The list is on the Lists sheet.', ['', ''], { required: ['physical', 'digital'], list: 'category' }),
+  c('stock', 'Stock', 'physical', 'int', 10, 'Whole number of items you have (0 to 100000). Leave empty only if Unlimited stock = Yes.', ['20', ''], { required: ['physical'] }),
+  c('unlimited', 'Unlimited stock', 'physical', 'yesno', 14, 'Yes = never runs out (print on demand). Default No.', ['No', ''], { list: 'yesno' }),
+  c('weight', 'Weight', 'physical', 'money', 10, 'Packed weight as a number. Needed to calculate delivery. Max 50 kg.', ['600', ''], { required: ['physical'] }),
+  c('weightUnit', 'Weight unit', 'physical', 'list', 11, 'kg or g (default kg).', ['g', ''], { required: ['physical'], list: 'weightUnit' }),
+  c('fileName', 'File name', 'digital', 'text', 30, 'The EXACT name of the PDF / file for this product, with extension (e.g. class5-science.pdf). You will drop the files on the upload page and they are matched by this name.', ['', 'class5-science-worksheets.pdf'], { required: ['digital'] }),
+  c('free', 'Free product', 'digital', 'yesno', 12, 'Yes only if you give it away free (then Price = 0). Default No.', ['', 'No'], { list: 'yesno' }),
+  c('classFrom', 'Class from', 'both', 'list', 13, 'Pick from the list. Required to publish a digital product.', ['Class 1', 'Class 5'], { list: 'class' }),
+  c('classTo', 'Class to', 'both', 'list', 13, 'Pick from the list. Same as "Class from" if it is for one class.', ['Class 3', 'Class 5'], { list: 'class' }),
+  c('ageMin', 'Age from', 'both', 'int', 10, 'Optional. Youngest age in years (0-99).', ['5', '']),
+  c('ageMax', 'Age to', 'both', 'int', 10, 'Optional. Oldest age in years (0-99).', ['9', '']),
+  c('language', 'Language', 'both', 'list', 16, 'Optional. Language of the content.', ['', 'English'], { list: 'language' }),
+  c('board', 'Exam board', 'both', 'text', 22, 'Optional. One or more boards from the Lists sheet, separated by | (example: Punjab Board | Federal Board (FBISE)).', ['', 'Punjab Board']),
+  c('tags', 'Tags', 'both', 'text', 24, 'Optional. Words buyers may search, separated by | (max 30).', ['maths|abacus', 'science|worksheets']),
+  c('photo1', 'Photo 1 link', 'both', 'url', 36, 'Link (https://...) to the main photo. At least 1 photo is needed to publish. Upload photos first, then paste the links.', ['', '']),
+  c('photo2', 'Photo 2 link', 'both', 'url', 30, 'Optional more photos (up to 6).', ['', '']),
+  c('photo3', 'Photo 3 link', 'both', 'url', 30, 'Optional.', ['', '']),
+  c('photo4', 'Photo 4 link', 'both', 'url', 30, 'Optional.', ['', '']),
+  c('photo5', 'Photo 5 link', 'both', 'url', 30, 'Optional.', ['', '']),
+  c('photo6', 'Photo 6 link', 'both', 'url', 30, 'Optional.', ['', '']),
+  c('descPictures', 'Description picture links', 'both', 'urls', 34, 'Optional. Up to 6 picture links shown under the description, separated by |.', ['', '']),
+  c('samplePages', 'Look-inside page links', 'both', 'urls', 34, 'Optional. Up to 6 sample page picture links, separated by | (in page order).', ['', '']),
+  c('cardStyle', 'Card style', 'both', 'list', 14, 'Book cover or Plain photo. Empty = chosen for you.', ['Plain photo', 'Book cover'], { list: 'cardStyle' }),
+  c('author', 'Author', 'both', 'text', 20, 'Optional (books).', ['', '']),
+  c('publisher', 'Publisher', 'both', 'text', 20, 'Optional (books).', ['', '']),
+  c('edition', 'Edition', 'both', 'text', 12, 'Optional (books).', ['', '']),
+  c('pages', 'Pages', 'both', 'int', 8, 'Optional. Whole number 1-5000.', ['', '']),
+  c('isbn', 'ISBN', 'both', 'text', 16, 'Optional. 10 or 13 digits.', ['', ''], { asText: true }),
+  c('binding', 'Binding', 'both', 'list', 12, 'Optional.', ['', ''], { list: 'binding' }),
+  c('series', 'Series', 'both', 'text', 20, 'Optional. Must match a series from Store settings > Product series.', ['', '']),
+  c('seriesOrder', 'Position in series', 'both', 'int', 12, 'Optional. Whole number 1-999.', ['', '']),
+  c('sku', 'SKU', 'physical', 'text', 14, 'Optional. Your own product code. Empty = made for you.', ['', ''], { asText: true }),
+  c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['Standard', ''], { list: 'parcel' }),
+  c('pkgL', 'Packed length (cm)', 'physical', 'money', 12, 'Optional. Fill length, width AND height together.', ['', '']),
+  c('pkgW', 'Packed width (cm)', 'physical', 'money', 12, 'Optional.', ['', '']),
+  c('pkgH', 'Packed height (cm)', 'physical', 'money', 12, 'Optional.', ['', '']),
+  c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, 'Optional. 1-7 working days. Empty = your store setting.', ['', '']),
+  c('opt1n', 'Option 1 name', 'physical', 'text', 14, 'Optional, e.g. Colour or Size. Use OTHER words if you like (Edition, Material...).', ['Colour', '']),
+  c('opt1v', 'Option 1 value', 'physical', 'text', 14, 'e.g. Red', ['Blue', '']),
+  c('opt2n', 'Option 2 name', 'physical', 'text', 14, 'Optional.', ['', '']),
+  c('opt2v', 'Option 2 value', 'physical', 'text', 14, '', ['', '']),
+  c('opt3n', 'Option 3 name', 'physical', 'text', 14, 'Optional.', ['', '']),
+  c('opt3v', 'Option 3 value', 'physical', 'text', 14, '', ['', '']),
+  c('variantPhoto', 'Variant photo link', 'physical', 'url', 30, 'Optional. Photo of THIS variant (https link). A product with options: put the first variant on the product row, then each extra variant on the NEXT row with the Title left EMPTY and the option values, price and stock filled.', ['', '']),
+  c('downloadLimit', 'Download limit', 'digital', 'text', 12, 'Number of downloads per buyer, or "unlimited" (default).', ['', 'unlimited']),
+  c('linkExpiry', 'Link expiry (days)', 'digital', 'int', 12, 'Optional. Whole days after which the download link stops working.', ['', '']),
+  c('thanks', 'Thank-you message', 'digital', 'long', 28, 'Optional message buyers see with the download.', ['', '']),
+  c('stamping', 'Stamp buyer name on PDF', 'digital', 'yesno', 14, 'Yes (default) puts the buyer name on every PDF page to discourage sharing.', ['', 'Yes'], { list: 'yesno' }),
+  c('preview', 'Buyer preview', 'digital', 'yesno', 12, 'Yes (default) lets buyers look at the first pages.', ['', 'Yes'], { list: 'yesno' }),
+  c('license', 'Licence', 'digital', 'list', 14, 'Who may use it. Default Personal use.', ['', 'Personal use'], { list: 'license' }),
+  c('publish', 'Publish now', 'both', 'list', 12, 'Yes = goes live (or into Edudeen review) when you press Publish. No = saved as a draft. Empty = Yes.', ['No', 'No'], { list: 'yesno' }),
+  c('goLive', 'Go-live date (Pakistan time)', 'both', 'date', 22, 'Optional. Example: 2026-12-20 09:00. Empty = live straight away.', ['', ''], { asText: true }),
+  c('listed', 'Show on Edudeen marketplace', 'both', 'list', 14, 'Yes (default) or No (only on your own store page).', ['', ''], { list: 'yesno' }),
+];
+
+export const EDIT_COLS: SheetCol[] = [
+  c('id', 'Product ID', 'both', 'id', 26, 'DO NOT CHANGE. This tells Edudeen which product the row is.', ['', '']),
+  c('type', 'Type', 'both', 'info', 10, 'Information only.', ['', '']),
+  c('title', 'Title', 'both', 'text', 38, 'At least 10 characters, start with a capital letter.', ['', '']),
+  c('description', 'Description', 'both', 'long', 50, 'At least 20 characters.', ['', '']),
+  c('price', 'Price', 'both', 'money', 12, 'Number only. Products with several options or courses cannot be changed here.', ['', '']),
+  c('compare', 'Compare-at price', 'both', 'money', 16, 'Old price shown crossed out. Must be more than price. Empty removes it.', ['', '']),
+  c('stock', 'Stock', 'physical', 'int', 10, 'Physical products with one option only. Whole number 0-100000.', ['', '']),
+  c('classFrom', 'Class from', 'both', 'list', 13, 'Pick from the list.', ['', ''], { list: 'class' }),
+  c('classTo', 'Class to', 'both', 'list', 13, 'Pick from the list.', ['', ''], { list: 'class' }),
+  c('ageMin', 'Age from', 'both', 'int', 10, '0-99.', ['', '']),
+  c('ageMax', 'Age to', 'both', 'int', 10, '0-99.', ['', '']),
+  c('language', 'Language', 'both', 'list', 16, '', ['', ''], { list: 'language' }),
+  c('tags', 'Tags', 'both', 'text', 24, 'Separate with | (max 30).', ['', '']),
+  c('series', 'Series', 'both', 'text', 20, 'A series from Store settings.', ['', '']),
+  c('seriesOrder', 'Position in series', 'both', 'int', 12, '1-999.', ['', '']),
+  c('author', 'Author', 'both', 'text', 20, '', ['', '']),
+  c('publisher', 'Publisher', 'both', 'text', 20, '', ['', '']),
+  c('status', 'Status', 'both', 'list', 14, 'Change Active <-> Inactive. Draft / In review products cannot be changed here.', ['', ''], { list: 'status' }),
+];
+
+const colsFor = (cols: SheetCol[], type: SheetType) => cols.filter((x) => x.types === 'both' || x.types === type);
+export const createColumns = (type: SheetType) => colsFor(CREATE_COLS, type);
+export const editColumns = (type: SheetType | 'mixed') => (type === 'mixed' ? EDIT_COLS : colsFor(EDIT_COLS, type));
+
+const normH = (s: string) => String(s ?? '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '');
+const norm = (s: string) => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** Flattened category paths for the drop-down ("Main > Sub > Sub"), sorted; `byPath` resolves a typed value back to ids. */
+export interface CatNode { _id: string; name: string; parentId?: string | null; sortOrder?: number }
+export interface CategoryChoice { path: string; id: string; rootId: string; depth: number; leafName: string }
+export function flattenCategories(nodes: CatNode[]): CategoryChoice[] {
+  const byId = new Map(nodes.map((n) => [String(n._id), n]));
+  const out: CategoryChoice[] = [];
+  for (const n of nodes) {
+    const chain: CatNode[] = [];
+    let cur: CatNode | undefined = n;
+    const seen = new Set<string>();
+    while (cur && !seen.has(String(cur._id)) && chain.length < 5) { seen.add(String(cur._id)); chain.unshift(cur); cur = cur.parentId ? byId.get(String(cur.parentId)) : undefined; }
+    if (cur) continue; // parent missing / too deep: skip this node
+    out.push({ path: chain.map((x) => x.name.trim()).join(' > '), id: String(n._id), rootId: String(chain[0]._id), depth: chain.length, leafName: n.name.trim() });
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Typed category -> ids. Accepts the full path or a leaf name that is unique. */
+export function resolveCategory(text: string, choices: CategoryChoice[]): { rootId: string; subId: string | null } | { error: string } {
+  const t = norm(text.replace(/\s*[>›»/]\s*/g, ' > '));
+  if (!t) return { error: 'Category is required. Pick one from the drop-down.' };
+  const exact = choices.find((x) => norm(x.path) === t);
+  const hit = exact ?? (() => { const l = choices.filter((x) => norm(x.leafName) === t); return l.length === 1 ? l[0] : null; })();
+  if (!hit) {
+    const many = choices.filter((x) => norm(x.leafName) === t).length > 1;
+    return { error: many ? `Category "${text}" exists in more than one place. Pick the full "Main > Sub" name from the drop-down.` : `Category "${text}" was not found. Pick one from the drop-down.` };
+  }
+  return { rootId: hit.rootId, subId: hit.depth > 1 ? hit.id : null };
+}
+
+const labelsOf = (l: { label: string }[]) => l.map((x) => x.label);
+function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
+  switch (key) {
+    case 'category': return cats.map((x) => x.path);
+    case 'class': return CLASS_LEVELS.map((x) => x.label);
+    case 'language': return labelsOf(LANGUAGES);
+    case 'yesno': return YES_NO;
+    case 'binding': return labelsOf(BINDINGS);
+    case 'cardStyle': return labelsOf(CARD_STYLES);
+    case 'parcel': return labelsOf(PARCELS);
+    case 'weightUnit': return labelsOf(WEIGHT_UNITS);
+    case 'license': return labelsOf(LICENSES);
+    case 'status': return ['Active', 'Inactive'];
+  }
+}
+
+// ── Workbook building ────────────────────────────────────────────────────────────────────────────
+const NAVY = 'FF0F3354'; const RED = 'FFB42318'; const BLUE = 'FF2F6AA8'; const GREY = 'FF98A2B3';
+const colLetter = (n: number) => { let s = ''; for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s; return s; };
+
+function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[]): Map<ListKey, string> {
+  const ws = wb.addWorksheet('Lists');
+  const ref = new Map<ListKey, string>();
+  keys.forEach((k, i) => {
+    const vals = listValues(k, cats);
+    const col = colLetter(i + 1);
+    ws.getCell(`${col}1`).value = { category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
+    ws.getCell(`${col}1`).font = { bold: true };
+    vals.forEach((v, r) => { ws.getCell(`${col}${r + 2}`).value = v; });
+    ws.getColumn(i + 1).width = k === 'category' ? 50 : 20;
+    ref.set(k, `Lists!$${col}$2:$${col}$${Math.max(2, vals.length + 1)}`);
+  });
+  // Exam boards are a reference list only (several can be typed in one cell).
+  const bcol = keys.length + 1;
+  ws.getCell(`${colLetter(bcol)}1`).value = 'Exam boards (type one or more, separated by |)';
+  ws.getCell(`${colLetter(bcol)}1`).font = { bold: true };
+  BOARDS.forEach((b, r) => { ws.getCell(`${colLetter(bcol)}${r + 2}`).value = b.label; });
+  ws.getColumn(bcol).width = 40;
+  return ref;
+}
+
+function validationFor(col: SheetCol, ref: Map<ListKey, string>): ExcelJS.DataValidation | null {
+  const base = { allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop' as const, promptTitle: col.header, prompt: col.hint.slice(0, 250) };
+  switch (col.kind) {
+    case 'list': case 'yesno':
+      return { ...base, type: 'list', formulae: [ref.get(col.list ?? 'yesno')!], errorTitle: col.header, error: `Choose a value from the drop-down list for "${col.header}".` } as any;
+    case 'money':
+      return { ...base, type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], errorTitle: col.header, error: `${col.header} must be a plain number (no Rs, no commas), 0 or more.` } as any;
+    case 'int':
+      return { ...base, type: 'whole', operator: 'between', formulae: [0, 100000], errorTitle: col.header, error: `${col.header} must be a whole number.` } as any;
+    case 'url': case 'urls':
+      return { ...base, type: 'custom', formulae: [`ISNUMBER(SEARCH("http",{CELL}))`], errorTitle: col.header, error: 'Paste a full link that starts with https://' } as any;
+    case 'text': case 'long': case 'date': case 'id': case 'info': default:
+      return col.kind === 'text' || col.kind === 'long' || col.kind === 'date' ? ({ ...base, type: 'textLength', operator: 'lessThanOrEqual', formulae: [col.kind === 'long' ? 20000 : 300], errorTitle: col.header, error: 'Too long.' } as any) : null;
+  }
+}
+
+function styleHeader(cell: ExcelJS.Cell, required: boolean, note: string) {
+  cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: required ? RED : BLUE } };
+  cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+  if (note) cell.note = { texts: [{ text: `${required ? 'REQUIRED. ' : 'Optional. '}${note}` }], margins: { insetmode: 'custom', inset: [0.1, 0.1, 0.1, 0.1] } } as any;
+}
+
+function applyColumnValidation(ws: ExcelJS.Worksheet, cols: SheetCol[], ref: Map<ListKey, string>, firstRow: number, lastRow: number) {
+  cols.forEach((col, i) => {
+    const colN = i + 1;
+    const L = colLetter(colN);
+    const dv = validationFor(col, ref);
+    if (col.asText) ws.getColumn(colN).numFmt = '@';
+    if (!dv) return;
+    addRangeValidation(ws, L, firstRow, lastRow, dv);
+  });
+}
+
+/** ONE rule per column range (a rule per cell makes the file slow to open and to read back). The custom formula is relative to the first cell. */
+function addRangeValidation(ws: ExcelJS.Worksheet, L: string, firstRow: number, lastRow: number, dv: ExcelJS.DataValidation) {
+  const first = `${L}${firstRow}`;
+  const formulae = (dv.formulae as any[]).map((f) => (typeof f === 'string' ? f.replace('{CELL}', first) : f));
+  (ws as any).dataValidations.add(`${first}:${L}${lastRow}`, { ...dv, formulae });
+}
+
+const INSTRUCTION_STEPS = [
+  'Fill one product per row on the Products sheet. Red headings are required, blue ones are optional. Click any heading or cell to read what to write.',
+  'Use the drop-downs (Category, Class, Language, Yes/No ...). If you type something that is not allowed, Excel stops you and tells you why.',
+  'The row marked (Example) is only a sample. It is skipped when you upload. You can delete it.',
+  'Photos: Excel cannot hold picture files. First upload your photos (for example in Edudeen Add product > Photos, or any image host) and paste the link (https://...) in Photo 1 link, Photo 2 link ...',
+  'Digital products: write the exact file name (e.g. class5-science.pdf) in the File name column. Then on the Bulk upload page press "Upload filled template" and drop all the PDF files together. Each file goes to the row with the same name.',
+  'Save the file (keep .xlsx, or save as CSV UTF-8), go to Bulk upload > Upload filled template. You will see every row, fix anything shown in red, then press Publish.',
+  'Rows with "Publish now = No" are saved as drafts. New sellers on the free plan: Edudeen reviews the first publish of each product, as usual.',
+];
+const NOT_IN_TEMPLATE = 'Not in this template (add later on the product or with the bulk offers bar): Premium member discount / platform sales, product video, extra download files, licence tiers (classroom / school prices), category-specific details, free sample file.';
+
+export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[], currency: string | null | undefined): Promise<Buffer> {
+  const cols = createColumns(type);
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Edudeen';
+  const ws = wb.addWorksheet('Products', { views: [{ state: 'frozen', ySplit: 1, xSplit: 1 }] });
+  const listKeys: ListKey[] = ['category', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
+  ws.columns = cols.map((x) => ({ key: x.key, width: x.width }));
+  ws.getRow(1).height = 42;
+  cols.forEach((x, i) => styleHeader(ws.getCell(1, i + 1), !!x.required?.includes(type), x.hint));
+  ws.getRow(1).getCell(1).value = cols[0].header;
+  cols.forEach((x, i) => { ws.getCell(1, i + 1).value = x.header + (x.required?.includes(type) ? ' *' : ''); });
+  // Sample row (skipped on upload)
+  const ex = ws.getRow(2);
+  cols.forEach((x, i) => {
+    const v = x.example[type];
+    const cell = ex.getCell(i + 1);
+    cell.value = x.key === 'category' ? (cats[0]?.path ?? '') : v;
+    cell.font = { italic: true, color: { argb: GREY } };
+  });
+  if (type === 'physical') {
+    // Two example variant rows under the example product: empty Title = another variant of the product above.
+    const vrows: Record<string, string>[] = [
+      { price: '1500', stock: '15', opt1n: 'Colour', opt1v: 'Red', variantPhoto: '' },
+      { price: '1700', stock: '8', opt1n: 'Colour', opt1v: 'Green', variantPhoto: '' },
+    ];
+    vrows.forEach((vr, k) => {
+      const row = ws.getRow(3 + k);
+      cols.forEach((x, i) => { const cell = row.getCell(i + 1); cell.value = vr[x.key] ?? ''; cell.font = { italic: true, color: { argb: GREY } }; });
+    });
+  }
+  const ref = addLists(wb, cats, listKeys);
+  applyColumnValidation(ws, cols, ref, 2, SHEET_MAX_ROWS + 1);
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+
+  const ins = wb.addWorksheet('Instructions', { properties: { tabColor: { argb: NAVY } } });
+  ins.getColumn(1).width = 28; ins.getColumn(2).width = 12; ins.getColumn(3).width = 90;
+  ins.getCell('A1').value = `Edudeen ${type === 'physical' ? 'physical' : 'digital'} products - template`;
+  ins.getCell('A1').font = { bold: true, size: 16, color: { argb: NAVY } };
+  ins.getCell('A2').value = `Prices are in your store currency${currency ? ` (${currency})` : ''}. Up to ${SHEET_MAX_ROWS} products per file.`;
+  INSTRUCTION_STEPS.forEach((s, i) => { ins.getCell(`A${4 + i}`).value = `${i + 1}. ${s}`; ins.mergeCells(`A${4 + i}:C${4 + i}`); ins.getCell(`A${4 + i}`).alignment = { wrapText: true, vertical: 'top' }; ins.getRow(4 + i).height = 34; });
+  const r0 = 4 + INSTRUCTION_STEPS.length + 1;
+  ins.getCell(`A${r0}`).value = NOT_IN_TEMPLATE; ins.mergeCells(`A${r0}:C${r0}`); ins.getCell(`A${r0}`).alignment = { wrapText: true, vertical: 'top' }; ins.getRow(r0).height = 48;
+  const th = r0 + 2;
+  ['Column', 'Required?', 'What to write'].forEach((h, i) => { const cell = ins.getCell(th, i + 1); cell.value = h; cell.font = { bold: true, color: { argb: 'FFFFFFFF' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; });
+  cols.forEach((x, i) => {
+    const row = th + 1 + i;
+    ins.getCell(`A${row}`).value = x.header;
+    ins.getCell(`B${row}`).value = x.required?.includes(type) ? 'Required' : 'Optional';
+    ins.getCell(`B${row}`).font = { bold: true, color: { argb: x.required?.includes(type) ? RED : BLUE } };
+    ins.getCell(`C${row}`).value = x.hint; ins.getCell(`C${row}`).alignment = { wrapText: true, vertical: 'top' };
+  });
+  wb.views = [{ x: 0, y: 0, width: 20000, height: 20000, firstSheet: 0, activeTab: 0, visibility: 'visible' }];
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export function createTemplateCsv(type: SheetType): string {
+  const cols = createColumns(type);
+  return toCsv(cols.map((x) => x.header), [cols.map((x) => (x.key === 'category' ? 'Main category > Sub category' : x.example[type]))]);
+}
+
+// ── Reading a workbook / CSV into plain rows ──────────────────────────────────────────────────────
+function cellText(v: ExcelJS.CellValue): string {
+  if (v == null) return '';
+  if (typeof v === 'string') return v.trim();
+  if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(12)));
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (v instanceof Date) { const p = (n: number) => String(n).padStart(2, '0'); return `${v.getUTCFullYear()}-${p(v.getUTCMonth() + 1)}-${p(v.getUTCDate())} ${p(v.getUTCHours())}:${p(v.getUTCMinutes())}`; }
+  const o: any = v;
+  if (o.richText) return o.richText.map((t: any) => t.text).join('').trim();
+  if (o.result !== undefined && o.result !== null) return cellText(o.result);
+  if (o.text !== undefined) return String(o.text).trim();
+  if (o.hyperlink) return String(o.hyperlink).trim();
+  return '';
+}
+
+export interface RawSheet { headers: string[]; rows: { sheetRow: number; cells: Record<string, string> }[] }
+
+/** Read the first sheet named Products (or the first sheet) of an .xlsx, or a CSV. Cells are keyed by the normalised header. */
+export async function readSheet(buffer: Buffer, wanted: SheetCol[]): Promise<RawSheet> {
+  if (!buffer?.length) throw new BadRequestException('The file is empty.');
+  if (buffer.length > SHEET_MAX_BYTES) throw new BadRequestException('The file is too large (limit 5 MB).');
+  const keyOf = new Map(wanted.map((x) => [normH(x.header), x.key]));
+  let table: string[][];
+  const isZip = buffer.subarray(0, 2).toString('latin1') === 'PK';
+  if (isZip) {
+    const wb = new ExcelJS.Workbook();
+    try { await wb.xlsx.load(buffer as any); } catch { throw new BadRequestException('Could not open this Excel file. Save it again as .xlsx and upload.'); }
+    const ws = wb.getWorksheet('Products') ?? wb.worksheets[0];
+    if (!ws) throw new BadRequestException('The file has no sheet.');
+    table = [];
+    const max = Math.min(ws.rowCount, SHEET_MAX_ROWS + 50);
+    for (let r = 1; r <= max; r++) {
+      const row = ws.getRow(r);
+      const cells: string[] = [];
+      for (let k = 1; k <= ws.columnCount; k++) cells.push(cellText(row.getCell(k).value));
+      table.push(cells);
+    }
+    table = table.filter((r) => r.some((x) => x !== ''));
+  } else {
+    if (buffer.includes(0)) throw new BadRequestException('This does not look like an Excel or CSV file.');
+    table = parseCsv(buffer.toString('utf8'));
+  }
+  if (table.length < 2) throw new BadRequestException('The file needs the heading row and at least one product row.');
+  const heads = table[0].map((h) => keyOf.get(normH(h.replace(/\*/g, ''))) ?? '');
+  const rows = table.slice(1).map((r, i) => {
+    const cells: Record<string, string> = {};
+    heads.forEach((k, idx) => { if (k) cells[k] = (r[idx] ?? '').toString().trim(); });
+    return { sheetRow: i + 2, cells };
+  }).filter((r) => Object.values(r.cells).some((v) => v !== ''));
+  return { headers: heads.filter(Boolean), rows };
+}
+
+// ── Cell parsing helpers ─────────────────────────────────────────────────────────────────────────
+const defuse = (s: string) => s.replace(/^[=+\-@\t\r]+/, (m) => (/^[+\-]\d/.test(s) ? m : '')).trim();
+const moneyText = (s: string) => s.replace(/(rs\.?|pkr|usd|\$|,)/gi, '').trim();
+export const yesNo = (s: string, dflt: boolean): boolean | 'bad' => { const t = s.trim().toLowerCase(); if (!t) return dflt; if (/^(yes|y|true|1|haan|han)$/.test(t)) return true; if (/^(no|n|false|0|nahi|nahin)$/.test(t)) return false; return 'bad'; };
+const mapLabel = (s: string, list: { value: string; label: string }[]) => { const t = norm(s); return list.find((x) => norm(x.label) === t || x.value === t)?.value; };
+export function classValue(s: string): string | null | 'bad' {
+  const t = norm(s); if (!t) return null;
+  const hit = CLASS_LEVELS.find((x) => norm(x.label) === t || x.value === t.replace(/\s+/g, '-'));
+  if (hit) return hit.value;
+  if (/^\d{1,2}$/.test(t)) { const v = `class-${t}`; return CLASS_LEVELS.some((x) => x.value === v) ? v : 'bad'; }
+  return 'bad';
+}
+const httpUrl = (s: string) => { try { const u = new URL(s); return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null; } catch { return null; } };
+export function pktDate(s: string): string | null | 'bad' {
+  const t = s.trim(); if (!t) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{1,2}):(\d{2}))?$/.exec(t);
+  if (!m) return 'bad';
+  const [, y, mo, d, h = '09', mi = '00'] = m;
+  if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59) return 'bad';
+  return `${y}-${mo}-${d}T${h.padStart(2, '0')}:${mi}`;
+}
+
+export interface SheetRow {
+  sheetRow: number;
+  title: string;
+  errors: string[];
+  warnings: string[];
+  /** Fields in the same shape as the web bulk-upload row (merged over a blank row there). */
+  row: Record<string, any>;
+}
+
+/** Create template -> rows. Only checks what the sheet itself can get wrong; the web row validation applies every product rule. */
+export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryChoice[]): { rows: SheetRow[]; truncated: boolean } {
+  const cols = createColumns(type);
+  const need = cols.filter((x) => x.required?.includes(type)).map((x) => x.key);
+  const missing = need.filter((k) => !raw.headers.includes(k));
+  if (missing.length) {
+    const names = missing.map((k) => cols.find((x) => x.key === k)!.header);
+    throw new BadRequestException(`Missing column${names.length > 1 ? 's' : ''}: ${names.join(', ')}. ${type === 'digital' && missing.includes('weight') ? '' : 'Make sure you picked the right product type and used the downloaded template.'}`);
+  }
+  // Rows are products. For physical products, a row with an EMPTY Title that follows a product row is another variant of that product (Shopify style).
+  const live: typeof raw.rows = []; const extras = new Map<number, typeof raw.rows>();
+  let head: (typeof raw.rows)[number] | null = null; let inExample = false;
+  for (const r of raw.rows) {
+    const title = (r.cells.title ?? '').trim();
+    if (/^\(example\)/i.test(title)) { inExample = true; head = null; continue; }
+    if (!title && type === 'physical' && (head || inExample)) { if (head) (extras.get(head.sheetRow) ?? extras.set(head.sheetRow, []).get(head.sheetRow)!).push(r); continue; }
+    inExample = false; head = r; live.push(r);
+  }
+  if (live.length === 0) throw new BadRequestException('No products found. Fill at least one row below the headings (the "(Example)" row is skipped).');
+  const truncated = live.length > SHEET_MAX_ROWS;
+  const seenFile = new Map<string, number>();
+  const rows = live.slice(0, SHEET_MAX_ROWS).map((r) => {
+    const cell = (k: string) => (r.cells[k] ?? '');
+    const errors: string[] = []; const warnings: string[] = [];
+    const text = (k: string) => { const v = cell(k); const d = defuse(v); if (d !== v.trim()) warnings.push(`${cols.find((x) => x.key === k)?.header}: leading = + - @ removed`); return d; };
+    const num = (k: string, label: string) => { const v = moneyText(cell(k)); if (v && !/^\d+(\.\d+)?$/.test(v)) { errors.push(`${label} must be a plain number (found "${cell(k)}")`); return ''; } return v; };
+    const int = (k: string, label: string) => { const v = cell(k).trim(); if (v && !/^\d+$/.test(v)) { errors.push(`${label} must be a whole number (found "${v}")`); return ''; } return v; };
+    const yn = (k: string, label: string, d: boolean) => { const v = yesNo(cell(k), d); if (v === 'bad') { errors.push(`${label} must be Yes or No`); return d; } return v; };
+    const out: Record<string, any> = {};
+
+    out.title = text('title'); out.description = text('description');
+    out.price = num('price', 'Price'); out.compareAt = num('compare', 'Compare-at price');
+    const cat = resolveCategory(cell('category'), cats);
+    if ('error' in cat) errors.push(cat.error); else { out.categoryId = cat.rootId; out.subCategoryId = cat.subId ?? ''; }
+    const cf = classValue(cell('classFrom')); const ct = classValue(cell('classTo'));
+    if (cf === 'bad') errors.push(`Class from "${cell('classFrom')}" is not in the list`); else out.classFrom = cf ?? '';
+    if (ct === 'bad') errors.push(`Class to "${cell('classTo')}" is not in the list`); else out.classTo = ct ?? '';
+    out.ageMin = int('ageMin', 'Age from'); out.ageMax = int('ageMax', 'Age to');
+    if (cell('language')) { const l = mapLabel(cell('language'), LANGUAGES); if (!l) errors.push(`Language "${cell('language')}" is not in the list`); else out.language = l; }
+    if (cell('board')) {
+      const vals = cell('board').split(/[|;]/).map((x) => x.trim()).filter(Boolean);
+      const mapped = vals.map((v) => ({ v, id: mapLabel(v, BOARDS) }));
+      const bad = mapped.filter((m) => !m.id);
+      if (bad.length) errors.push(`Exam board not recognised: ${bad.map((b) => b.v).join(', ')} (see the Lists sheet)`);
+      out.curricula = [...new Set(mapped.filter((m) => m.id).map((m) => m.id!))];
+    }
+    out.tags = cell('tags').split(/[|;]/).map((t) => t.trim()).filter(Boolean).slice(0, 30);
+    if (cell('tags').split(/[|;]/).filter((t) => t.trim()).length > 30) errors.push('At most 30 tags');
+    const photos: string[] = [];
+    for (let i = 1; i <= 6; i++) { const v = cell(`photo${i}`); if (!v) continue; const u = httpUrl(v); if (!u) errors.push(`Photo ${i} link is not a valid https:// link`); else photos.push(u); }
+    out.images = photos;
+    const urlList = (k: string, label: string) => { const l = cell(k).split('|').map((x) => x.trim()).filter(Boolean); const good = l.map(httpUrl).filter(Boolean) as string[]; if (good.length !== l.length) errors.push(`${label}: every entry must be a full https:// link`); if (good.length > 6) errors.push(`${label}: at most 6 links`); return good.slice(0, 6); };
+    out.descriptionImages = urlList('descPictures', 'Description picture links');
+    out.samplePages = urlList('samplePages', 'Look-inside page links');
+    if (cell('cardStyle')) { const s = mapLabel(cell('cardStyle'), CARD_STYLES); if (!s) errors.push('Card style must be Book cover or Plain photo'); else out.coverStyle = s; }
+    out.author = text('author'); out.publisher = text('publisher'); out.edition = text('edition');
+    out.pages = int('pages', 'Pages'); out.isbn = cell('isbn').replace(/[\s-]/g, '');
+    if (cell('binding')) { const b = mapLabel(cell('binding'), BINDINGS); if (!b) errors.push('Binding must be Paperback, Hardcover or Spiral'); else out.binding = b; }
+    out.series = text('series'); out.seriesOrder = int('seriesOrder', 'Position in series');
+    const pub = yn('publish', 'Publish now', true);
+    out.sheetPublish = pub;
+    const gl = pktDate(cell('goLive')); if (gl === 'bad') errors.push('Go-live date must look like 2026-12-20 09:00'); else out.scheduledAt = gl ?? '';
+    out.listed = yn('listed', 'Show on Edudeen marketplace', true);
+
+    if (type === 'physical') {
+      out.stock = int('stock', 'Stock');
+      out.unlimitedStock = yn('unlimited', 'Unlimited stock', false);
+      out.weight = num('weight', 'Weight');
+      const wu = cell('weightUnit') ? mapLabel(cell('weightUnit'), WEIGHT_UNITS) : 'kg';
+      if (!wu) errors.push('Weight unit must be kg or g'); else out.weightUnit = wu;
+      out.sku = text('sku');
+      const pt = cell('parcelType') ? mapLabel(cell('parcelType'), PARCELS) : 'standard';
+      if (!pt) errors.push('Parcel type must be Standard, Document, Fragile or Bulky'); else out.parcelType = pt;
+      out.pkgL = num('pkgL', 'Packed length'); out.pkgW = num('pkgW', 'Packed width'); out.pkgH = num('pkgH', 'Packed height');
+      out.dispatchDays = int('dispatchDays', 'Dispatch days');
+      const options: { name: string; value: string }[] = [];
+      for (const i of [1, 2, 3]) { const n = text(`opt${i}n`); const v = text(`opt${i}v`); if (n && v) options.push({ name: n, value: v }); else if (n || v) errors.push(`Option ${i}: fill both the name and the value`); }
+      out.options = options;
+      const more = extras.get(r.sheetRow) ?? [];
+      if (more.length || cell('variantPhoto')) {
+        const toVariant = (c: Record<string, string>, label: string) => {
+          const g = (k: string) => c[k] ?? '';
+          const vErr = (m: string) => errors.push(`${label}: ${m}`);
+          const pr = moneyText(g('price')); if (pr && !/^\d+(\.\d+)?$/.test(pr)) vErr('Price must be a plain number');
+          const cm = moneyText(g('compare')); if (cm && !/^\d+(\.\d+)?$/.test(cm)) vErr('Compare-at price must be a plain number');
+          const st = g('stock').trim(); if (st && !/^\d+$/.test(st)) vErr('Stock must be a whole number');
+          const un = yesNo(g('unlimited'), false); if (un === 'bad') vErr('Unlimited stock must be Yes or No');
+          const opts: { name: string; value: string }[] = [];
+          for (const i of [1, 2, 3]) { const n = defuse(g(`opt${i}n`)); const v = defuse(g(`opt${i}v`)); if (n && v) opts.push({ name: n, value: v }); else if (n || v) vErr(`Option ${i}: fill both the name and the value`); }
+          const ph = g('variantPhoto').trim(); const pu = ph ? httpUrl(ph) : null; if (ph && !pu) vErr('Variant photo link is not a valid https:// link');
+          return { price: pr, compareAt: cm, stock: st, unlimitedStock: un === true, sku: defuse(g('sku')), options: opts, images: pu ? [pu] : [] };
+        };
+        const rowsFor = [r, ...more];
+        const list = rowsFor.map((x, i) => toVariant(x.cells, i === 0 ? 'Variant 1 (the product row)' : `Variant row ${x.sheetRow}`));
+        const at = (i: number) => (i === 0 ? 'Product row' : `Row ${rowsFor[i].sheetRow}`);
+        list.forEach((v, i) => {
+          if (!v.options.length) errors.push(`${at(i)}: variants need at least one option (name and value)`);
+          if (!v.price) errors.push(`${at(i)}: price is required for every variant`);
+          if (!v.unlimitedStock && v.stock === '') errors.push(`${at(i)}: stock is required for every variant`);
+        });
+        const nameSets = new Set(list.map((v) => v.options.map((o) => o.name.toLowerCase()).sort().join('|')));
+        if (nameSets.size > 1) errors.push('Every variant of one product must use the same option names (for example Size and Colour on every row).');
+        const keys = list.map((v) => v.options.map((o) => `${o.name.toLowerCase()}=${o.value.toLowerCase()}`).join('|'));
+        if (new Set(keys).size !== keys.length) errors.push('Two variants have the same option values. Each variant needs a different combination.');
+        if (list.length > 60) errors.push('At most 60 variants per product.');
+        out.variants = list;
+      }
+    } else {
+      out.fileName = text('fileName');
+      if (out.fileName) { const k = out.fileName.toLowerCase(); const first = seenFile.get(k); if (first) warnings.push(`Same file name as row ${first}`); else seenFile.set(k, r.sheetRow); }
+      const free = yn('free', 'Free product', false); out.free = free;
+      const dl = cell('downloadLimit').trim().toLowerCase();
+      out.downloadLimit = !dl || dl === 'unlimited' ? 'unlimited' : /^\d+$/.test(dl) ? dl : 'unlimited';
+      if (dl && dl !== 'unlimited' && !/^\d+$/.test(dl)) errors.push('Download limit must be a number or "unlimited"');
+      out.linkExpiryDays = int('linkExpiry', 'Link expiry (days)');
+      out.buyerMessage = text('thanks');
+      out.pdfStamping = yn('stamping', 'Stamp buyer name on PDF', true);
+      out.previewEnabled = yn('preview', 'Buyer preview', true);
+      const lic = cell('license') ? mapLabel(cell('license'), LICENSES) : 'personal';
+      if (!lic) errors.push('Licence must be one of the list values'); else out.licenseType = lic;
+    }
+    return { sheetRow: r.sheetRow, title: String(out.title ?? ''), errors, warnings, row: out } as SheetRow;
+  });
+  return { rows, truncated };
+}
+
+// ── Edit file ─────────────────────────────────────────────────────────────────────────────────────
+export interface EditProductInfo {
+  id: string; type: SheetType; deliveryFormat?: string | null; name: string; description: string; status: string;
+  price: number | null; compareAt: number | null; stock: number | null; stockEditable: boolean; priceEditable: boolean;
+  classFrom: string | null; classTo: string | null; ageMin: number | null; ageMax: number | null; language: string | null;
+  tags: string[]; series: string | null; seriesOrder: number | null; author: string | null; publisher: string | null;
+}
+
+export const statusLabel = (s: string) => (s === 'active' || s === 'scheduled' ? 'Active' : s === 'inactive' ? 'Inactive' : s === 'pending_review' ? 'In review' : s === 'rejected' ? 'Needs changes' : 'Draft');
+const classLabelOf = (v: string | null) => CLASS_LEVELS.find((x) => x.value === v)?.label ?? '';
+const langLabelOf = (v: string | null) => LANGUAGES.find((x) => x.value === v)?.label ?? '';
+
+/** The text a product shows in each editable cell (also used to detect which cells the seller changed). */
+export function editCellValues(p: EditProductInfo): Record<string, string> {
+  const n = (v: number | null | undefined) => (v == null ? '' : String(v));
+  return {
+    id: p.id, type: p.type === 'physical' ? 'Physical' : p.deliveryFormat === 'course' ? 'Course' : 'Digital',
+    title: p.name, description: p.description ?? '',
+    price: p.priceEditable ? n(p.price) : '', compare: p.priceEditable ? n(p.compareAt) : '', stock: p.stockEditable ? n(p.stock) : '',
+    classFrom: classLabelOf(p.classFrom), classTo: classLabelOf(p.classTo), ageMin: n(p.ageMin), ageMax: n(p.ageMax),
+    language: langLabelOf(p.language), tags: (p.tags ?? []).join('|'), series: p.series ?? '', seriesOrder: n(p.seriesOrder),
+    author: p.author ?? '', publisher: p.publisher ?? '', status: statusLabel(p.status),
+  };
+}
+
+export async function buildEditWorkbook(products: EditProductInfo[], currency: string | null | undefined): Promise<Buffer> {
+  const cols = editColumns('mixed');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Edudeen';
+  const ws = wb.addWorksheet('Products', { views: [{ state: 'frozen', ySplit: 1, xSplit: 3 }] });
+  ws.columns = cols.map((x) => ({ key: x.key, width: x.width }));
+  ws.getRow(1).height = 36;
+  cols.forEach((x, i) => { const cell = ws.getCell(1, i + 1); cell.value = x.header; styleHeader(cell, false, x.hint); if (x.key === 'id' || x.key === 'type') cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF667085' } }; });
+  const ref = addLists(wb, [], ['class', 'language', 'status']);
+  const readOnly = new Set(['id', 'type']);
+  products.forEach((p, ri) => {
+    const vals = editCellValues(p);
+    const row = ws.getRow(ri + 2);
+    cols.forEach((x, i) => {
+      const cell = row.getCell(i + 1);
+      const v = vals[x.key] ?? '';
+      cell.value = x.asText || x.kind === 'text' || x.kind === 'long' || x.kind === 'id' || x.kind === 'info' || x.kind === 'list' ? v : (v !== '' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : v);
+      if (readOnly.has(x.key)) { cell.font = { color: { argb: GREY } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F4F7' } }; }
+      if ((x.key === 'price' || x.key === 'compare') && !p.priceEditable) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F4F7' } }; }
+      if (x.key === 'stock' && !p.stockEditable) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F4F7' } }; }
+    });
+  });
+  const last = Math.max(2, products.length + 1);
+  cols.forEach((x, i) => {
+    const dv = validationFor(x, ref);
+    if (!dv || ['id', 'type'].includes(x.key)) return;
+    const L = colLetter(i + 1);
+    addRangeValidation(ws, L, 2, last, dv);
+  });
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+  const ins = wb.addWorksheet('Instructions', { properties: { tabColor: { argb: NAVY } } });
+  ins.getColumn(1).width = 110;
+  const lines = [
+    `Your products${currency ? ` (prices in ${currency})` : ''}: change what you need and upload the file again on Bulk upload > Edit many products.`,
+    'Do not change the grey columns (Product ID, Type) and do not delete or re-order the Product ID column: it tells Edudeen which product a row is.',
+    'Only cells you change are updated. Cells you leave as they are, are not touched. Never remove a whole row to delete a product (that does nothing).',
+    'Grey price / stock cells: that product has several options or is a course. Change those on the product page.',
+    'Status: set Active or Inactive to show or hide the product. Draft / In review products cannot be changed here.',
+    'Every change goes through the same checks as the Edit product page. You will see a preview with the exact reason for any row that cannot be updated BEFORE anything is saved.',
+  ];
+  lines.forEach((l, i) => { ins.getCell(`A${i + 1}`).value = l; ins.getCell(`A${i + 1}`).alignment = { wrapText: true, vertical: 'top' }; ins.getRow(i + 1).height = 32; });
+  ins.getCell('A1').font = { bold: true, size: 13, color: { argb: NAVY } };
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+export function editExportCsv(products: EditProductInfo[]): string {
+  const cols = editColumns('mixed');
+  return toCsv(cols.map((x) => x.header), products.map((p) => { const v = editCellValues(p); return cols.map((x) => v[x.key] ?? ''); }));
+}
+
+export interface EditChange { field: string; label: string; from: string; to: string }
+export interface EditRowParsed { sheetRow: number; id: string; errors: string[]; /** raw submitted text per key */ cells: Record<string, string> }
+
+export async function parseEditRows(buffer: Buffer): Promise<{ rows: EditRowParsed[]; truncated: boolean }> {
+  const cols = editColumns('mixed');
+  const raw = await readSheet(buffer, cols);
+  if (!raw.headers.includes('id')) throw new BadRequestException('This file has no "Product ID" column. Download your products file again and edit that one.');
+  const rows = raw.rows.slice(0, 2000).map((r) => ({ sheetRow: r.sheetRow, id: (r.cells.id ?? '').trim(), errors: [] as string[], cells: r.cells }));
+  return { rows, truncated: raw.rows.length > 2000 };
+}
+
+/** Normalise a submitted cell to the same text editCellValues would produce, so unchanged cells compare equal. */
+export function normEditCell(key: string, v: string): string {
+  const t = (v ?? '').trim();
+  if (['price', 'compare'].includes(key)) { const m = moneyText(t); return /^\d+(\.\d+)?$/.test(m) ? String(Number(m)) : m; }
+  if (['stock', 'ageMin', 'ageMax', 'seriesOrder'].includes(key)) return /^\d+(\.0+)?$/.test(t) ? String(Number(t)) : t;
+  if (key === 'tags') return t.split(/[|;]/).map((x) => x.trim()).filter(Boolean).join('|');
+  if (['classFrom', 'classTo'].includes(key)) { const c2 = classValue(t); return c2 && c2 !== 'bad' ? classLabelOf(c2) : t; }
+  if (key === 'language') { const l = mapLabel(t, LANGUAGES); return l ? langLabelOf(l) : t; }
+  if (key === 'status') return /^active$/i.test(t) ? 'Active' : /^inactive$/i.test(t) ? 'Inactive' : t;
+  return t;
+}
+export const EDIT_LANGUAGE_VALUE = (label: string) => mapLabel(label, LANGUAGES) ?? null;
+export const EDIT_CLASS_VALUE = classValue;

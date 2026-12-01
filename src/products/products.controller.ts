@@ -30,6 +30,8 @@ import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { ProductImportService } from './product-import.service';
 import { IMPORT_MAX_BYTES, isImportType } from './product-import.util';
+import { ProductSheetService } from './product-sheet.service';
+import { SHEET_MAX_BYTES, isSheetType } from './product-sheet.util';
 
 import { ProductsService } from './products.service';
 import { ProductStockService } from './product-stock.service';
@@ -58,6 +60,7 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     private readonly lifecycle: ProductLifecycleService,
     private readonly bulk: ProductBulkService,
     private readonly importer: ProductImportService,
+    private readonly sheets: ProductSheetService,
     private readonly redis: RedisService,
     @Optional() private readonly realtime?: RealtimeService,
   ) {}
@@ -439,6 +442,57 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     if (!isImportType(body?.type)) throw new BadRequestException('type must be physical or digital');
     return this.importer.commit(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
   }
+  // ── Excel / CSV: create-many template + parse, and the "edit my products" file (export -> preview -> apply) ──────
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Get('import/sheet-template')
+  async sheetTemplate(@Req() req: any, @Query('type') type: string, @Query('storeId') storeId: string, @Query('format') format: string, @Res() res: Response) {
+    if (!isSheetType(type)) throw new BadRequestException('type must be physical or digital');
+    const out = await this.sheets.createTemplate(req.user.userId, String(storeId ?? ''), type, format === 'csv' ? 'csv' : 'xlsx');
+    res.header('Content-Type', out.contentType).header('Content-Disposition', `attachment; filename="${out.filename}"`).header('Cache-Control', 'no-store').send(out.body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Post('import/sheet-parse')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  sheetParse(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the filled template (.xlsx or .csv)');
+    if (!isSheetType(body?.type)) throw new BadRequestException('type must be physical or digital');
+    return this.sheets.parseCreate(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 3_600_000 } })
+  @Get('import/edit-export')
+  async editExport(@Req() req: any, @Query('storeId') storeId: string, @Query('format') format: string, @Res() res: Response) {
+    const out = await this.sheets.exportEdit(req.user.userId, String(storeId ?? ''), format === 'csv' ? 'csv' : 'xlsx');
+    res.header('Content-Type', out.contentType).header('Content-Disposition', `attachment; filename="${out.filename}"`).header('Cache-Control', 'no-store').send(out.body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Post('import/edit-preview')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  editPreview(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the edited file (.xlsx or .csv)');
+    return this.sheets.editPreview(req.user.userId, String(body?.storeId ?? ''), file.buffer);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 200, ttl: 3_600_000 } })
+  @Post('import/edit-commit')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  editCommit(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the edited file (.xlsx or .csv)');
+    return this.sheets.editCommit(req.user.userId, String(body?.storeId ?? ''), file.buffer, Number(body?.from ?? 0));
+  }
+
   // Bulk price: { ids[<=100], mode: 'set'|'percent', value, dryRun? }. All-or-nothing; dryRun = preview.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')
