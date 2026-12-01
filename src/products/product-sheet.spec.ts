@@ -15,7 +15,7 @@ async function filled(type: 'physical' | 'digital', fill: (ws: ExcelJS.Worksheet
   const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf as any);
   const ws = wb.getWorksheet('Products')!;
   const cols = createColumns(type);
-  fill(ws, (k) => cols.findIndex((x) => x.key === k) + 1, type === 'physical' ? 5 : 3);
+  fill(ws, (k) => cols.findIndex((x) => x.key === k) + 2, 5);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
@@ -34,25 +34,27 @@ describe('product sheet', () => {
   it('builds an xlsx with three sheets, header notes and drop-downs', async () => {
     const buf = await buildCreateWorkbook('digital', cats, 'PKR');
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf as any);
-    expect(wb.worksheets.map((w) => w.name)).toEqual(['Products', 'Lists', 'Instructions']);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Products', 'Lists', 'How to fill']);
     const ws = wb.getWorksheet('Products')!;
-    const catCol = createColumns('digital').findIndex((x) => x.key === 'category') + 1;
+    const catCol = createColumns('digital').findIndex((x) => x.key === 'category') + 2;
     expect((ws.getCell(5, catCol).dataValidation as any).type).toBe('list');
-    expect(String(ws.getCell(1, 1).value)).toContain('Title');
+    expect(String(ws.getCell(4, 2).value)).toContain('Title');
+    expect(String(ws.getCell(1, 1).value)).toContain('digital products');
+    expect(ws.getCell(5, 2).value).toBe('Example: Class 5 Science Worksheets Pack');
     expect(createTemplateCsv('physical')).toContain('Title');
   });
 
   it('parses a filled digital template, skips the example row, resolves category/class/yes-no', async () => {
-    const file = await filled('digital', (ws, col) => {
-      ws.getCell(3, col('title')).value = 'Class 5 Maths Worksheets Pack';
-      ws.getCell(3, col('description')).value = 'Twenty printable worksheets for class five maths.';
-      ws.getCell(3, col('price')).value = 500;
-      ws.getCell(3, col('category')).value = 'Mathematics > Algebra';
-      ws.getCell(3, col('fileName')).value = 'maths5.pdf';
-      ws.getCell(3, col('classFrom')).value = 'Class 5'; ws.getCell(3, col('classTo')).value = '5';
-      ws.getCell(3, col('photo1')).value = 'https://example.com/a.jpg';
-      ws.getCell(3, col('publish')).value = 'No';
-      ws.getCell(3, col('tags')).value = 'maths|worksheets';
+    const file = await filled('digital', (ws, col, r) => {
+      ws.getCell(r, col('title')).value = 'Class 5 Maths Worksheets Pack';
+      ws.getCell(r, col('description')).value = 'Twenty printable worksheets for class five maths.';
+      ws.getCell(r, col('price')).value = 500;
+      ws.getCell(r, col('category')).value = 'Mathematics > Algebra';
+      ws.getCell(r, col('fileName')).value = 'maths5.pdf';
+      ws.getCell(r, col('classFrom')).value = 'Class 5'; ws.getCell(r, col('classTo')).value = '5';
+      ws.getCell(r, col('photo1')).value = 'https://example.com/a.jpg';
+      ws.getCell(r, col('publish')).value = 'No';
+      ws.getCell(r, col('tags')).value = 'maths|worksheets';
     });
     const raw = await readSheet(file, createColumns('digital'));
     const { rows } = parseCreateRows(raw, 'digital', cats);
@@ -81,7 +83,7 @@ describe('product sheet', () => {
     expect(msg).toMatch(/Option 1/);
     expect(msg).toMatch(/Go-live date/);
     // A digital template uploaded as physical: required columns are missing.
-    const digital = await filled('digital', (ws, col) => { ws.getCell(3, col('title')).value = 'x'; });
+    const digital = await filled('digital', (ws, col, r) => { ws.getCell(r, col('title')).value = 'x'; });
     const rawD = await readSheet(digital, createColumns('digital'));
     expect(() => parseCreateRows(rawD, 'physical', cats)).toThrow(/Missing column/);
   });
