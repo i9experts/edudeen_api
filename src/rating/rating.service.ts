@@ -274,7 +274,7 @@ export class RatingService {
     const { ratingModel, productModel } = this.r;
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = 10;
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the buyer account
     const skip = (page - 1) * limit;
 
     const filter = { userId, isDelete: false };
