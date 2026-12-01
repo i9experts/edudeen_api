@@ -145,7 +145,7 @@ export class TeamService {
       };
     }).sort((x, y) => Number(y.assigned) - Number(x.assigned) || x.name.localeCompare(y.name));
 
-    const timeline = await this.timeline(adminId, Number(query.page) || 1);
+    const timeline = await this.timeline(adminId, Number(query.page) || 1, Number(query.limit) || TIMELINE_PAGE);
     return { days, member: row, stores, timeline, generatedAt: now.toISOString() };
   }
 
@@ -358,11 +358,13 @@ export class TeamService {
   }
 
   /** Every logged change the member made inside a store (manage-as-seller writes), newest first. */
-  private async timeline(adminId: string, page: number) {
+  private async timeline(adminId: string, page: number, limit = TIMELINE_PAGE) {
     const p = Math.max(1, Math.floor(page));
+    // Rows per page as chosen in the admin list footer (25 / 50 / 100); anything else falls back to the default.
+    const size = [25, 50, 100].includes(limit) ? limit : TIMELINE_PAGE;
     const filter = { actorId: adminId, action: 'admin_act_as_write' };
     const [items, total] = await Promise.all([
-      this.r.activityLogModel.find(filter).select('storeId metadata createdAt').sort({ createdAt: -1 }).skip((p - 1) * TIMELINE_PAGE).limit(TIMELINE_PAGE).lean(),
+      this.r.activityLogModel.find(filter).select('storeId metadata createdAt').sort({ createdAt: -1 }).skip((p - 1) * size).limit(size).lean(),
       this.r.activityLogModel.countDocuments(filter),
     ]);
     const storeIds = [...new Set((items as any[]).map((i) => String(i.storeId)).filter((id) => /^[a-f0-9]{24}$/i.test(id)))];
@@ -377,7 +379,7 @@ export class TeamService {
       })),
       total,
       page: p,
-      limit: TIMELINE_PAGE,
+      limit: size,
     };
   }
 
