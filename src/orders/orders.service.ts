@@ -440,7 +440,7 @@ export class OrdersService {
     }
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = Math.min(50, clampInt(query.limit, 10, 1, 100));
+    const limit = clampInt(query.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const skip = (page - 1) * limit;
 
     // base filter â€” orders touching any of the scoped store(s)
@@ -1805,7 +1805,7 @@ export class OrdersService {
     await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
 
     const page = Math.max(1, parseInt(query?.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(query?.limit) || 10));
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const cutoff = new Date(now.getTime() - 30 * 86_400_000);
 
     const [returnOrders, refundDocs, shippedAgg] = await Promise.all([

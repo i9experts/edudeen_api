@@ -97,7 +97,7 @@ describe('store students roster', () => {
     expect(csv).not.toContain('Worksheet');
   });
 
-  it('paginates in memory: 25 per page default, limit capped at 50, status filter before paging', async () => {
+  it('paginates in memory: 25 per page default, limit capped at 100 (rows-per-page 25 / 50 / 100), status filter before paging', async () => {
     const many = Array.from({ length: 30 }, (_, i) => ({ _id: { u: `64b00000000000000000${String(1000 + i)}`, p: P2 }, firstAt: new Date(2026, 0, i + 1), lastAt: new Date(), downloads: 0, free: 0 }));
     const { svc } = make({ groups: many });
     const p1: any = await svc.rosterForSeller(STORE, 'seller1', {});
@@ -106,7 +106,7 @@ describe('store students roster', () => {
     expect(p2.data.rows).toHaveLength(5);
     expect(p1.data).toMatchObject({ total: 30, limit: 25, totalPages: 2 });
     const big: any = await svc.rosterForSeller(STORE, 'seller1', { limit: '999' });
-    expect(big.data.limit).toBe(50);
+    expect(big.data.limit).toBe(100);
     const comp: any = await svc.rosterForSeller(STORE, 'seller1', { status: 'completed' });
     expect(comp.data.total).toBe(0); // files with 0 downloads = not started
     const ns: any = await svc.rosterForSeller(STORE, 'seller1', { status: 'not_started' });

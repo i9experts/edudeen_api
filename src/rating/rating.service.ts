@@ -585,7 +585,7 @@ export class RatingService {
     await this.verifyStoreAccess(storeId, sellerId, role);
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = 10;
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const skip = (page - 1) * limit;
 
     const filter: any = { storeId, isDelete: false };
