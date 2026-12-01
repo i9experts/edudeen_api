@@ -78,7 +78,7 @@ describe('product sheet', () => {
     expect(msg).toMatch(/Category "Unknown" was not found/);
     expect(msg).toMatch(/Class from "Class 99"/);
     expect(msg).toMatch(/Photo 1 link/);
-    expect(msg).toMatch(/Option 1/);
+    expect(msg).toMatch(/fill both/);
     // A digital template uploaded as physical: required columns are missing.
     const digital = await filled('digital', (ws, col, r) => { ws.getCell(r, col('title')).value = 'x'; });
     const rawD = await readSheet(digital, createColumns('digital'));
@@ -146,6 +146,25 @@ describe('product sheet', () => {
     expect(rows[0].warnings.join(' ')).toMatch(/Mystery Board/);
     expect(rows[0].row.variants).toBeUndefined();
     expect(rows[1].errors.join(' ')).toMatch(/Title is missing/);
+  });
+  it('variant boxes unlock one after another and old Option headings are still understood', async () => {
+    const buf = await buildCreateWorkbook('physical', cats, 'PKR');
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf as any); const ws = wb.getWorksheet('Products')!;
+    const cols = createColumns('physical'); const at = (k: string) => cols.findIndex((x) => x.key === k) + 2;
+    expect(String(ws.getCell(4, at('opt1n')).value)).toBe('Variant name');
+    expect(String(ws.getCell(4, at('opt1v')).value)).toBe('Variant value');
+    expect(String(ws.getCell(4, at('variantPhoto')).value)).toBe('Variant link (photo)');
+    const dv: any = ws.getCell(5, at('opt1v')).dataValidation;
+    expect(dv.type).toBe('custom');
+    expect(String(dv.formulae[0])).toMatch(/LEN\(/);
+    const dv2: any = ws.getCell(5, at('opt2n')).dataValidation;
+    expect(String(dv2.formulae[0])).toContain('LEN(');
+    // an older file with "Option 1 name / Option 1 value" headings still maps
+    const csv = Buffer.from('Title,Description,Price,Category,Stock,Weight,Weight unit,Option 1 name,Option 1 value\nQaida for kids book,A colourful qaida for kids to learn.,400,Islamiat,5,1,kg,Size,A4\n');
+    const raw = await readSheet(csv, cols);
+    expect(raw.headers).toEqual(expect.arrayContaining(['opt1n', 'opt1v']));
+    const { rows } = parseCreateRows(raw, 'physical', cats);
+    expect(rows[0].row.options).toEqual([{ name: 'Size', value: 'A4' }]);
   });
   it('accepts CSV and rejects junk', async () => {
     const csv = Buffer.from('Title,Description,Price,Category,File name\nClass 5 Maths Worksheets Pack,Twenty printable worksheets here.,500,Islamiat,a.pdf\n');

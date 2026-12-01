@@ -31,6 +31,8 @@ export interface SheetCol {
   example: { physical: string; digital: string };
   /** Text format ('@') so Excel does not turn ISBN / SKU into numbers or dates. */
   asText?: boolean;
+  /** Older heading texts that must still be understood when reading a file. */
+  alias?: string[];
 }
 
 const YES_NO = ['Yes', 'No'];
@@ -90,13 +92,13 @@ export const CREATE_COLS: SheetCol[] = [
   c('seriesOrder', 'Position in series', 'both', 'int', 12, 'Optional. Whole number 1-999.', ['', '']),
   c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['Standard', ''], { list: 'parcel' }),
   c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, 'Optional. 1-7 working days. Empty = your store setting.', ['', '']),
-  c('opt1n', 'Option 1 name', 'physical', 'text', 14, 'Optional, e.g. Colour or Size. Use OTHER words if you like (Edition, Material...).', ['Colour', '']),
-  c('opt1v', 'Option 1 value', 'physical', 'text', 14, 'e.g. Red', ['Blue', '']),
-  c('opt2n', 'Option 2 name', 'physical', 'text', 14, 'Optional.', ['', '']),
-  c('opt2v', 'Option 2 value', 'physical', 'text', 14, '', ['', '']),
-  c('opt3n', 'Option 3 name', 'physical', 'text', 14, 'Optional.', ['', '']),
-  c('opt3v', 'Option 3 value', 'physical', 'text', 14, '', ['', '']),
-  c('variantPhoto', 'Variant photo link', 'physical', 'url', 30, 'Optional. Photo of THIS variant (https link). A product with options: put the first variant on the product row, then each extra variant on the NEXT row with the Title left EMPTY and the option values, price and stock filled.', ['', '']),
+  c('opt1n', 'Variant name', 'physical', 'text', 14, 'Optional. Write what the choice is called: Size, Colour, Format or any word of your own (Edition, Material...). The next boxes open after you fill this.', ['Colour', ''], { alias: ['Option 1 name'] }),
+  c('opt1v', 'Variant value', 'physical', 'text', 14, 'Write the choice for THIS row (for example A4 or Red). Opens after the variant name is filled.', ['Blue', ''], { alias: ['Option 1 value'] }),
+  c('opt2n', 'Variant 2 name', 'physical', 'text', 14, 'Optional.', ['', ''], { alias: ['Option 2 name'] }),
+  c('opt2v', 'Variant 2 value', 'physical', 'text', 14, '', ['', ''], { alias: ['Option 2 value'] }),
+  c('opt3n', 'Variant 3 name', 'physical', 'text', 14, 'Optional.', ['', ''], { alias: ['Option 3 name'] }),
+  c('opt3v', 'Variant 3 value', 'physical', 'text', 14, '', ['', ''], { alias: ['Option 3 value'] }),
+  c('variantPhoto', 'Variant link (photo)', 'physical', 'url', 30, 'Optional. Link (https://...) of the photo of THIS variant. Opens after the variant value is filled. A product with options: put the first variant on the product row, then each extra variant on the NEXT row with the Title left EMPTY and the option values, price and stock filled.', ['', ''], { alias: ['Variant photo link'] }),
   c('downloadLimit', 'Download limit', 'digital', 'text', 12, 'Number of downloads per buyer, or "unlimited" (default).', ['', 'unlimited']),
   c('linkExpiry', 'Link expiry (days)', 'digital', 'int', 12, 'Optional. Whole days after which the download link stops working.', ['', '']),
   c('thanks', 'Thank-you message', 'digital', 'long', 28, 'Optional message buyers see with the download.', ['', '']),
@@ -272,7 +274,7 @@ const GROUP_OF: Record<string, string> = {
   title: 'PRODUCT', description: 'PRODUCT', category: 'PRODUCT', price: 'PRICE', compare: 'PRICE', free: 'PRICE',
   stock: 'STOCK & WEIGHT', unlimited: 'STOCK & WEIGHT', weight: 'STOCK & WEIGHT', weightUnit: 'STOCK & WEIGHT', fileName: 'PRODUCT FILE',
   classFrom: 'WHO IT IS FOR', classTo: 'WHO IT IS FOR', language: 'WHO IT IS FOR', photo1: 'PHOTOS', photo2: 'PHOTOS', photo3: 'PHOTOS', publish: 'PUBLISH',
-  opt1n: 'OPTIONS (SIZE, COLOUR...)', opt1v: 'OPTIONS (SIZE, COLOUR...)', opt2n: 'OPTIONS (SIZE, COLOUR...)', opt2v: 'OPTIONS (SIZE, COLOUR...)', opt3n: 'OPTIONS (SIZE, COLOUR...)', opt3v: 'OPTIONS (SIZE, COLOUR...)', variantPhoto: 'OPTIONS (SIZE, COLOUR...)',
+  opt1n: 'VARIANTS (SIZE, COLOUR...)', opt1v: 'VARIANTS (SIZE, COLOUR...)', opt2n: 'VARIANTS (SIZE, COLOUR...)', opt2v: 'VARIANTS (SIZE, COLOUR...)', opt3n: 'VARIANTS (SIZE, COLOUR...)', opt3v: 'VARIANTS (SIZE, COLOUR...)', variantPhoto: 'VARIANTS (SIZE, COLOUR...)',
   id: 'YOUR PRODUCT', type: 'YOUR PRODUCT', status: 'VISIBILITY',
 };
 
@@ -422,6 +424,27 @@ function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?:
   return ins;
 }
 
+/** Each variant box looks locked (grey) and refuses typing until the box before it is filled: name -> value -> photo link, then the next variant name. */
+function lockVariantChain(ws: ExcelJS.Worksheet, cols: SheetCol[]) {
+  const chain: [string, string][] = [['opt1v', 'opt1n'], ['variantPhoto', 'opt1v'], ['opt2n', 'opt1v'], ['opt2v', 'opt2n'], ['opt3n', 'opt2v'], ['opt3v', 'opt3n']];
+  const L = (key: string) => colLetter(cols.findIndex((x) => x.key === key) + 2);
+  let priority = 500;
+  for (const [key, prev] of chain) {
+    const idx = cols.findIndex((x) => x.key === key); if (idx < 0 || cols.findIndex((x) => x.key === prev) < 0) continue;
+    const col = cols[idx]; const prevCol = cols.find((x) => x.key === prev)!;
+    const me = L(key); const pv = L(prev);
+    const first = `${me}${DATA_START}`; const prevFirst = `${pv}${DATA_START}`;
+    ws.addConditionalFormatting({ ref: `${first}:${me}${dataEnd()}`, rules: [{ type: 'expression', priority: priority++, formulae: [`LEN(${prevFirst})=0`], style: { fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECF1' }, bgColor: { argb: 'FFE9ECF1' } }, font: { color: { argb: 'FFB4BBC6' } } } as any }] });
+    const rule = col.kind === 'url' ? `AND(LEN(${prevFirst})>0,ISNUMBER(SEARCH("http",${first})))` : `AND(LEN(${prevFirst})>0,LEN(${first})<=${MAX_OPTION_LEN})`;
+    (ws as any).dataValidations.add(`${first}:${me}${dataEnd()}`, {
+      type: 'custom', allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop', formulae: [rule],
+      promptTitle: col.header.slice(0, 32), prompt: col.hint.slice(0, 250), errorTitle: col.header.slice(0, 32),
+      error: col.kind === 'url' ? `Fill "${prevCol.header}" first, then paste a full link that starts with https://` : `Fill "${prevCol.header}" first. Keep this box under ${MAX_OPTION_LEN} characters.`,
+    });
+  }
+}
+const MAX_OPTION_LEN = 40;
+
 export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[], currency: string | null | undefined): Promise<Buffer> {
   const cols = createColumns(type);
   const wb = new ExcelJS.Workbook();
@@ -430,11 +453,12 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
-    tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'A product with options (size, colour): put each extra variant on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
+    tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'Variants (size, colour): fill Variant name, then the next box opens (Variant value, Variant link, then more variants). Each extra variant goes on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
     cols, type, numbered: 'title',
   });
   const ref = addLists(wb, cats, listKeys);
   applyColumnValidation(ws, cols, ref, DATA_START, dataEnd(), 1);
+  if (type === 'physical') lockVariantChain(ws, cols);
   addPlaceholders(ws, cols, type);
   instructionSheet(wb, { heading: `How to fill the ${type === 'physical' ? 'physical' : 'digital'} products template`, currency, cols, type, variantsExample: type === 'physical' });
   wb.views = [{ x: 0, y: 0, width: 14000, height: 9000, firstSheet: 0, activeTab: 0, visibility: 'visible' }];
@@ -472,7 +496,7 @@ export interface RawSheet { headers: string[]; rows: { sheetRow: number; cells: 
 export async function readSheet(buffer: Buffer, wanted: SheetCol[]): Promise<RawSheet> {
   if (!buffer?.length) throw new BadRequestException('The file is empty.');
   if (buffer.length > SHEET_MAX_BYTES) throw new BadRequestException('The file is too large (limit 5 MB).');
-  const keyOf = new Map(wanted.map((x) => [normH(x.header), x.key]));
+  const keyOf = new Map(wanted.flatMap((x) => [x.header, ...(x.alias ?? [])].map((h) => [normH(h), x.key] as [string, string])));
   let table: { n: number; cells: string[] }[] = [];
   const isZip = buffer.subarray(0, 2).toString('latin1') === 'PK';
   if (isZip) {
@@ -632,7 +656,7 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
       out.pkgL = num('pkgL', 'Packed length'); out.pkgW = num('pkgW', 'Packed width'); out.pkgH = num('pkgH', 'Packed height');
       out.dispatchDays = int('dispatchDays', 'Dispatch days');
       const options: { name: string; value: string }[] = [];
-      for (const i of [1, 2, 3]) { const n = text(`opt${i}n`); const v = text(`opt${i}v`); if (n && v) options.push({ name: n, value: v }); else if (n || v) errors.push(`Option ${i}: fill both the name and the value`); }
+      for (const i of [1, 2, 3]) { const n = text(`opt${i}n`); const v = text(`opt${i}v`); if (n && v) options.push({ name: n, value: v }); else if (n || v) errors.push(`Variant ${i}: fill both the name and the value`); }
       out.options = options;
       const more = extras.get(r.sheetRow) ?? [];
       if (more.length || cell('variantPhoto')) {
@@ -644,7 +668,7 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
           const st = g('stock').trim(); if (st && !/^\d+$/.test(st)) vErr('Stock must be a whole number');
           const un = yesNo(g('unlimited'), false); if (un === 'bad') vErr('Unlimited stock must be Yes or No');
           const opts: { name: string; value: string }[] = [];
-          for (const i of [1, 2, 3]) { const n = defuse(g(`opt${i}n`)); const v = defuse(g(`opt${i}v`)); if (n && v) opts.push({ name: n, value: v }); else if (n || v) vErr(`Option ${i}: fill both the name and the value`); }
+          for (const i of [1, 2, 3]) { const n = defuse(g(`opt${i}n`)); const v = defuse(g(`opt${i}v`)); if (n && v) opts.push({ name: n, value: v }); else if (n || v) vErr(`Variant ${i}: fill both the name and the value`); }
           const ph = g('variantPhoto').trim(); const pu = ph ? httpUrl(ph) : null; if (ph && !pu) vErr('Variant photo link is not a valid https:// link');
           return { price: pr, compareAt: cm, stock: st, unlimitedStock: un === true, sku: defuse(g('sku')), options: opts, images: pu ? [pu] : [] };
         };
