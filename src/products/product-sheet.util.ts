@@ -454,7 +454,12 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
 
 export function createTemplateCsv(type: SheetType): string {
   const cols = createColumns(type);
-  return toCsv(cols.map((x) => x.header), [cols.map((x) => placeholderOf(x.key, type))]);
+  // A CSV cannot hold colours or drop-downs, so it carries the same guide rows as plain text: title, tip, group labels, headings (with * = required), grey example row.
+  const blank = (first: string) => ['', ...cols.map(() => '')].map((_, i) => (i === 0 ? first : ''));
+  const tip = `Write one product per row below the headings. Headings with * are required. Do not change the headings. The "Example:" texts are ignored if you leave them. Pick Category / Class / Language values exactly as in the Excel template's Lists sheet.${type === 'physical' ? ' Extra variants of a product: next row, Title empty, fill the option values, price and stock.' : ' Write the exact PDF file name, then drop the PDFs on the upload page.'}`;
+  const groupRow = ['', ...cols.map((x) => GROUP_OF[x.key] ?? 'MORE DETAILS (OPTIONAL)')];
+  const heads = ['No.', ...cols.map((x) => x.header + (x.required?.includes(type) ? ' *' : ''))];
+  return toCsv(blank(`EDUDEEN | Add ${type} products`), [blank(tip), groupRow, heads, ['1', ...cols.map((x) => placeholderOf(x.key, type))]]);
 }
 
 // ── Reading a workbook / CSV into plain rows ──────────────────────────────────────────────────────

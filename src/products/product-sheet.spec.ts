@@ -120,6 +120,18 @@ describe('product sheet', () => {
     expect(msg).toMatch(/same option values/);
   });
 
+  it('the CSV template has the guide rows, parses, and an untouched one is ignored', async () => {
+    const csv = createTemplateCsv('digital');
+    expect(csv).toContain('EDUDEEN | Add digital products');
+    expect(csv).toContain('Title *');
+    const raw = await readSheet(Buffer.from(csv), createColumns('digital'));
+    expect(raw.headers).toContain('title');
+    expect(() => parseCreateRows(raw, 'digital', cats)).toThrow(/No products found/);
+    const filledCsv = csv.replace('Example: Class 5 Science Worksheets Pack', 'Class 6 English Notes Booklet').replace('Choose from the list', 'Islamiat');
+    const rows = parseCreateRows(await readSheet(Buffer.from(filledCsv), createColumns('digital')), 'digital', cats).rows;
+    expect(rows[0].row.title).toBe('Class 6 English Notes Booklet');
+    expect(rows[0].row.categoryId).toBe('b1');
+  });
   it('accepts CSV and rejects junk', async () => {
     const csv = Buffer.from('Title,Description,Price,Category,File name\nClass 5 Maths Worksheets Pack,Twenty printable worksheets here.,500,Islamiat,a.pdf\n');
     const raw = await readSheet(csv, createColumns('digital'));
