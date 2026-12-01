@@ -196,9 +196,9 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
-  static readonly MANAGE_SESSION_TTL_SECONDS = 30 * 60;
+  static readonly MANAGE_SESSION_TTL_SECONDS = 60 * 60;
 
-  /** Admin "manage as seller": a seller-role access token locked to ONE store, 30 minutes, NO refresh token.
+  /** Admin "manage as seller": a seller-role access token locked to ONE store, 60 minutes, NO refresh token.
    *  It carries the seller's tokenVersion, so a seller password change / suspension ends it at once, and it is kept in
    *  Redis like every access token so logout revokes it. Guarded by admin-stores/act-as.middleware. */
   async issueManageSession(seller: any, storeId: string, adminId: string) {

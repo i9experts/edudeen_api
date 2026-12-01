@@ -13,7 +13,7 @@ const mkSvc = (over: any = {}) => {
   const storeModel: any = { findById: () => chain(store), updateOne: jest.fn().mockResolvedValue({}) };
   const db: any = { repositories: { sellerModel, storeModel } };
   const stores: any = { createStore: jest.fn().mockResolvedValue({ data: { _id: 'st9', name: 'N', slug: 'n' } }) };
-  const auth: any = { issueManageSession: jest.fn().mockResolvedValue({ accessToken: 'tok', expiresInSeconds: 1800 }) };
+  const auth: any = { issueManageSession: jest.fn().mockResolvedValue({ accessToken: 'tok', expiresInSeconds: 3600 }) };
   const activity: any = { log: jest.fn().mockResolvedValue(over.logOk ?? true) };
   const email: any = { sendMail: jest.fn().mockResolvedValue(true) };
   const managed: any = { assertMayOperate: over.assertMayOperate ?? jest.fn().mockResolvedValue(undefined) };

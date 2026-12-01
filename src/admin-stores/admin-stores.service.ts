@@ -112,7 +112,7 @@ export class AdminStoresService {
     try { return await this.email.sendMail(to, 'Your Edudeen store is ready', html); } catch (e: any) { this.logger.warn(`seller invite e-mail failed: ${e?.message}`); return false; }
   }
 
-  /** 30-minute, store-locked seller session for the admin. Never refreshable. Audited before the token is handed out. */
+  /** 60-minute, store-locked seller session for the admin. Never refreshable. Audited before the token is handed out. */
   async manageSession(admin: AdminActor, storeId: string) {
     const { storeModel, sellerModel } = this.db.repositories;
     const store: any = await storeModel.findById(storeId).select('name slug status sellerId isDelete').lean();
