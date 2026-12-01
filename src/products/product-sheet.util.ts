@@ -134,6 +134,12 @@ export const EDIT_COLS: SheetCol[] = [
   c('status', 'Status', 'both', 'list', 14, 'Change Active <-> Inactive. Draft / In review products cannot be changed here.', ['', ''], { list: 'status' }),
 ];
 
+const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
+  'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
+  'author', 'publisher', 'edition', 'pages', 'isbn', 'binding', 'series', 'seriesOrder', 'sku', 'parcelType', 'pkgL', 'pkgW', 'pkgH', 'dispatchDays',
+  'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'goLive', 'listed'];
+CREATE_COLS.sort((x, y) => { const i = CREATE_ORDER.indexOf(x.key); const j = CREATE_ORDER.indexOf(y.key); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
+
 const colsFor = (cols: SheetCol[], type: SheetType) => cols.filter((x) => x.types === 'both' || x.types === type);
 export const createColumns = (type: SheetType) => colsFor(CREATE_COLS, type);
 export const editColumns = (type: SheetType | 'mixed') => (type === 'mixed' ? EDIT_COLS : colsFor(EDIT_COLS, type));
@@ -188,7 +194,7 @@ function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
 }
 
 // ── Workbook building ────────────────────────────────────────────────────────────────────────────
-const NAVY = 'FF0F3354'; const RED = 'FFB42318'; const BLUE = 'FF2F6AA8'; const GREY = 'FF98A2B3';
+const NAVY = 'FF0F3354'; const RED = 'FF174771'; const BLUE = 'FFDCE6F1'; const GREY = 'FF98A2B3';
 const colLetter = (n: number) => { let s = ''; for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s; return s; };
 
 function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[]): Map<ListKey, string> {
@@ -229,7 +235,7 @@ function validationFor(col: SheetCol, ref: Map<ListKey, string>): ExcelJS.DataVa
 }
 
 function styleHeader(cell: ExcelJS.Cell, required: boolean, note: string) {
-  cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  cell.font = { bold: true, color: { argb: required ? 'FFFFFFFF' : NAVY } };
   cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: required ? RED : BLUE } };
   cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
   if (note) cell.note = { texts: [{ text: `${required ? 'REQUIRED. ' : 'Optional. '}${note}` }], margins: { insetmode: 'custom', inset: [0.1, 0.1, 0.1, 0.1] } } as any;
@@ -258,7 +264,7 @@ const HEAD_ROW = 4;
 export const DATA_START = 5;
 const dataEnd = () => DATA_START + SHEET_MAX_ROWS - 1;
 const WHITE = 'FFFFFFFF'; const INK = 'FF1D2939'; const LINE = 'FFD0D5DD';
-const BAND = ['FF0F3354', 'FF2F6AA8', 'FF1B7F79', 'FF6941C6', 'FFB54708', 'FF475467'];
+const BAND = ['FFE4EBF3', 'FFEEF2F7'];
 
 /** Light "example" text in the first row. It is replaced as soon as the seller types, and is ignored on upload if left untouched. */
 export const PLACEHOLDERS: Record<string, { physical: string; digital: string }> = {
@@ -275,14 +281,9 @@ const placeholderOf = (key: string, type: SheetType) => PLACEHOLDERS[key]?.[type
 
 const GROUP_OF: Record<string, string> = {
   title: 'PRODUCT', description: 'PRODUCT', category: 'PRODUCT', price: 'PRICE', compare: 'PRICE', free: 'PRICE',
-  stock: 'STOCK & DELIVERY', unlimited: 'STOCK & DELIVERY', weight: 'STOCK & DELIVERY', weightUnit: 'STOCK & DELIVERY', sku: 'STOCK & DELIVERY', parcelType: 'STOCK & DELIVERY',
-  pkgL: 'STOCK & DELIVERY', pkgW: 'STOCK & DELIVERY', pkgH: 'STOCK & DELIVERY', dispatchDays: 'STOCK & DELIVERY', fileName: 'PRODUCT FILE',
-  classFrom: 'WHO IT IS FOR', classTo: 'WHO IT IS FOR', ageMin: 'WHO IT IS FOR', ageMax: 'WHO IT IS FOR', language: 'WHO IT IS FOR', board: 'WHO IT IS FOR', tags: 'SEARCH WORDS',
-  photo1: 'PHOTOS', photo2: 'PHOTOS', photo3: 'PHOTOS', photo4: 'PHOTOS', photo5: 'PHOTOS', photo6: 'PHOTOS', descPictures: 'PHOTOS', samplePages: 'PHOTOS', cardStyle: 'PHOTOS',
-  author: 'BOOK DETAILS', publisher: 'BOOK DETAILS', edition: 'BOOK DETAILS', pages: 'BOOK DETAILS', isbn: 'BOOK DETAILS', binding: 'BOOK DETAILS', series: 'BOOK DETAILS', seriesOrder: 'BOOK DETAILS',
+  stock: 'STOCK & WEIGHT', unlimited: 'STOCK & WEIGHT', weight: 'STOCK & WEIGHT', weightUnit: 'STOCK & WEIGHT', fileName: 'PRODUCT FILE',
+  classFrom: 'WHO IT IS FOR', classTo: 'WHO IT IS FOR', language: 'WHO IT IS FOR', photo1: 'PHOTOS', photo2: 'PHOTOS', photo3: 'PHOTOS', publish: 'PUBLISH',
   opt1n: 'OPTIONS (SIZE, COLOUR...)', opt1v: 'OPTIONS (SIZE, COLOUR...)', opt2n: 'OPTIONS (SIZE, COLOUR...)', opt2v: 'OPTIONS (SIZE, COLOUR...)', opt3n: 'OPTIONS (SIZE, COLOUR...)', opt3v: 'OPTIONS (SIZE, COLOUR...)', variantPhoto: 'OPTIONS (SIZE, COLOUR...)',
-  downloadLimit: 'DOWNLOAD SETTINGS', linkExpiry: 'DOWNLOAD SETTINGS', thanks: 'DOWNLOAD SETTINGS', stamping: 'DOWNLOAD SETTINGS', preview: 'DOWNLOAD SETTINGS', license: 'DOWNLOAD SETTINGS',
-  publish: 'PUBLISHING', goLive: 'PUBLISHING', listed: 'PUBLISHING',
   id: 'YOUR PRODUCT', type: 'YOUR PRODUCT', status: 'VISIBILITY',
 };
 
@@ -296,20 +297,20 @@ function layoutProductsSheet(ws: ExcelJS.Worksheet, o: { title: string; tip: str
   ws.mergeCells(1, 1, 1, 6);
   const t = ws.getCell(1, 1); t.value = o.title; t.font = { bold: true, size: 16, color: { argb: WHITE } }; t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
   ws.getRow(1).height = 34;
-  for (let k = 1; k <= Math.min(lastCol, 30); k++) ws.getCell(2, k).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEFF4FA' } };
+  for (let k = 1; k <= Math.min(lastCol, 30); k++) ws.getCell(2, k).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
   ws.mergeCells(2, 1, 2, 12);
-  const tip = ws.getCell(2, 1); tip.value = o.tip; tip.font = { size: 10.5, color: { argb: INK } }; tip.alignment = { vertical: 'middle', wrapText: true, indent: 1 };
+  const tip = ws.getCell(2, 1); tip.value = o.tip; tip.font = { size: 10.5, color: { argb: 'FF475467' } }; tip.alignment = { vertical: 'middle', wrapText: true, indent: 1 };
   ws.getRow(2).height = 48;
   // group band (row 3) over runs of the same group
   let start = 2; let bandIx = 0;
-  const groups = cols.map((x) => GROUP_OF[x.key] ?? 'OTHER');
+  const groups = cols.map((x) => GROUP_OF[x.key] ?? 'MORE DETAILS (OPTIONAL)');
   for (let i = 0; i <= groups.length; i++) {
     if (i < groups.length && i > 0 && groups[i] === groups[i - 1]) continue;
     if (i > 0) {
       const from = start; const to = i + 1; // columns are offset by 1 (No.)
       if (to > from) ws.mergeCells(3, from, 3, to);
       const cell = ws.getCell(3, from); cell.value = groups[i - 1];
-      cell.font = { bold: true, size: 9.5, color: { argb: WHITE } }; cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.font = { bold: true, size: 9, color: { argb: NAVY } }; cell.alignment = { horizontal: 'center', vertical: 'middle' };
       for (let k = from; k <= to; k++) ws.getCell(3, k).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BAND[bandIx % BAND.length] } };
       bandIx++;
       start = i + 2;
@@ -318,14 +319,14 @@ function layoutProductsSheet(ws: ExcelJS.Worksheet, o: { title: string; tip: str
   ws.getRow(3).height = 20;
   // header row
   ws.getRow(HEAD_ROW).height = 46;
-  const noH = ws.getCell(HEAD_ROW, 1); noH.value = 'No.'; noH.font = { bold: true, color: { argb: WHITE } }; noH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF667085' } }; noH.alignment = { vertical: 'middle', horizontal: 'center' };
+  const noH = ws.getCell(HEAD_ROW, 1); noH.value = 'No.'; noH.font = { bold: true, color: { argb: 'FF475467' } }; noH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAECF0' } }; noH.alignment = { vertical: 'middle', horizontal: 'center' };
   noH.note = { texts: [{ text: 'Product number. It fills itself in when you write a title. A row with an empty title is another variant of the product above.' }] } as any;
   cols.forEach((x, i) => {
     const req = !!(o.type && x.required?.includes(o.type));
     const cell = ws.getCell(HEAD_ROW, i + 2);
     cell.value = x.header + (req ? ' *' : '');
     styleHeader(cell, req, x.hint);
-    if (o.type === null && (x.key === 'id' || x.key === 'type')) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF667085' } };
+    if (o.type === null && (x.key === 'id' || x.key === 'type')) { cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAECF0' } }; cell.font = { bold: true, color: { argb: 'FF475467' } }; }
   });
   // body: thin borders, vertical centre, text format for text-like columns
   const end = o.lastRow ?? dataEnd();
@@ -343,7 +344,7 @@ function layoutProductsSheet(ws: ExcelJS.Worksheet, o: { title: string; tip: str
     const f = o.numbered === 'id'
       ? `IF(${keyCol}${r}<>"",ROW()-${HEAD_ROW},"")`
       : `IF(${keyCol}${r}<>"",COUNTA(${keyCol}$${DATA_START}:${keyCol}${r}),IF(COUNTA(C${r}:${lastL}${r})>0,"↳",""))`;
-    const cell = ws.getCell(r, 1); cell.value = { formula: f, result: '' } as any; cell.font = { color: { argb: 'FF667085' }, bold: true }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F4F7' } };
+    const cell = ws.getCell(r, 1); cell.value = { formula: f, result: '' } as any; cell.font = { color: { argb: 'FF98A2B3' } }; cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF9FAFB' } };
   }
   ws.views = [{ state: 'frozen', xSplit: 2, ySplit: HEAD_ROW, topLeftCell: `C${DATA_START}`, activeCell: `B${DATA_START}` }];
   ws.autoFilter = { from: { row: HEAD_ROW, column: 1 }, to: { row: HEAD_ROW, column: lastCol } };
@@ -363,7 +364,7 @@ function addPlaceholders(ws: ExcelJS.Worksheet, cols: SheetCol[], type: SheetTyp
 }
 
 const STEPS: [string, string][] = [
-  ['Fill the Products sheet', 'One product per row, starting at row 5. Red headings are required, blue ones are optional. The light grey example in row 5 disappears when you type over it.'],
+  ['Fill the Products sheet', 'One product per row, starting at row 5. Dark blue headings (with *) are required, light ones are optional. The light grey example in row 5 disappears when you type over it.'],
   ['Use the drop-downs', 'Category, Class, Language, Yes/No and more have a small arrow in the cell. Pick from it. If you type something that is not allowed, Excel stops you and tells you why.'],
   ['Click a heading or a cell to read help', 'Every heading has a red corner note, and a yellow tip shows when you select a cell.'],
   ['Photos need links', 'Excel cannot hold picture files. Upload your photos first (Add product > Photos, or any image site) and paste the https:// link in Photo 1 link, Photo 2 link...'],
@@ -392,7 +393,7 @@ function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?:
   section('How it works');
   const steps: [string, string][] = o.steps ?? STEPS;
   steps.forEach(([title, body], i) => {
-    const n = ins.getCell(r, 1); n.value = i + 1; n.font = { bold: true, color: { argb: WHITE } }; n.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2F6AA8' } }; n.alignment = { horizontal: 'center', vertical: 'middle' };
+    const n = ins.getCell(r, 1); n.value = i + 1; n.font = { bold: true, color: { argb: WHITE } }; n.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: RED } }; n.alignment = { horizontal: 'center', vertical: 'middle' };
     const t = ins.getCell(r, 2); t.value = title; t.font = { bold: true }; t.alignment = { vertical: 'middle', wrapText: true };
     ins.mergeCells(r, 3, r, 5); const b = ins.getCell(r, 3); b.value = body; b.alignment = { wrapText: true, vertical: 'middle' };
     ins.getRow(r).height = 44; r++;
@@ -401,13 +402,13 @@ function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?:
   r++;
   // colour legend
   const lg = ins.getCell(r, 2); lg.value = 'Required column'; lg.font = { bold: true, color: { argb: WHITE } }; lg.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: RED } }; lg.alignment = { horizontal: 'center' };
-  const lg2 = ins.getCell(r, 3); lg2.value = 'Optional'; lg2.font = { bold: true, color: { argb: WHITE } }; lg2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } }; lg2.alignment = { horizontal: 'center' };
+  const lg2 = ins.getCell(r, 3); lg2.value = 'Optional'; lg2.font = { bold: true, color: { argb: NAVY } }; lg2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } }; lg2.alignment = { horizontal: 'center' };
   r += 2;
   if (o.variantsExample) {
     section('Products with options (size, colour...)');
     ins.mergeCells(r, 1, r, 5); const v = ins.getCell(r, 1); v.value = 'Write the first variant on the product row. Write each extra variant on the NEXT row, leave Title empty and fill only the option values, price, stock and (optional) Variant photo link. The No. column shows an arrow for these rows.'; v.alignment = { wrapText: true, vertical: 'top' }; ins.getRow(r).height = 34; r++;
     const head = ['No.', 'Title', 'Price', 'Stock', 'Option 1 name / value'];
-    head.forEach((x, i) => { const c = ins.getCell(r, i + 1); c.value = x; c.font = { bold: true, color: { argb: WHITE } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF667085' } }; });
+    head.forEach((x, i) => { const c = ins.getCell(r, i + 1); c.value = x; c.font = { bold: true, color: { argb: NAVY } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: BLUE } }; });
     r++;
     [['1', 'Islamic Qaida for kids', '400', '10', 'Size / A4'], ['↳', '', '600', '5', 'Size / A5'], ['↳', '', '800', '2', 'Size / A3'], ['2', 'Wooden abacus for kids', '900', '3', '(no options)']].forEach((row) => { row.forEach((x, i) => { const c = ins.getCell(r, i + 1); c.value = x; c.border = { bottom: { style: 'thin', color: { argb: LINE } } }; }); r++; });
     r++;
@@ -422,7 +423,7 @@ function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?:
   o.cols.forEach((x) => {
     const req = !!(o.type && x.required?.includes(o.type));
     ins.getCell(r, 2).value = x.header; ins.getCell(r, 2).font = { bold: true };
-    ins.getCell(r, 3).value = req ? 'Required' : 'Optional'; ins.getCell(r, 3).font = { bold: true, color: { argb: req ? RED : BLUE } };
+    ins.getCell(r, 3).value = req ? 'Required' : 'Optional'; ins.getCell(r, 3).font = { bold: true, color: { argb: req ? NAVY : 'FF667085' } };
     ins.getCell(r, 4).value = x.hint; ins.getCell(r, 4).alignment = { wrapText: true, vertical: 'top' };
     const ex = o.type ? (placeholderOf(x.key, o.type) || x.example[o.type]) : '';
     ins.getCell(r, 5).value = ex; ins.getCell(r, 5).font = { italic: true, color: { argb: 'FF667085' } }; ins.getCell(r, 5).alignment = { wrapText: true, vertical: 'top' };
@@ -440,7 +441,7 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const listKeys: ListKey[] = ['category', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
-    tip: `Write one product per row, starting at row ${DATA_START}. Red headings are required, blue are optional. Pick Category, Class and other drop-down fields from the small arrow. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'A product with options (size, colour): put each extra variant on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
+    tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'A product with options (size, colour): put each extra variant on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
     cols, type, numbered: 'title',
   });
   const ref = addLists(wb, cats, listKeys);
