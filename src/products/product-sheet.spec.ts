@@ -154,11 +154,13 @@ describe('product sheet', () => {
     expect(String(ws.getCell(4, at('opt1n')).value)).toBe('Variant name');
     expect(String(ws.getCell(4, at('opt1v')).value)).toBe('Variant value');
     expect(String(ws.getCell(4, at('variantPhoto')).value)).toBe('Variant link (photo)');
-    const dv: any = ws.getCell(5, at('opt1v')).dataValidation;
-    expect(dv.type).toBe('custom');
-    expect(String(dv.formulae[0])).toMatch(/LEN\(/);
-    const dv2: any = ws.getCell(5, at('opt2n')).dataValidation;
-    expect(String(dv2.formulae[0])).toContain('LEN(');
+    const dvName: any = ws.getCell(5, at('opt1n')).dataValidation;
+    expect(dvName.type).toBe('list'); expect(dvName.errorStyle).toBe('warning');
+    const dvVal: any = ws.getCell(5, at('opt1v')).dataValidation;
+    expect(dvVal.type).toBe('list'); expect(String(dvVal.formulae[0])).toContain('OFFSET(');
+    expect(String(dvVal.formulae[0]).length).toBeLessThan(255);
+    const dvLink: any = ws.getCell(5, at('variantPhoto')).dataValidation;
+    expect(dvLink.type).toBe('custom'); expect(String(dvLink.formulae[0])).toContain('LEN(');
     // an older file with "Option 1 name / Option 1 value" headings still maps
     const csv = Buffer.from('Title,Description,Price,Category,Stock,Weight,Weight unit,Option 1 name,Option 1 value\nQaida for kids book,A colourful qaida for kids to learn.,400,Islamiat,5,1,kg,Size,A4\n');
     const raw = await readSheet(csv, cols);

@@ -49,6 +49,13 @@ const BINDINGS = [{ value: 'paperback', label: 'Paperback' }, { value: 'hardcove
 const CARD_STYLES = [{ value: 'book', label: 'Book cover' }, { value: 'flat', label: 'Plain photo' }];
 const PARCELS = [{ value: 'standard', label: 'Standard' }, { value: 'document', label: 'Document' }, { value: 'fragile', label: 'Fragile' }, { value: 'bulky', label: 'Bulky' }];
 const LICENSES = [{ value: 'personal', label: 'Personal use' }, { value: 'single_classroom', label: 'One classroom' }, { value: 'school', label: 'Whole school' }, { value: 'commercial', label: 'Commercial' }];
+/** Same names and values as the Add product form (VariantOptionsField). */
+export const VARIANT_PRESETS: Record<string, string[]> = {
+  Size: ['A4', 'A5', 'A3', 'Small', 'Medium', 'Large', 'Pocket', 'Jumbo'],
+  Color: ['Black & White', 'Full Color', 'Red', 'Blue', 'Green', 'Yellow', 'White', 'Black'],
+  Format: ['Paperback', 'Hardcover', 'Spiral', 'PDF', 'EPUB', 'Audio', 'Printed + Digital'],
+  Language: ['Urdu', 'English', 'Arabic', 'Urdu + English', 'Arabic + Urdu'],
+};
 const WEIGHT_UNITS = [{ value: 'kg', label: 'kg' }, { value: 'g', label: 'g' }];
 
 const c = (key: string, header: string, types: SheetCol['types'], kind: Kind, width: number, hint: string, ex: [string, string], extra: Partial<SheetCol> = {}): SheetCol =>
@@ -192,9 +199,9 @@ function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
 const NAVY = 'FF0F3354'; const RED = 'FF174771'; const BLUE = 'FFDCE6F1'; const GREY = 'FF98A2B3';
 const colLetter = (n: number) => { let s = ''; for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) s = String.fromCharCode(65 + ((x - 1) % 26)) + s; return s; };
 
-function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[]): Map<ListKey, string> {
+function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[], withVariants = false): Map<string, string> {
   const ws = wb.addWorksheet('Lists');
-  const ref = new Map<ListKey, string>();
+  const ref = new Map<string, string>();
   keys.forEach((k, i) => {
     const vals = listValues(k, cats);
     const col = colLetter(i + 1);
@@ -204,10 +211,31 @@ function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[])
     ws.getColumn(i + 1).width = k === 'category' ? 50 : 20;
     ref.set(k, `Lists!$${col}$2:$${col}$${Math.max(2, vals.length + 1)}`);
   });
+  if (withVariants) {
+    const names = Object.keys(VARIANT_PRESETS);
+    const nameCol = keys.length + 1;
+    const NL = colLetter(nameCol);
+    ws.getCell(`${NL}1`).value = 'Variant names'; ws.getCell(`${NL}1`).font = { bold: true }; ws.getColumn(nameCol).width = 18;
+    names.forEach((n, i) => { ws.getCell(`${NL}${i + 2}`).value = n; });
+    ref.set('variantName', `Lists!$${NL}$2:$${NL}$${names.length + 1}`);
+    const firstVal = nameCol + 1; const lastVal = nameCol + names.length;
+    names.forEach((n, i) => {
+      const L = colLetter(firstVal + i);
+      ws.getCell(`${L}1`).value = n; ws.getCell(`${L}1`).font = { bold: true }; ws.getColumn(firstVal + i).width = 18;
+      VARIANT_PRESETS[n].forEach((v, r) => { ws.getCell(`${L}${r + 2}`).value = v; });
+    });
+    const allCol = lastVal + 1; const AL = colLetter(allCol);
+    const all = [...new Set(Object.values(VARIANT_PRESETS).flat())];
+    ws.getCell(`${AL}1`).value = 'All variant values'; ws.getCell(`${AL}1`).font = { bold: true }; ws.getColumn(allCol).width = 20;
+    all.forEach((v, r) => { ws.getCell(`${AL}${r + 2}`).value = v; });
+    ref.set('vvHead', `Lists!$${colLetter(firstVal)}$1:$${colLetter(lastVal)}$1`);
+    ref.set('vvFirst', `Lists!$${colLetter(firstVal)}$2`);
+    ref.set('vvAll', `Lists!$${AL}$2:$${AL}$${all.length + 1}`);
+  }
   return ref;
 }
 
-function validationFor(col: SheetCol, ref: Map<ListKey, string>): ExcelJS.DataValidation | null {
+function validationFor(col: SheetCol, ref: Map<string, string>): ExcelJS.DataValidation | null {
   const base = { allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop' as const, promptTitle: col.header, prompt: col.hint.slice(0, 250) };
   switch (col.kind) {
     case 'list': case 'yesno':
@@ -232,7 +260,7 @@ function styleHeader(cell: ExcelJS.Cell, required: boolean, note: string) {
   if (note) cell.note = { texts: [{ text: `${required ? 'REQUIRED. ' : 'Optional. '}${note}` }], margins: { insetmode: 'custom', inset: [0.1, 0.1, 0.1, 0.1] } } as any;
 }
 
-function applyColumnValidation(ws: ExcelJS.Worksheet, cols: SheetCol[], ref: Map<ListKey, string>, firstRow: number, lastRow: number, colOffset = 0) {
+function applyColumnValidation(ws: ExcelJS.Worksheet, cols: SheetCol[], ref: Map<string, string>, firstRow: number, lastRow: number, colOffset = 0) {
   cols.forEach((col, i) => {
     const colN = i + 1 + colOffset;
     const L = colLetter(colN);
@@ -425,22 +453,37 @@ function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?:
 }
 
 /** Each variant box looks locked (grey) and refuses typing until the box before it is filled: name -> value -> photo link, then the next variant name. */
-function lockVariantChain(ws: ExcelJS.Worksheet, cols: SheetCol[]) {
+function lockVariantChain(ws: ExcelJS.Worksheet, cols: SheetCol[], ref: Map<string, string>) {
   const chain: [string, string][] = [['opt1v', 'opt1n'], ['variantPhoto', 'opt1v'], ['opt2n', 'opt1v'], ['opt2v', 'opt2n'], ['opt3n', 'opt2v'], ['opt3v', 'opt3n']];
   const L = (key: string) => colLetter(cols.findIndex((x) => x.key === key) + 2);
+  const range = (key: string) => `${L(key)}${DATA_START}:${L(key)}${dataEnd()}`;
+  const base = (col: SheetCol) => ({ allowBlank: true, showErrorMessage: true, showInputMessage: true, promptTitle: col.header.slice(0, 32), prompt: col.hint.slice(0, 250), errorTitle: col.header.slice(0, 32) });
   let priority = 500;
+  // Drop-downs like the Add product form: variant names, and the values that belong to the chosen name (any word can still be typed after the warning).
+  for (const nk of ['opt1n', 'opt2n', 'opt3n']) {
+    if (cols.findIndex((x) => x.key === nk) < 0) continue;
+    (ws as any).dataValidations.add(range(nk), { ...base(cols.find((x) => x.key === nk)!), type: 'list', formulae: [ref.get('variantName')!], errorStyle: 'warning', error: 'This is not in the list. Press Yes to use your own word (for example Edition).' });
+  }
+  for (const [vk, nk] of [['opt1v', 'opt1n'], ['opt2v', 'opt2n'], ['opt3v', 'opt3n']]) {
+    if (cols.findIndex((x) => x.key === vk) < 0) continue;
+    const name = `${L(nk)}${DATA_START}`; const head = ref.get('vvHead')!; const first = ref.get('vvFirst')!; const all = ref.get('vvAll')!;
+    const f = `IFERROR(OFFSET(${first},0,MATCH(${name},${head},0)-1,COUNTA(OFFSET(${first},0,MATCH(${name},${head},0)-1,20,1)),1),${all})`;
+    (ws as any).dataValidations.add(range(vk), { ...base(cols.find((x) => x.key === vk)!), type: 'list', formulae: [f], errorStyle: 'warning', error: 'This is not in the list. Press Yes to use your own word (for example Pink).' });
+  }
   for (const [key, prev] of chain) {
     const idx = cols.findIndex((x) => x.key === key); if (idx < 0 || cols.findIndex((x) => x.key === prev) < 0) continue;
     const col = cols[idx]; const prevCol = cols.find((x) => x.key === prev)!;
     const me = L(key); const pv = L(prev);
     const first = `${me}${DATA_START}`; const prevFirst = `${pv}${DATA_START}`;
-    ws.addConditionalFormatting({ ref: `${first}:${me}${dataEnd()}`, rules: [{ type: 'expression', priority: priority++, formulae: [`LEN(${prevFirst})=0`], style: { fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECF1' }, bgColor: { argb: 'FFE9ECF1' } }, font: { color: { argb: 'FFB4BBC6' } } } as any }] });
-    const rule = col.kind === 'url' ? `AND(LEN(${prevFirst})>0,ISNUMBER(SEARCH("http",${first})))` : `AND(LEN(${prevFirst})>0,LEN(${first})<=${MAX_OPTION_LEN})`;
-    (ws as any).dataValidations.add(`${first}:${me}${dataEnd()}`, {
-      type: 'custom', allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop', formulae: [rule],
-      promptTitle: col.header.slice(0, 32), prompt: col.hint.slice(0, 250), errorTitle: col.header.slice(0, 32),
-      error: col.kind === 'url' ? `Fill "${prevCol.header}" first, then paste a full link that starts with https://` : `Fill "${prevCol.header}" first. Keep this box under ${MAX_OPTION_LEN} characters.`,
-    });
+    // looks locked until the box before it is filled
+    ws.addConditionalFormatting({ ref: range(key), rules: [{ type: 'expression', priority: priority++, formulae: [`LEN(${prevFirst})=0`], style: { fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE9ECF1' }, bgColor: { argb: 'FFE9ECF1' } }, font: { color: { argb: 'FFB4BBC6' } } } as any }] });
+    if (col.kind === 'url') {
+      (ws as any).dataValidations.add(range(key), {
+        type: 'custom', allowBlank: true, showErrorMessage: true, showInputMessage: true, errorStyle: 'stop', formulae: [`AND(LEN(${prevFirst})>0,ISNUMBER(SEARCH("http",${first})))`],
+        promptTitle: col.header.slice(0, 32), prompt: col.hint.slice(0, 250), errorTitle: col.header.slice(0, 32),
+        error: `Fill "${prevCol.header}" first, then paste a full link that starts with https://`,
+      });
+    }
   }
 }
 const MAX_OPTION_LEN = 40;
@@ -453,12 +496,12 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
-    tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'Variants (size, colour): fill Variant name, then the next box opens (Variant value, Variant link, then more variants). Each extra variant goes on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
+    tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'Variants (size, colour): pick the Variant name from the drop-down, then the next box opens (Variant value, Variant link, then more variants). Each extra variant goes on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
     cols, type, numbered: 'title',
   });
-  const ref = addLists(wb, cats, listKeys);
+  const ref = addLists(wb, cats, listKeys, type === 'physical');
   applyColumnValidation(ws, cols, ref, DATA_START, dataEnd(), 1);
-  if (type === 'physical') lockVariantChain(ws, cols);
+  if (type === 'physical') lockVariantChain(ws, cols, ref);
   addPlaceholders(ws, cols, type);
   instructionSheet(wb, { heading: `How to fill the ${type === 'physical' ? 'physical' : 'digital'} products template`, currency, cols, type, variantsExample: type === 'physical' });
   wb.views = [{ x: 0, y: 0, width: 14000, height: 9000, firstSheet: 0, activeTab: 0, visibility: 'visible' }];
