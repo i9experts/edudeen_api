@@ -510,6 +510,20 @@ const defuse = (s: string) => s.replace(/^[=+\-@\t\r]+/, (m) => (/^[+\-]\d/.test
 const moneyText = (s: string) => s.replace(/(rs\.?|pkr|usd|\$|,)/gi, '').trim();
 export const yesNo = (s: string, dflt: boolean): boolean | 'bad' => { const t = s.trim().toLowerCase(); if (!t) return dflt; if (/^(yes|y|true|1|haan|han)$/.test(t)) return true; if (/^(no|n|false|0|nahi|nahin)$/.test(t)) return false; return 'bad'; };
 const mapLabel = (s: string, list: { value: string; label: string }[]) => { const t = norm(s); return list.find((x) => norm(x.label) === t || x.value === t)?.value; };
+const lev = (a: string, b: string) => { const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+const BOARD_ALIASES: Record<string, string> = { fbise: 'federal', federalboard: 'federal', punjabboard: 'punjab', sindhboard: 'sindh', kpkboard: 'kpk', balochistanboard: 'balochistan', ajk: 'ajk_gb', gb: 'ajk_gb', olevel: 'cambridge_o', cambridgeolevel: 'cambridge_o', cambridgeo: 'cambridge_o', alevel: 'cambridge_a', cambridgealevel: 'cambridge_a', cambridgea: 'cambridge_a', cambridge: 'cambridge_o', akueb: 'aku_eb', agakhan: 'aku_eb', wifaq: 'madrasa', madrasah: 'madrasa', wifaqulmadaris: 'madrasa' };
+/** Exam board from a typed name: exact label / value, common short names, or a close typo ("Cambrige O level"). */
+export function mapBoard(raw: string): string | null {
+  const n = raw.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (!n) return null;
+  const direct = BOARDS.find((b) => b.value.replace(/_/g, '') === n || b.label.toLowerCase().replace(/[^a-z0-9]+/g, '') === n);
+  if (direct) return direct.value;
+  if (BOARD_ALIASES[n]) return BOARD_ALIASES[n];
+  const cands: [string, string][] = [...BOARDS.map((b) => [b.label.toLowerCase().replace(/[^a-z0-9]+/g, ''), b.value] as [string, string]), ...Object.entries(BOARD_ALIASES)];
+  let best: { id: string; d: number } | null = null;
+  for (const [k, id] of cands) { if (Math.abs(k.length - n.length) > 3) continue; const d = lev(n, k); if (d <= Math.max(1, Math.floor(k.length / 6)) && (!best || d < best.d)) best = { id, d }; }
+  return best ? best.id : null;
+}
 export function classValue(s: string): string | null | 'bad' {
   const t = norm(s); if (!t) return null;
   const hit = CLASS_LEVELS.find((x) => norm(x.label) === t || x.value === t.replace(/\s+/g, '-'));
@@ -547,16 +561,17 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
   }
   // Rows are products. For physical products, a row with an EMPTY Title that follows a product row is another variant of that product (Shopify style).
   const live: typeof raw.rows = []; const extras = new Map<number, typeof raw.rows>();
-  let head: (typeof raw.rows)[number] | null = null; let inExample = false;
+  let head: (typeof raw.rows)[number] | null = null; let inExample = false; let lastRowNo = -10;
   // The light grey example text of the template is ignored when the seller left it untouched.
   const rawRows = raw.rows
     .map((r) => { const cells = { ...r.cells }; for (const x of cols) { const ph = placeholderOf(x.key, type); if (ph && (cells[x.key] ?? '').trim() === ph) cells[x.key] = ''; } return { ...r, cells }; })
     .filter((r) => Object.values(r.cells).some((v) => v !== ''));
   for (const r of rawRows) {
     const title = (r.cells.title ?? '').trim();
-    if (/^\(example\)/i.test(title)) { inExample = true; head = null; continue; }
-    if (!title && type === 'physical' && (head || inExample)) { if (head) (extras.get(head.sheetRow) ?? extras.set(head.sheetRow, []).get(head.sheetRow)!).push(r); continue; }
-    inExample = false; head = r; live.push(r);
+    if (/^\(example\)/i.test(title)) { inExample = true; head = null; lastRowNo = r.sheetRow; continue; }
+    const directlyBelow = r.sheetRow === lastRowNo + 1;
+    if (!title && type === 'physical' && directlyBelow && (head || inExample)) { if (head) (extras.get(head.sheetRow) ?? extras.set(head.sheetRow, []).get(head.sheetRow)!).push(r); lastRowNo = r.sheetRow; continue; }
+    inExample = false; head = r; lastRowNo = r.sheetRow; live.push(r);
   }
   if (live.length === 0) throw new BadRequestException('No products found. Fill at least one product below the headings (the light grey example is ignored).');
   const truncated = live.length > SHEET_MAX_ROWS;
@@ -571,6 +586,7 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
     const out: Record<string, any> = {};
 
     out.title = text('title'); out.description = text('description');
+    if (!out.title) errors.push('Title is missing. If this row is a variant it must be directly under its product row (no empty row in between); otherwise add a title or clear the row.');
     out.price = num('price', 'Price'); out.compareAt = num('compare', 'Compare-at price');
     const cat = resolveCategory(cell('category'), cats);
     if ('error' in cat) errors.push(cat.error); else { out.categoryId = cat.rootId; out.subCategoryId = cat.subId ?? ''; }
@@ -580,10 +596,10 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
     out.ageMin = int('ageMin', 'Age from'); out.ageMax = int('ageMax', 'Age to');
     if (cell('language')) { const l = mapLabel(cell('language'), LANGUAGES); if (!l) errors.push(`Language "${cell('language')}" is not in the list`); else out.language = l; }
     if (cell('board')) {
-      const vals = cell('board').split(/[|;]/).map((x) => x.trim()).filter(Boolean);
-      const mapped = vals.map((v) => ({ v, id: mapLabel(v, BOARDS) }));
+      const vals = cell('board').split(/[|;,]/).map((x) => x.trim()).filter(Boolean);
+      const mapped = vals.map((v) => ({ v, id: mapBoard(v) }));
       const bad = mapped.filter((m) => !m.id);
-      if (bad.length) errors.push(`Exam board not recognised: ${bad.map((b) => b.v).join(', ')} (see the Lists sheet)`);
+      if (bad.length) warnings.push(`Exam board not recognised and left out: ${bad.map((b) => b.v).join(', ')}. Pick it from the drop-down or add it on the product.`);
       out.curricula = [...new Set(mapped.filter((m) => m.id).map((m) => m.id!))];
     }
     out.tags = cell('tags').split(/[|;]/).map((t) => t.trim()).filter(Boolean).slice(0, 30);

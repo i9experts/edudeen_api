@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import * as ExcelJS from 'exceljs';
 import {
-  buildCreateWorkbook, buildEditWorkbook, createColumns, createTemplateCsv, editCellValues, flattenCategories, normEditCell, parseCreateRows, parseEditRows, readSheet, resolveCategory, pktDate, classValue,
+  mapBoard, buildCreateWorkbook, buildEditWorkbook, createColumns, createTemplateCsv, editCellValues, flattenCategories, normEditCell, parseCreateRows, parseEditRows, readSheet, resolveCategory, pktDate, classValue,
   type EditProductInfo,
 } from './product-sheet.util';
 
@@ -128,6 +128,24 @@ describe('product sheet', () => {
     const rows = parseCreateRows(await readSheet(Buffer.from(filledCsv), createColumns('digital')), 'digital', cats).rows;
     expect(rows[0].row.title).toBe('Class 6 English Notes Booklet');
     expect(rows[0].row.categoryId).toBe('b1');
+  });
+  it('typed exam boards are matched leniently (typo, short name) and never block the row; a far-away stray row is not a variant', async () => {
+    expect(mapBoard('Cambrige O level')).toBe('cambridge_o');
+    expect(mapBoard('O Level')).toBe('cambridge_o');
+    expect(mapBoard('punjab board')).toBe('punjab');
+    expect(mapBoard('Nonsense board')).toBeNull();
+    const file = await filled('physical', (ws, col, r) => {
+      const put = (row: number, k: string, v: any) => { ws.getCell(row, col(k)).value = v; };
+      put(r, 'title', 'Islamiyat O Level Paper 1 Revision Guide'); put(r, 'description', 'Revision guide for O level islamiyat paper one.'); put(r, 'category', 'Islamiat'); put(r, 'weight', 1); put(r, 'price', 900); put(r, 'stock', 4); put(r, 'board', 'Cambrige O level | Mystery Board');
+      put(r + 45, 'opt1n', 'Size');
+    });
+    const { rows } = parseCreateRows(await readSheet(file, createColumns('physical')), 'physical', cats);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].errors).toEqual([]);
+    expect(rows[0].row.curricula).toEqual(['cambridge_o']);
+    expect(rows[0].warnings.join(' ')).toMatch(/Mystery Board/);
+    expect(rows[0].row.variants).toBeUndefined();
+    expect(rows[1].errors.join(' ')).toMatch(/Title is missing/);
   });
   it('accepts CSV and rejects junk', async () => {
     const csv = Buffer.from('Title,Description,Price,Category,File name\nClass 5 Maths Worksheets Pack,Twenty printable worksheets here.,500,Islamiat,a.pdf\n');
