@@ -2,6 +2,7 @@
 import * as ExcelJS from 'exceljs';
 import { BadRequestException } from '@nestjs/common';
 import { CLASS_LEVELS } from './class-levels';
+import { parseWeightKg } from './price-rules.util';
 import { parseCsv } from './product-import.util';
 import { toCsv } from '../analytics/utils/csv.util';
 
@@ -119,19 +120,50 @@ export const EDIT_COLS: SheetCol[] = [
   c('type', 'Type', 'both', 'info', 10, 'Information only.', ['', '']),
   c('title', 'Title', 'both', 'text', 38, 'At least 10 characters, start with a capital letter.', ['', '']),
   c('description', 'Description', 'both', 'long', 50, 'At least 20 characters.', ['', '']),
+  c('category', 'Category', 'both', 'list', 34, 'Pick from the drop-down (Main > Sub). An empty cell keeps the current category.', ['', ''], { list: 'category' }),
   c('price', 'Price', 'both', 'money', 12, 'Number only. Products with several options or courses cannot be changed here.', ['', '']),
   c('compare', 'Compare-at price', 'both', 'money', 16, 'Old price shown crossed out. Must be more than price. Empty removes it.', ['', '']),
   c('stock', 'Stock', 'physical', 'int', 10, 'Physical products with one option only. Whole number 0-100000.', ['', '']),
+  c('weight', 'Weight', 'physical', 'text', 11, 'Weight of THIS variant (or the product). Example: 0.6 kg or 600 g (max 50 kg).', ['', '']),
+  c('variantId', 'Variant ID', 'physical', 'id', 26, 'DO NOT CHANGE. Tells Edudeen which variant the row is. Leave EMPTY to add a NEW variant: put the row directly under its product, copy the Product ID into column B, then fill the variant name, value, price and stock.', ['', '']),
+  c('opt1n', 'Variant name', 'physical', 'text', 11, 'What the choice is called: Size, Colour, Format... All variants of one product must use the same names. Names of existing variants cannot be changed here.', ['', '']),
+  c('opt1v', 'Variant value', 'physical', 'text', 11, 'The choice for THIS variant (for example A4 or Red). Each variant needs a different combination.', ['', '']),
+  c('opt2n', 'Variant 2 name', 'physical', 'text', 11, 'Optional.', ['', '']),
+  c('opt2v', 'Variant 2 value', 'physical', 'text', 11, '', ['', '']),
+  c('opt3n', 'Variant 3 name', 'physical', 'text', 11, 'Optional.', ['', '']),
+  c('opt3v', 'Variant 3 value', 'physical', 'text', 11, '', ['', '']),
+  c('variantPhoto', 'Variant link (photo)', 'physical', 'url', 17, 'Link (https://...) of the photo of THIS variant. Empty removes it.', ['', '']),
   c('classFrom', 'Class from', 'both', 'list', 13, 'Pick from the list.', ['', ''], { list: 'class' }),
   c('classTo', 'Class to', 'both', 'list', 13, 'Pick from the list.', ['', ''], { list: 'class' }),
   c('ageMin', 'Age from', 'both', 'int', 10, '0-99.', ['', '']),
   c('ageMax', 'Age to', 'both', 'int', 10, '0-99.', ['', '']),
   c('language', 'Language', 'both', 'list', 16, '', ['', ''], { list: 'language' }),
+  c('board', 'Exam board', 'both', 'list', 22, 'Pick a board from the drop-down. For more than one board separate them with | (example: Punjab Board | Sindh Board).', ['', ''], { list: 'board' }),
   c('tags', 'Tags', 'both', 'text', 24, 'Separate with | (max 30).', ['', '']),
+  c('photo1', 'Photo 1 link', 'both', 'url', 18, 'Link (https://...) to the main photo. Empty cells keep the current photos; fill any photo cell to replace the photo list with the links in these cells.', ['', '']),
+  c('photo2', 'Photo 2 link', 'both', 'url', 18, 'Optional more photos (up to 6 here).', ['', '']),
+  c('photo3', 'Photo 3 link', 'both', 'url', 18, 'Optional.', ['', '']),
+  c('photo4', 'Photo 4 link', 'both', 'url', 18, 'Optional.', ['', '']),
+  c('photo5', 'Photo 5 link', 'both', 'url', 18, 'Optional.', ['', '']),
+  c('photo6', 'Photo 6 link', 'both', 'url', 18, 'Optional.', ['', '']),
+  c('descPictures', 'Description picture links', 'both', 'urls', 20, 'Up to 6 picture links shown under the description, separated by |.', ['', '']),
+  c('samplePages', 'Look-inside page links', 'both', 'urls', 20, 'Up to 6 sample page picture links, separated by | (in page order).', ['', '']),
+  c('cardStyle', 'Card style', 'both', 'list', 14, 'Book cover or Plain photo.', ['', ''], { list: 'cardStyle' }),
   c('series', 'Series', 'both', 'text', 20, 'A series from Store settings.', ['', '']),
   c('seriesOrder', 'Position in series', 'both', 'int', 12, '1-999.', ['', '']),
   c('author', 'Author', 'both', 'text', 20, '', ['', '']),
   c('publisher', 'Publisher', 'both', 'text', 20, '', ['', '']),
+  c('edition', 'Edition', 'both', 'text', 12, '', ['', '']),
+  c('pages', 'Pages', 'both', 'int', 8, 'Whole number 1-5000.', ['', '']),
+  c('binding', 'Binding', 'both', 'list', 12, '', ['', ''], { list: 'binding' }),
+  c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['', ''], { list: 'parcel' }),
+  c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, '1-7 working days. Empty = your store setting.', ['', '']),
+  c('downloadLimit', 'Download limit', 'digital', 'text', 12, 'Digital downloads: how many times a buyer can download: unlimited, 1, 3 or 5.', ['', '']),
+  c('linkExpiry', 'Link expiry (days)', 'digital', 'int', 12, 'Digital downloads: whole days (1-3650) after which the link stops working. Empty = never.', ['', '']),
+  c('thanks', 'Thank-you message', 'digital', 'long', 28, 'Digital downloads: message buyers see with the download.', ['', '']),
+  c('stamping', 'Stamp buyer name on PDF', 'digital', 'yesno', 14, 'Digital downloads: Yes puts the buyer name on every PDF page.', ['', ''], { list: 'yesno' }),
+  c('preview', 'Buyer preview', 'digital', 'yesno', 12, 'Digital downloads: Yes lets buyers look at the first pages.', ['', ''], { list: 'yesno' }),
+  c('license', 'Licence', 'digital', 'list', 14, 'Digital downloads with one price only: who may use it.', ['', ''], { list: 'license' }),
   c('status', 'Status', 'both', 'list', 14, 'Change Active <-> Inactive. Draft / In review products cannot be changed here.', ['', ''], { list: 'status' }),
 ];
 
@@ -547,7 +579,7 @@ export async function readSheet(buffer: Buffer, wanted: SheetCol[]): Promise<Raw
     try { await wb.xlsx.load(buffer as any); } catch { throw new BadRequestException('Could not open this Excel file. Save it again as .xlsx and upload.'); }
     const ws = wb.getWorksheet('Products') ?? wb.worksheets[0];
     if (!ws) throw new BadRequestException('The file has no sheet.');
-    const max = Math.min(ws.rowCount, DATA_START + SHEET_MAX_ROWS + 2000);
+    const max = Math.min(ws.rowCount, DATA_START + SHEET_MAX_ROWS + 6000);
     for (let r = 1; r <= max; r++) {
       const row = ws.getRow(r);
       const cells: string[] = [];
@@ -755,11 +787,40 @@ export interface EditProductInfo {
   price: number | null; compareAt: number | null; stock: number | null; stockEditable: boolean; priceEditable: boolean;
   classFrom: string | null; classTo: string | null; ageMin: number | null; ageMax: number | null; language: string | null;
   tags: string[]; series: string | null; seriesOrder: number | null; author: string | null; publisher: string | null;
+  /** Added so the edit file has every field of the Add form (all optional: older callers/specs may omit them). */
+  categoryPath?: string; curricula?: string[]; images?: string[]; descriptionImages?: string[]; samplePages?: string[];
+  coverStyle?: string | null; edition?: string | null; pages?: number | null; binding?: string | null;
+  parcelType?: string | null; dispatchDays?: number | null; weight?: string | null; weightEditable?: boolean;
+  /** Physical products: every live variant, default first. The product row shows the first one. */
+  variants?: EditVariantInfo[];
+  /** Digital downloads (not courses): the download settings. */
+  digital?: { downloadLimit: string; linkExpiryDays: number | null; buyerMessage: string | null; pdfStamping: boolean; preview: boolean; license: string; editLicense: boolean } | null;
 }
+export interface EditVariantInfo {
+  id: string; price: number; compareAt: number | null; stock: number | null; unlimited: boolean; weight: string | null;
+  options: { name: string; value: string }[]; image: string | null; images?: string[];
+}
+
+const variantCells = (v: EditVariantInfo | undefined): Record<string, string> => {
+  const o = v?.options ?? [];
+  return {
+    variantId: v?.id ?? '', opt1n: o[0]?.name ?? '', opt1v: o[0]?.value ?? '', opt2n: o[1]?.name ?? '', opt2v: o[1]?.value ?? '', opt3n: o[2]?.name ?? '', opt3v: o[2]?.value ?? '',
+    variantPhoto: v?.image ?? '',
+    price: v ? String(v.price) : '', compare: v?.compareAt ? String(v.compareAt) : '', stock: v && !v.unlimited && v.stock != null ? String(v.stock) : '', weight: v?.weight ?? '',
+  };
+};
+/** The cells of one variant (used for a variant row, and to compare an edited variant with its live values). */
+export const editVariantCells = (v: EditVariantInfo) => variantCells(v);
+export const VARIANT_KEYS = ['price', 'compare', 'stock', 'weight', 'opt1n', 'opt1v', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'variantPhoto'];
+export const DIGITAL_KEYS = ['downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license'];
 
 export const statusLabel = (s: string) => (s === 'active' || s === 'scheduled' ? 'Active' : s === 'inactive' ? 'Inactive' : s === 'pending_review' ? 'In review' : s === 'rejected' ? 'Needs changes' : 'Draft');
 const classLabelOf = (v: string | null) => CLASS_LEVELS.find((x) => x.value === v)?.label ?? '';
 const langLabelOf = (v: string | null) => LANGUAGES.find((x) => x.value === v)?.label ?? '';
+const boardLabelOf = (v: string) => BOARDS.find((x) => x.value === v)?.label ?? v;
+const labelIn = (list: { value: string; label: string }[], v: string | null | undefined) => list.find((x) => x.value === v)?.label ?? '';
+/** Photo cells: the first 6 images, one per cell. */
+const photoCells = (imgs: string[] | undefined) => { const o: Record<string, string> = {}; for (let i = 1; i <= 6; i++) o[`photo${i}`] = imgs?.[i - 1] ?? ''; return o; };
 
 /** The text a product shows in each editable cell (also used to detect which cells the seller changed). */
 export function editCellValues(p: EditProductInfo): Record<string, string> {
@@ -768,13 +829,22 @@ export function editCellValues(p: EditProductInfo): Record<string, string> {
     id: p.id, type: p.type === 'physical' ? 'Physical' : p.deliveryFormat === 'course' ? 'Course' : 'Digital',
     title: p.name, description: p.description ?? '',
     price: p.priceEditable ? n(p.price) : '', compare: p.priceEditable ? n(p.compareAt) : '', stock: p.stockEditable ? n(p.stock) : '',
+    ...(p.type === 'physical' && p.variants?.length ? variantCells(p.variants[0]) : { variantId: '', opt1n: '', opt1v: '', opt2n: '', opt2v: '', opt3n: '', opt3v: '', variantPhoto: '' }),
+    downloadLimit: p.digital?.downloadLimit ?? '', linkExpiry: n(p.digital?.linkExpiryDays), thanks: p.digital?.buyerMessage ?? '',
+    stamping: p.digital ? (p.digital.pdfStamping ? 'Yes' : 'No') : '', preview: p.digital ? (p.digital.preview ? 'Yes' : 'No') : '', license: p.digital ? labelIn(LICENSES, p.digital.license) : '',
     classFrom: classLabelOf(p.classFrom), classTo: classLabelOf(p.classTo), ageMin: n(p.ageMin), ageMax: n(p.ageMax),
     language: langLabelOf(p.language), tags: (p.tags ?? []).join('|'), series: p.series ?? '', seriesOrder: n(p.seriesOrder),
     author: p.author ?? '', publisher: p.publisher ?? '', status: statusLabel(p.status),
+    category: p.categoryPath ?? '', weight: p.weightEditable ? (p.weight ?? '') : '',
+    board: (p.curricula ?? []).map(boardLabelOf).join('|'),
+    ...photoCells(p.images),
+    descPictures: (p.descriptionImages ?? []).join('|'), samplePages: (p.samplePages ?? []).join('|'),
+    cardStyle: labelIn(CARD_STYLES, p.coverStyle), edition: p.edition ?? '', pages: n(p.pages), binding: labelIn(BINDINGS, p.binding),
+    parcelType: p.type === 'physical' ? labelIn(PARCELS, p.parcelType ?? 'standard') : '', dispatchDays: p.type === 'physical' ? n(p.dispatchDays) : '',
   };
 }
 
-export async function buildEditWorkbook(products: EditProductInfo[], currency: string | null | undefined): Promise<Buffer> {
+export async function buildEditWorkbook(products: EditProductInfo[], currency: string | null | undefined, cats: CategoryChoice[] = []): Promise<Buffer> {
   const cols = editColumns('mixed');
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Edudeen';
@@ -785,22 +855,34 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
     tip: `Change what you need, save, and upload the file again on Bulk upload > Edit your existing products in Excel${currency ? ` (prices in ${currency})` : ''}. Do not change the grey columns (Product ID, Type). Only the cells you change are updated, and you see a preview before anything is saved.`,
     cols, type: null, numbered: 'id', lastRow: last,
   });
-  const ref = addLists(wb, [], ['class', 'language', 'status']);
-  const readOnly = new Set(['id', 'type']);
+  const ref = addLists(wb, cats, ['category', 'board', 'class', 'language', 'binding', 'cardStyle', 'parcel', 'status', 'yesno', 'license']);
+  const readOnly = new Set(['id', 'type', 'variantId']);
   const grey = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFF2F4F7' } };
-  products.forEach((p, ri) => {
-    const vals = editCellValues(p);
-    const row = ws.getRow(DATA_START + ri);
+  let rowNo = DATA_START;
+  const writeRow = (vals: Record<string, string>, p: EditProductInfo, v: EditVariantInfo | null) => {
+    const row = ws.getRow(rowNo++);
     cols.forEach((x, i) => {
       const cell = row.getCell(i + 2);
-      const v = vals[x.key] ?? '';
-      cell.value = x.asText || x.kind === 'text' || x.kind === 'long' || x.kind === 'id' || x.kind === 'info' || x.kind === 'list' ? v : (v !== '' && /^\d+(\.\d+)?$/.test(v) ? Number(v) : v);
+      const val = vals[x.key] ?? '';
+      cell.value = x.asText || x.kind === 'text' || x.kind === 'long' || x.kind === 'id' || x.kind === 'info' || x.kind === 'list' ? val : (val !== '' && /^\d+(\.\d+)?$/.test(val) ? Number(val) : val);
       if (readOnly.has(x.key)) { cell.font = { color: { argb: GREY } }; cell.fill = grey; }
       if ((x.key === 'price' || x.key === 'compare') && !p.priceEditable) cell.fill = grey;
-      if (x.key === 'stock' && !p.stockEditable) cell.fill = grey;
+      if (x.key === 'stock' && (v ? v.unlimited : !p.stockEditable)) cell.fill = grey;
+      if (x.key === 'weight' && !p.weightEditable) cell.fill = grey;
+      if (['parcelType', 'dispatchDays'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
+      if (['opt1n', 'opt1v', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'variantPhoto'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
+      if (DIGITAL_KEYS.includes(x.key) && !p.digital) cell.fill = grey;
+      if (x.key === 'license' && p.digital && !p.digital.editLicense) cell.fill = grey;
     });
-  });
-  const lastData = Math.max(DATA_START, DATA_START + products.length - 1);
+  };
+  for (const p of products) {
+    writeRow(editCellValues(p), p, p.variants?.[0] ?? null);
+    // Physical products with more than one variant: one extra row per variant (same Product ID, own Variant ID).
+    for (const v of (p.variants ?? []).slice(1)) {
+      writeRow({ id: p.id, type: editCellValues(p).type, ...editVariantCells(v) }, p, v);
+    }
+  }
+  const lastData = Math.max(DATA_START, rowNo - 1);
   cols.forEach((x, i) => {
     const dv = validationFor(x, ref);
     if (!dv || readOnly.has(x.key)) return;
@@ -811,7 +893,9 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
     steps: [
       ['Change what you need', 'Edit the white cells: price, stock, title, class... Only the cells you change are updated.'],
       ['Do not change grey columns', 'Product ID and Type tell Edudeen which product a row is. Do not delete, move or retype them. Deleting a row does NOT delete the product.'],
-      ['Grey price or stock cells', 'That product has several options or is a course. Change those on the product page.'],
+      ['Variants (size, colour...)', 'A product with several variants has one row per variant under it (same Product ID, its own Variant ID). Change a variant\'s price, stock, weight, value or photo on its row. To ADD a variant, insert a row directly under the product, copy the Product ID, leave Variant ID empty, and fill the variant name, value, price and stock (the names must match the other variants; a product whose first variant has no name yet needs its name and value filled first). Variants cannot be deleted here.'],
+      ['Download settings', 'Digital downloads have Download limit (unlimited, 1, 3 or 5), Link expiry, Thank-you message, PDF stamping and Buyer preview. Courses and grey cells cannot be changed here.'],
+      ['Grey cells', 'Grey means that cell cannot be changed here (unlimited stock, courses, or not that product type).'],
       ['Status', 'Write Active or Inactive to show or hide a product. Draft and In review products cannot be changed here.'],
       ['Upload and check', 'Upload the file on Bulk upload. You see a preview of every change (and the reason for any problem) before anything is saved.'],
     ],
@@ -821,7 +905,12 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
 }
 export function editExportCsv(products: EditProductInfo[]): string {
   const cols = editColumns('mixed');
-  return toCsv(cols.map((x) => x.header), products.map((p) => { const v = editCellValues(p); return cols.map((x) => v[x.key] ?? ''); }));
+  const rows: string[][] = [];
+  for (const p of products) {
+    const v = editCellValues(p); rows.push(cols.map((x) => v[x.key] ?? ''));
+    for (const vr of (p.variants ?? []).slice(1)) { const w: Record<string, string> = { id: p.id, type: v.type, ...editVariantCells(vr) }; rows.push(cols.map((x) => w[x.key] ?? '')); }
+  }
+  return toCsv(cols.map((x) => x.header), rows);
 }
 
 export interface EditChange { field: string; label: string; from: string; to: string }
@@ -831,8 +920,8 @@ export async function parseEditRows(buffer: Buffer): Promise<{ rows: EditRowPars
   const cols = editColumns('mixed');
   const raw = await readSheet(buffer, cols);
   if (!raw.headers.includes('id')) throw new BadRequestException('This file has no "Product ID" column. Download your products file again and edit that one.');
-  const rows = raw.rows.slice(0, 2000).map((r) => ({ sheetRow: r.sheetRow, id: (r.cells.id ?? '').trim(), errors: [] as string[], cells: r.cells }));
-  return { rows, truncated: raw.rows.length > 2000 };
+  const rows = raw.rows.slice(0, 6000).map((r) => ({ sheetRow: r.sheetRow, id: (r.cells.id ?? '').trim(), errors: [] as string[], cells: r.cells }));
+  return { rows, truncated: raw.rows.length > 6000 };
 }
 
 /** Normalise a submitted cell to the same text editCellValues would produce, so unchanged cells compare equal. */
@@ -844,7 +933,26 @@ export function normEditCell(key: string, v: string): string {
   if (['classFrom', 'classTo'].includes(key)) { const c2 = classValue(t); return c2 && c2 !== 'bad' ? classLabelOf(c2) : t; }
   if (key === 'language') { const l = mapLabel(t, LANGUAGES); return l ? langLabelOf(l) : t; }
   if (key === 'status') return /^active$/i.test(t) ? 'Active' : /^inactive$/i.test(t) ? 'Inactive' : t;
+  if (key === 'pages' || key === 'dispatchDays') return /^\d+(\.0+)?$/.test(t) ? String(Number(t)) : t;
+  if (key === 'board') return t.split(/[|;,]/).map((x) => x.trim()).filter(Boolean).map((x) => { const id = mapBoard(x); return id ? boardLabelOf(id) : x; }).join('|');
+  if (key === 'cardStyle') { const s = mapLabel(t, CARD_STYLES); return s ? labelIn(CARD_STYLES, s) : t; }
+  if (key === 'binding') { const s = mapLabel(t, BINDINGS); return s ? labelIn(BINDINGS, s) : t; }
+  if (key === 'parcelType') { const s = mapLabel(t, PARCELS); return s ? labelIn(PARCELS, s) : t; }
+  if (key === 'weight') { const kg = parseWeightKg(t); return kg === null ? t : `${kg} kg`; }
+  if (key === 'descPictures' || key === 'samplePages') return t.split('|').map((x) => x.trim()).filter(Boolean).join('|');
+  if (key === 'category') return t.replace(/\s*[>›»/]\s*/g, ' > ');
+  if (key === 'stamping' || key === 'preview') { const y = yesNo(t, false); return t === '' ? '' : y === 'bad' ? t : y ? 'Yes' : 'No'; }
+  if (key === 'downloadLimit') return t.toLowerCase();
+  if (key === 'linkExpiry') return /^\d+(\.0+)?$/.test(t) ? String(Number(t)) : t;
+  if (key === 'license') { const s = mapLabel(t, LICENSES); return s ? labelIn(LICENSES, s) : t; }
   return t;
 }
-export const EDIT_LANGUAGE_VALUE = (label: string) => mapLabel(label, LANGUAGES) ?? null;
+/** Label text -> stored value for the edit file's drop-down columns (null = not in the list). */
+export const EDIT_ENUM_VALUE = (key: 'cardStyle' | 'binding' | 'parcelType', label: string): string | null =>
+  mapLabel(label, key === 'cardStyle' ? CARD_STYLES : key === 'binding' ? BINDINGS : PARCELS) ?? null;
+export const EDIT_HTTP_URL = httpUrl;
+export const EDIT_LICENSE_VALUE = (label: string): string | null => mapLabel(label, LICENSES) ?? null;
+export const EDIT_YESNO = yesNo;
+export const EDIT_MONEY = moneyText;
+export const EDIT_LANGUAGE_VALUE =(label: string) => mapLabel(label, LANGUAGES) ?? null;
 export const EDIT_CLASS_VALUE = classValue;

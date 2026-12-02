@@ -1,8 +1,8 @@
 /* eslint-disable prettier/prettier */
 import * as ExcelJS from 'exceljs';
 import {
-  mapBoard, buildCreateWorkbook, buildEditWorkbook, createColumns, createTemplateCsv, editCellValues, flattenCategories, normEditCell, parseCreateRows, parseEditRows, readSheet, resolveCategory, pktDate, classValue,
-  type EditProductInfo,
+  mapBoard, buildCreateWorkbook, buildEditWorkbook, editColumns, editVariantCells, VARIANT_KEYS, DIGITAL_KEYS, createColumns, createTemplateCsv, editCellValues, flattenCategories, normEditCell, parseCreateRows, parseEditRows, readSheet, resolveCategory, pktDate, classValue,
+  type EditProductInfo, type EditVariantInfo,
 } from './product-sheet.util';
 
 const cats = flattenCategories([
@@ -194,5 +194,40 @@ describe('product sheet', () => {
       expect(normEditCell(k, rows[0].cells[k] ?? '')).toBe(normEditCell(k, cur[k]));
     }
     expect(rows[0].id).toBe(p.id);
+  });
+
+  it('edit file carries every Add-form field, including empty ones, and they round-trip', async () => {
+    const empty: EditProductInfo = { id: '65f1f1f1f1f1f1f1f1f1f1f2', type: 'physical', name: 'Plain notebook set', description: 'Five notebooks for school.', status: 'draft', price: 300, compareAt: null, stock: 10, priceEditable: true, stockEditable: true, classFrom: null, classTo: null, ageMin: null, ageMax: null, language: null, tags: [], series: null, seriesOrder: null, author: null, publisher: null, weightEditable: true, weight: '0.6 kg', images: [] };
+    const full: EditProductInfo = { ...empty, id: '65f1f1f1f1f1f1f1f1f1f1f3', categoryPath: 'Books', curricula: ['punjab'], images: ['https://x.com/1.jpg', 'https://x.com/2.jpg'], descriptionImages: ['https://x.com/d.jpg'], samplePages: ['https://x.com/s.jpg'], coverStyle: 'book', edition: '2nd', pages: 120, binding: 'spiral', parcelType: 'fragile', dispatchDays: 3 };
+    const keys = ['category', 'weight', 'board', 'photo1', 'photo2', 'photo3', 'descPictures', 'samplePages', 'cardStyle', 'edition', 'pages', 'binding', 'parcelType', 'dispatchDays'];
+    const cols = editColumns('mixed').map((c) => c.key);
+    for (const k of keys) expect(cols).toContain(k);
+    const buf = await buildEditWorkbook([empty, full], 'PKR');
+    const { rows } = await parseEditRows(buf);
+    expect(rows).toHaveLength(2);
+    for (const [i, p] of [empty, full].entries()) {
+      const cur = editCellValues(p);
+      for (const k of keys) expect(normEditCell(k, rows[i].cells[k] ?? '')).toBe(normEditCell(k, cur[k] ?? ''));
+    }
+    expect(editCellValues(full).cardStyle).toBe('Book cover');
+    expect(editCellValues(empty).photo1).toBe('');
+  });
+
+  it('edit file: variants get their own rows and digital download settings round-trip', async () => {
+    const mk = (id: string, price: number, size: string, extra: Partial<EditVariantInfo> = {}): EditVariantInfo => ({ id, price, compareAt: null, stock: 5, unlimited: false, weight: '0.5 kg', options: [{ name: 'Size', value: size }], image: null, ...extra });
+    const phys: EditProductInfo = { id: '65f1f1f1f1f1f1f1f1f1f1f4', type: 'physical', name: 'Wooden abacus', description: 'A counting frame for kids.', status: 'active', price: 100, compareAt: null, stock: 5, priceEditable: true, stockEditable: true, classFrom: null, classTo: null, ageMin: null, ageMax: null, language: null, tags: [], series: null, seriesOrder: null, author: null, publisher: null, weightEditable: true, weight: '0.5 kg', variants: [mk('aaaaaaaaaaaaaaaaaaaaaaa1', 100, 'A4'), mk('aaaaaaaaaaaaaaaaaaaaaaa2', 150, 'A5', { image: 'https://x.com/v.jpg' })] };
+    const dig: EditProductInfo = { ...phys, id: '65f1f1f1f1f1f1f1f1f1f1f5', type: 'digital', variants: undefined, weightEditable: false, digital: { downloadLimit: '3', linkExpiryDays: 30, buyerMessage: 'Thanks!', pdfStamping: true, preview: false, license: 'school', editLicense: true } };
+    const buf = await buildEditWorkbook([phys, dig], 'PKR');
+    const { rows } = await parseEditRows(buf);
+    expect(rows).toHaveLength(3); // product row + 1 extra variant row + the digital product
+    expect(rows[0].id).toBe(phys.id); expect(rows[1].id).toBe(phys.id); // same Product ID, own Variant ID
+    expect(rows[0].cells.variantId).toBe('aaaaaaaaaaaaaaaaaaaaaaa1'); expect(rows[1].cells.variantId).toBe('aaaaaaaaaaaaaaaaaaaaaaa2');
+    expect(rows[1].cells.opt1v).toBe('A5'); expect(String(rows[1].cells.price)).toBe('150'); expect(rows[1].cells.variantPhoto).toBe('https://x.com/v.jpg');
+    expect(rows[1].cells.title ?? '').toBe('');
+    const v = editVariantCells(phys.variants![1]);
+    for (const k of VARIANT_KEYS) expect(normEditCell(k, rows[1].cells[k] ?? '')).toBe(normEditCell(k, v[k] ?? ''));
+    const cur = editCellValues(dig);
+    for (const k of DIGITAL_KEYS) expect(normEditCell(k, rows[2].cells[k] ?? '')).toBe(normEditCell(k, cur[k] ?? ''));
+    expect(cur.license).toBe('Whole school'); expect(cur.stamping).toBe('Yes'); expect(cur.preview).toBe('No');
   });
 });
