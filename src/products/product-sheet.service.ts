@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { isValidObjectId } from 'mongoose';
+import { createHash } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { PremiumEntitlementsService } from '../premium/premium-entitlements.service';
@@ -20,6 +21,8 @@ import {
 } from './product-sheet.util';
 
 const EDIT_PAGE = 50;
+const EDIT_MAX_PRODUCTS = 500; // same as the create-many limit
+const EDIT_CONCURRENCY = 6; // products applied in parallel inside one chunk (each product's own steps stay in order)
 const EXPORT_CAP = 2000;
 const EDIT_LABELS: Record<string, string> = {
   title: 'Title', description: 'Description', price: 'Price', compare: 'Compare-at price', stock: 'Stock', classFrom: 'Class from', classTo: 'Class to',
@@ -158,11 +161,27 @@ export class ProductSheetService {
   }
 
   /** Compare the file with the live products and validate every changed cell. Writes nothing. */
+  private planCache = new Map<string, { at: number; value: { planned: PlannedRow[]; truncated: boolean; store: any } }>();
+
+  /** The same file is planned once for the preview and then again for every apply chunk: remember the plan for a few minutes (same file bytes + same store). */
   private async plan(sellerId: string, storeId: string, buffer: Buffer) {
+    const key = `${sellerId}:${storeId}:${createHash('sha1').update(buffer).digest('hex')}`;
+    const now = Date.now();
+    for (const [k, v] of this.planCache) if (now - v.at > 10 * 60_000) this.planCache.delete(k);
+    const hit = this.planCache.get(key);
+    if (hit) return hit.value;
+    const value = await this.planFresh(sellerId, storeId, buffer);
+    if (this.planCache.size >= 20) this.planCache.delete(this.planCache.keys().next().value as string);
+    this.planCache.set(key, { at: now, value });
+    return value;
+  }
+
+  private async planFresh(sellerId: string, storeId: string, buffer: Buffer) {
     const store = await this.ownStore(sellerId, storeId);
     const cats = await this.categories();
     const { rows, truncated } = await parseEditRows(buffer);
     const ids = [...new Set(rows.map((r) => r.id).filter((x) => isValidObjectId(x)))];
+    if (ids.length > EDIT_MAX_PRODUCTS) throw new BadRequestException(`A file can edit up to ${EDIT_MAX_PRODUCTS} products at a time. This one has ${ids.length}. Split it into two files.`);
     const loaded = await this.loadStoreProducts(storeId, sellerId, ids);
     const byId = new Map(loaded.map((x) => [x.info.id, x]));
     const planned: PlannedRow[] = [];
@@ -469,9 +488,10 @@ export class ProductSheetService {
     const todo = planned.filter((p) => p.changes.length && !p.errors.length);
     const start = Math.max(0, Number.isFinite(from) ? from : 0);
     const chunk = todo.slice(start, start + EDIT_PAGE);
-    const results: { sheetRow: number; name: string; ok: boolean; message: string }[] = [];
+    const slots: ({ sheetRow: number; name: string; ok: boolean; message: string } | undefined)[] = new Array(chunk.length);
 
-    for (const p of chunk) {
+    const applyOne = async (p: PlannedRow, idx: number) => {
+      const results = { push: (r: { sheetRow: number; name: string; ok: boolean; message: string }) => { slots[idx] = r; } };
       try {
         if (Object.keys(p.edit).length) await this.products.editProduct(sellerId, { productId: p.id, ...p.edit });
         if (p.price && p.variantId) {
@@ -499,7 +519,13 @@ export class ProductSheetService {
       } catch (e: any) {
         results.push({ sheetRow: p.sheetRow, name: p.name, ok: false, message: errText(e) });
       }
-    }
+    };
+    // A few products at a time (they are independent); a cursor shared by the workers keeps each product's own steps in order.
+    let cursor = 0;
+    await Promise.all(Array.from({ length: Math.min(EDIT_CONCURRENCY, chunk.length) }, async () => {
+      while (cursor < chunk.length) { const i = cursor++; await applyOne(chunk[i], i); }
+    }));
+    const results = slots.filter((x): x is NonNullable<typeof x> => !!x);
     const next = start + EDIT_PAGE < todo.length ? start + EDIT_PAGE : null;
     await this.activityLog.log({
       storeId, category: 'products', action: 'products_sheet_edited',
