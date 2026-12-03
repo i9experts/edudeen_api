@@ -17,7 +17,11 @@ function emit(ids: string[]) {
 }
 
 const statusOf = (u: any): unknown => (u?.$set ? u.$set.status : u?.status);
-const isPlanRestore = (u: any, filter: any) => !!(u?.$unset && 'pausedFromStatus' in u.$unset) || (filter && 'pausedFromStatus' in filter);
+// A plan restore or a stock restore brings an EXISTING listing back - never a new product.
+const isPlanRestore = (u: any, filter: any) =>
+  !!(u?.$unset && 'pausedFromStatus' in u.$unset)
+  || !!(u?.$set && 'pausedByStockAt' in u.$set && u.$set.pausedByStockAt === null)
+  || (filter && ('pausedFromStatus' in filter || 'pausedByStockAt' in filter));
 
 /** Not-yet-active products an update-to-active would affect (empty for anything else, and for plan-restore). Exported for tests. */
 export async function liveIdsForUpdate(q: any): Promise<string[]> {

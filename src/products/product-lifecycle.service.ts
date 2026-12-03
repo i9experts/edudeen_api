@@ -24,6 +24,9 @@ export type VisibilityPlan =
 export function planVisibilityChange(p: any, active: boolean, now: Date = new Date()): VisibilityPlan {
   if (!p || p.isDelete) return { ok: false, code: 400, message: 'Product not found' };
   if (p.pausedFromStatus) return { ok: false, code: 409, message: 'Paused - plan ended. Choose a plan in Plan & Billing and this product comes back on its own.' };
+  // Hidden because it ran out of stock: it comes back by itself when stock is added (switching it on by hand would
+  // just be hidden again). Only the stock-hidden marker is checked, so a seller's own inactive product is unaffected.
+  if (active && p.pausedByStockAt) return { ok: false, code: 409, message: 'Hidden - out of stock. Add stock and this product comes back on its own.' };
   if (!active) {
     if (p.status === 'active' || p.status === 'scheduled') return { ok: true, from: p.status, to: 'inactive' };
     return { ok: false, code: 409, message: 'Only a live or scheduled product can be deactivated.' };

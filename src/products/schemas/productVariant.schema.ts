@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import { attachStockVisibilityHooks } from '../../inventory/stock-visibility.hooks';
 
 export type ProductVariantDocument = ProductVariant & Document;
 
@@ -67,6 +68,11 @@ export class ProductVariant {
 }
 
 export const ProductVariantSchema = SchemaFactory.createForClass(ProductVariant);
+
+// "A variant's stock changed" signal for the out-of-stock auto-hide (inventory/stock-visibility). Hooks only report ids.
+attachStockVisibilityHooks(ProductVariantSchema);
+// Lets the every-minute out-of-stock scan find zero-stock variants without reading the whole collection.
+ProductVariantSchema.index({ stock: 1, isDelete: 1 });
 
 ProductVariantSchema.index({ productId: 1 });
 ProductVariantSchema.index({ sku: 1 });

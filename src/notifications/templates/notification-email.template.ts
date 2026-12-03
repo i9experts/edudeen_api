@@ -98,6 +98,18 @@ export function orderStatusEmail(
   };
 }
 
+/** Seller e-mail: a live product ran out of stock and was hidden from the marketplace until it is restocked. */
+export function outOfStockEmail(productName: string, storeId: string): { subject: string; html: string } {
+  return {
+    subject: `Out of stock — ${productName}`,
+    html: notificationEmailShell(
+      'Product out of stock',
+      `<p><strong>${escapeHtml(productName)}</strong> has run out of stock, so it is hidden from the marketplace for now.</p><p>Add stock and it goes back live automatically. Nothing else about the listing changes.</p>`,
+      { label: 'Add stock', url: `${WEB_APP_URL}/store/${encodeURIComponent(storeId)}/products?status=out_of_stock` },
+    ),
+  };
+}
+
 /**
  * Modern shared shell for every Notifications-module email — a text wordmark
  * (no external logo asset dependency) in the app's brand color, a rounded

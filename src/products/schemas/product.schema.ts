@@ -451,6 +451,15 @@ export class Product {
   @Prop({ type: Date, default: null })
   pausedByPlanAt: Date | null;
 
+  // Set when the listing was hidden because the whole product ran out of stock (physical, not unlimited).
+  // Separate from pausedFromStatus on purpose: the plan sync must never restore a stock-hidden product.
+  // Only products carrying this marker are switched back on when stock returns.
+  @Prop({ type: Date, default: null })
+  pausedByStockAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  statusBeforeStock: string | null;
+
   @Prop({ default: false })
   isDelete: boolean;
 
@@ -494,6 +503,9 @@ export const ProductSchema = SchemaFactory.createForClass(Product);
 attachProductLiveHooks(ProductSchema);
 ProductSchema.plugin(actingStaffPlugin, { createdField: 'createdByStaffId', editedField: 'lastEditedByStaffId', editedAtField: 'lastEditedByStaffAt' });
 ProductSchema.index({ createdByStaffId: 1 }, { partialFilterExpression: { createdByStaffId: { $type: 'string' } } });
+
+// Products hidden because they ran out of stock (small set; the stock sync looks them up every minute).
+ProductSchema.index({ pausedByStockAt: 1 }, { partialFilterExpression: { pausedByStockAt: { $type: 'date' } } });
 
 ProductSchema.index({ curricula: 1 });
 ProductSchema.index({ audiences: 1 });

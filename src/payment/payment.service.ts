@@ -119,6 +119,19 @@ export class PaymentService {
       .select('lowStockThreshold')
       .lean();
     const thresholdOf = new Map(prodRows.map((p) => [String(p._id), p.lowStockThreshold]));
+    // When the WHOLE product is now empty the stock-visibility sync hides it and sends its own "out of stock" notice + e-mail
+    // (inventory/stock-visibility.service), so the per-variant notice below is skipped for that case (no double message).
+    const siblings: any[] = await this.databaseService.repositories.productVariantModel
+      .find({ productId: { $in: [...new Set(variants.map((v) => String(v.productId)))] }, isDelete: false })
+      .select('productId stock unlimitedStock')
+      .lean();
+    const productTotal = new Map<string, number>();
+    const productUnlimited = new Set<string>();
+    for (const s of siblings) {
+      const k = String(s.productId);
+      if (s.unlimitedStock) productUnlimited.add(k);
+      productTotal.set(k, (productTotal.get(k) ?? 0) + Number(s.stock ?? 0));
+    }
     const done = new Set<string>();
     for (const l of lines) {
       const v = byId.get(l.variantId);
@@ -126,7 +139,9 @@ export class PaymentService {
       const now = Number(v.stock ?? 0);
       const before = now + l.qty;
       const limit = thresholdOf.get(String(v.productId));
+      const wholeProductEmpty = !productUnlimited.has(String(v.productId)) && (productTotal.get(String(v.productId)) ?? 0) <= 0;
       const out = now <= 0 && before > 0;
+      if (out && wholeProductEmpty) continue;
       const low = !out && isLowStock(now, limit) && !isLowStock(before, limit) && before > 0;
       if (!out && !low) continue;
       done.add(l.variantId);
