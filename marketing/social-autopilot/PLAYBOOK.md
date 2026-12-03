@@ -1,6 +1,8 @@
 # Edudeen social autopilot — daily playbook
 
-Every day at about 8 PM Pakistan time, a scheduled Claude session follows this playbook. It designs one post and publishes it to the **Edudeen Facebook Page** and the **linked Instagram account**. Publishing is fully automatic: no approval step.
+Every day at about 8 PM Pakistan time, a scheduled Claude session follows this playbook. It designs one post and publishes it to the **Edudeen Facebook Page**. Publishing is fully automatic: no approval step.
+
+**Facebook only for now** (owner's decision, 3 Dec 2026). Always publish with `--facebook-only`, and don't post to Instagram even if it becomes linked, until the owner asks.
 
 ## Run order
 
@@ -45,13 +47,12 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - English first: a hook line, 2–4 short lines, then a call to action.
    - Then a blank line and a short Urdu version (1–2 lines, natural Urdu, not word-for-word).
    - For product posts: say who each book or product is for and why it's worth having (from its title, author or publisher, and category; never invent contents). Name the seller and the price.
-   - Then the link(s): the product page URL(s) from `pick.json` (`https://www.edudeen.com/product/<slug>`), with `?utm_source=facebook_instagram&utm_medium=social&utm_campaign=daily_post` added. For a collection, list each product with its link. The caption must contain `edudeen.com`. Instagram doesn't make caption links clickable, so also add "Link in bio" or "Search the title on edudeen.com".
+   - Then the link(s): the product page URL(s) from `pick.json` (`https://www.edudeen.com/product/<slug>`), with `?utm_source=facebook_instagram&utm_medium=social&utm_campaign=daily_post` added. For a collection, list each product with its link. The caption must contain `edudeen.com`. 
    - Then 4–8 hashtags, always including `#Edudeen`.
    - Under 2,000 characters in total.
-7. **Publish** with `node publish.js post out/<date>.png out/<date>.txt`.
-   - If Instagram fails after Facebook succeeded, retry Instagram once with `--instagram-only`.
-   - Never retry Facebook (that would create a duplicate).
-8. **Report** the post links, the headline and anything that went wrong.
+7. **Publish** with `node publish.js post out/<date>.png out/<date>.txt --facebook-only`.
+   - If publishing fails, run `node publish.js posted-today` before trying again: never create a duplicate post.
+8. **Report** the Facebook post link, the headline and anything that went wrong.
 
 ## Series rotation (for non-product days, or when no products are suitable)
 
