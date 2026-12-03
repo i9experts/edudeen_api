@@ -24,6 +24,7 @@ import { GiftCardsService } from 'src/gift-cards/gift-cards.service';
 import { DiscountsService } from 'src/discounts/discounts.service';
 import { configuredHostedProviderIds } from 'src/payment/providers/hosted-providers.registry';
 import { evaluateCod } from 'src/payment/cod-rules.util';
+import { TrustService } from '../trust/trust.service';
 import { DEFAULT_PK_ZONES, missingDefaultZones } from './default-pk-zones';
 import { sanitizeGiftOptions } from './gift-options.util';
 import { quoteRate, routeClass } from './shipping-rate.util';
@@ -60,6 +61,7 @@ export class CheckoutService {
     @Optional() private readonly premium?: PremiumEntitlementsService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   private round(n: number) {
@@ -829,7 +831,15 @@ export class CheckoutService {
           codFeeStoreIds,
         )
       : null;
-    const codOffered = codEligible && (codInfo?.available ?? true);
+    let codOffered = codEligible && (codInfo?.available ?? true);
+    // Trust & Safety: blocked buyers and stores' own COD rules hide COD; risky orders ask for a phone code first.
+    let trust: Awaited<ReturnType<TrustService['assessCheckout']>> = null;
+    if (this.trust && hasPhysical && codOffered) {
+      trust = await this.trust
+        .assessCheckout(userId, { _id: checkout._id, addressId: (checkout as any).addressId, items: checkoutItems, currency: checkoutCurrency, fxSnapshots, shippingByStore: shippingLinesForCod, shippingFee })
+        .catch(() => null);
+      if (trust && !trust.codAllowed) codOffered = false;
+    }
 
     return {
       success: true,
@@ -839,8 +849,11 @@ export class CheckoutService {
         ...(codInfo
           ? {
               cod: {
-                available: codEligible && codInfo.available,
-                reason: !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason,
+                available: codOffered,
+                reason: !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason ?? (trust && !trust.codAllowed ? trust.reason : null),
+                // Risky COD: the buyer confirms the delivery phone with a code before placing the order.
+                otpRequired: !!trust?.otpRequired,
+                otpPhone: trust?.otpRequired ? trust.phoneMasked : null,
                 maxPerPackage: codInfo.maxPerPackage,
                 feePerPackage: codInfo.feePerPackage,
                 packageCount: codInfo.packageCount,

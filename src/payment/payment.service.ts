@@ -25,6 +25,7 @@ import Stripe from 'stripe';
 import { orderPlacedEmail } from 'src/notifications/templates/notification-email.template';
 import { getHostedProvider } from './providers/hosted-providers.registry';
 import { evaluateCod, withCodFee } from './cod-rules.util';
+import { TrustService } from '../trust/trust.service';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { ShippingQuoteService } from 'src/checkout/shipping-quote.service';
 import type { CodCollector } from 'src/checkout/courier-settings.util';
@@ -64,6 +65,7 @@ export class PaymentService {
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly trust?: TrustService,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -334,6 +336,11 @@ export class PaymentService {
       }
       // Admin's per-package COD limit (the fee is added later, when the orders are created).
       await this.prepareCodCheckout({ ...checkout.toObject?.() ?? checkout }, true);
+      if (this.trust) {
+        const physicalOnly = { ...(checkout.toObject?.() ?? checkout), items: physicalItems };
+        const t = await this.trust.enforceCod(userId, physicalOnly);
+        await this.databaseService.repositories.checkoutModel.updateOne({ _id: checkout._id }, { $set: { trustAssessment: t } });
+      }
     }
     // digitalItems[].totalPrice is each item's OWN native seller currency
     // (never converted at checkout-item level — only checkout.totalAmount
@@ -1614,7 +1621,7 @@ export class PaymentService {
     return docs.filter((s) => !isStoreShippingConfigured(s));
   }
 
-  async codPayment(userId: string, body: any) {
+  async codPayment(userId: string, body: any, opts: { byAdmin?: boolean } = {}) {
     const { checkoutId } = body;
     if (!checkoutId) throw new BadRequestException('checkoutId is required');
 
@@ -1683,6 +1690,9 @@ export class PaymentService {
     }
 
     await this.assertGiftCardStillCovers(checkout);
+    // Trust & Safety: blocked buyers, store COD rules and the phone code for risky orders. The result rides on the
+    // checkout (in memory) so createOrderInner can store the score and hold the order when needed.
+    if (this.trust) (checkout as any).trustAssessment = await this.trust.enforceCod(userId, checkout, { byAdmin: opts.byAdmin === true });
     // Admin's COD limit (per package) is enforced here, server-side; the fee is folded into each package's
     // shipping line IN MEMORY and saved together with the completed checkout (so a failed attempt leaves no fee).
     const codPatch = await this.prepareCodCheckout(checkout);
@@ -2452,6 +2462,11 @@ export class PaymentService {
         String(checkout._id),
         orderIdForStore(createdOrders, checkout.giftCardStoreId),
       );
+    }
+
+    // Trust & Safety: store the COD score on the order(s) and hold a risky one before sellers start packing.
+    if (this.trust && (checkout as any).trustAssessment) {
+      await this.trust.recordOrders(createdOrders, (checkout as any).trustAssessment).catch(() => undefined);
     }
 
     const notifiedSellers = new Set<string>();

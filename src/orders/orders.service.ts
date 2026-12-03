@@ -1,4 +1,5 @@
 import { holdBlockReason, sellerHoldView } from './order-hold.util';
+import { trustSellerView } from '../trust/trust.util';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
 import { actingStaffId } from '../common/acting-staff.context';
 import {
@@ -651,6 +652,7 @@ export class OrdersService {
           shipBy: sellerShipBy(order, so)?.toISOString() ?? null,
           possibleDuplicate: dupMap.get(String(order._id)) ?? null,
           hold: sellerHoldView(order),
+          trust: trustSellerView(order),
         };
       }),
     );
@@ -756,6 +758,7 @@ export class OrdersService {
         },
         returnStatus: so.returnStatus ?? 'none',
         hold: sellerHoldView(order),
+          trust: trustSellerView(order),
         isPaid: order.isPaid || so.isPaid === true,
         codAmount: so.codAmount ?? 0,
         codCollector: so.codCollector ?? null,

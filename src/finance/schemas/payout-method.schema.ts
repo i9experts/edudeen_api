@@ -54,6 +54,8 @@ export class PayoutMethod {
   // back to 'inactive'/'pending_verification') and when.
   @Prop({ type: String, default: null }) verifiedByAdminId: string | null;
   @Prop({ type: Date, default: null }) verifiedAt: Date | null;
+  /** When the account details (bank, number, wallet) last changed; Trust & Safety flags payouts soon after. */
+  @Prop({ type: Date, default: null }) destinationChangedAt: Date | null;
 }
 
 export const PayoutMethodSchema = SchemaFactory.createForClass(PayoutMethod);

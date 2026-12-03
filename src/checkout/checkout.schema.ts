@@ -214,6 +214,10 @@ export class Checkout {
   @Prop({ type: String, default: null })
   paymentMethodId: string | null;
 
+  // Trust & Safety result for a split payment's cash-on-delivery part, applied when the orders are created.
+  @Prop({ type: Object, default: null })
+  trustAssessment: any;
+
   @Prop({ default: 0 })
   subtotal: number;
 

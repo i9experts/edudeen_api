@@ -11,6 +11,7 @@ import { randomBytes } from 'crypto';
 import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { TrustService } from '../trust/trust.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import {
   notificationEmailShell,
@@ -71,6 +72,7 @@ export class AdminOrderActionsService {
     @InjectModel(OrderEvent.name) private readonly events: Model<OrderEvent>,
     @InjectConnection() private readonly connection: Connection,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   private get r() {
@@ -178,6 +180,13 @@ export class AdminOrderActionsService {
   /** COD risk score (same deterministic rules sellers see), or null for prepaid orders. */
   async codRisk(order: any) {
     if (order.paymentType !== 'cash_on_delivery') return null;
+    // The Trust & Safety score taken when the order was placed is the one that counts.
+    if (order.trustRisk)
+      return {
+        score: order.trustRisk.score,
+        level: order.trustRisk.level === 'blocked' ? 'high' : order.trustRisk.level,
+        factors: order.trustRisk.reasons ?? [],
+      };
     try {
       const [user, past] = await Promise.all([
         this.r.userModel
@@ -797,6 +806,13 @@ export class AdminOrderActionsService {
         $inc: { [`sellerOrders.${idx}.deliveryAttempts`]: 1 },
       },
     );
+    void this.trust?.recordDeliveryOutcome(
+      String(order._id),
+      String(so._id),
+      /refus/i.test(entry.reason) ? 'refused' : 'failed',
+      'failed_delivery',
+      entry.reason,
+    );
     if (dto.notifyBuyer !== false)
       this.tell(
         order.userId,
@@ -906,6 +922,13 @@ export class AdminOrderActionsService {
     if (blocked) throw new BadRequestException(blocked);
     const restock = dto.restock !== false;
     const reason = `Returned to sender: ${dto.reason.trim()}`;
+    void this.trust?.recordDeliveryOutcome(
+      String(order._id),
+      String(so._id),
+      /refus/i.test(dto.reason) ? 'refused' : 'returned',
+      'return_to_sender',
+      dto.reason,
+    );
     const open = (so.items ?? []).filter(
       (i: any) => !['cancelled', 'refunded'].includes(i.status),
     );

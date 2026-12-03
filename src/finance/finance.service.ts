@@ -14,6 +14,7 @@ import { verifyStoreExists, verifyStoreOwnershipStrict } from 'src/common/store-
 import { CommissionRulesService } from 'src/commission-rules/commission-rules.service';
 import { AdminConfigService } from 'src/admin-config/admin-config.service';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
+import { TrustService } from '../trust/trust.service';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
 import { KYC_PAYOUT_BLOCK_MESSAGE } from 'src/kyc/kyc.util';
@@ -149,6 +150,7 @@ export class FinanceService {
     private readonly notificationsService: NotificationsService,
     @InjectConnection() private readonly connection: Connection,
     @Optional() private readonly exchangeRateService?: ExchangeRateService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   // ── Shorthand repo getters ───────────────────────────────────────────────
@@ -969,6 +971,7 @@ export class FinanceService {
     if (dto.externalAccountId !== undefined) method.externalAccountId = dto.externalAccountId;
     if (dto.currency !== undefined)    method.currency = dto.currency;
 
+    if (destinationChanged) (method as any).destinationChangedAt = new Date();
     if (destinationChanged && method.status !== 'pending_verification') {
       method.status = 'pending_verification';
       method.verifiedByAdminId = null;
@@ -1890,6 +1893,11 @@ export class FinanceService {
     }
     if (pending && !(await this.isKycApproved(pending.sellerId))) {
       throw new BadRequestException('This seller has not completed identity verification (KYC). Approve their KYC first, or reject this payout to return the money to their balance');
+    }
+    if (pending && this.trust) {
+      // Trust & Safety: bank details just changed, refund/cancel spikes, shared accounts, self-orders.
+      const blocked = await this.trust.payoutCheck(payoutId);
+      if (blocked) throw new BadRequestException(blocked);
     }
     if (pending && pending.payoutMethodId !== 'admin-manual') {
       const method = await this.methodModel.findById(pending.payoutMethodId).select('status').lean<{ status: string }>();

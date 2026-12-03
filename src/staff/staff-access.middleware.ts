@@ -42,6 +42,15 @@ export function createStaffAccessMiddleware(staff: StaffService, extras?: StaffE
       let hit = cache.get(payload.sub);
       if (!hit || Date.now() - hit.at > TTL) { hit = { at: Date.now(), v: await staff.accessFor(payload.sub) }; cache.set(payload.sub, hit); }
       const access = hit.v;
+      if (access && !access.isStaff && path !== null && extras && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+        // Owners: only Trust & Safety's "two people for money" rule applies (payouts, large refunds), and only when
+        // another person could approve.
+        const gate = await extras.ownerApprovalGate(payload.sub, access.name, req.method, path);
+        if (gate !== 'proceed') {
+          void staff.audit({ adminId: payload.sub, name: access.name, method: req.method, path, status: 202, ip: (req.ip as string) ?? '', denied: `approval:${gate.label}` });
+          return res.status(202).json({ success: true, approvalRequired: true, requestId: gate.requestId, message: `Sent for approval: ${gate.label}. Another person must approve it, then you repeat this action once.` });
+        }
+      }
       if (!access || !access.isStaff) return next(); // owner (or unknown id -> the normal guards decide)
       if (path === null) return res.status(400).json({ statusCode: 400, code: 'BAD_PATH', message: 'Invalid request path.' });
 
@@ -67,7 +76,7 @@ export function createStaffAccessMiddleware(staff: StaffService, extras?: StaffE
         const gate = await extras.approvalGate(payload.sub, access.name, req.method, path);
         if (gate !== 'proceed') {
           void staff.audit({ adminId: payload.sub, name: access.name, method: req.method, path: path ?? '', status: 202, ip, denied: `approval:${gate.label}` });
-          return res.status(202).json({ success: true, approvalRequired: true, requestId: gate.requestId, message: `Sent for approval: . Another person must approve it, then you repeat this action once.` });
+          return res.status(202).json({ success: true, approvalRequired: true, requestId: gate.requestId, message: `Sent for approval: ${gate.label}. Another person must approve it, then you repeat this action once.` });
         }
       }
 

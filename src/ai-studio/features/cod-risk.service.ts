@@ -83,7 +83,10 @@ export class CodRiskService {
     const user: any = await r.userModel.findById(order.userId).select('createdAt').lean().catch(() => null);
     const past: any[] = await r.orderModel.find({ userId: order.userId, _id: { $ne: order._id } }).select('totalAmount orderStatus paymentStatus isPaid hasReturn createdAt').limit(100).lean();
     const signals = codSignalsFor(order, user, past);
-    const risk = computeCodRisk(signals);
+    // Trust & Safety's score from when the order was placed is the one Edudeen acts on; show the same to the seller.
+    const risk: CodRisk = order.trustRisk
+      ? { score: order.trustRisk.score, level: order.trustRisk.level === 'blocked' ? 'high' : order.trustRisk.level, factors: order.trustRisk.reasons ?? [] }
+      : computeCodRisk(signals);
 
     let explanation: string | null = null;
     if (explain && signals.isCod && this.ai.isAvailable() && (await this.ai.isFeatureOn('cod_risk', storeId))) {

@@ -15,6 +15,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { RealtimeService } from '../realtime/realtime.service';
 import { ActivityLogService } from '../activity-log/activity-log.service';
+import { TrustService } from '../trust/trust.service';
 import { StaffService } from '../staff/staff.service';
 import { OrdersService } from '../orders/orders.service';
 import { CouriersService } from '../couriers/couriers.service';
@@ -90,6 +91,7 @@ export class RidersService {
     private readonly notifications: NotificationsService,
     private readonly activity: ActivityLogService,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   can(actor: RiderActor, ...perms: string[]) {
@@ -996,6 +998,14 @@ export class RidersService {
 
     if (to === 'delivered' && (job.codDue ?? 0) > 0)
       await this.collectCod(updated, actor);
+    if (to === 'returned' && job.sellerOrderId)
+      void this.trust?.recordDeliveryOutcome(
+        String(job.orderId),
+        String(job.sellerOrderId),
+        'returned',
+        'rider',
+        'Rider took the parcel back',
+      );
     if (to === 'failed_delivery' || to === 'returned') {
       void this.alertTeam(
         updated,

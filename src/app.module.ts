@@ -50,6 +50,7 @@ import { HealthModule } from './health/health.module';
 import { ShopifyImportModule } from './shopify-import/shopify-import.module';
 import { ArModule } from './ar/ar.module';
 import { GrowthModule } from './growth/growth.module';
+import { TrustModule } from './trust/trust.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
@@ -115,6 +116,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     ShopifyImportModule,
     ArModule,
     GrowthModule,
+    TrustModule,
     ActivityLogModule,
     AuthModule,
     categoryModule,

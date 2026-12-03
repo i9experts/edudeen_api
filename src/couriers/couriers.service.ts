@@ -6,6 +6,7 @@ import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { timingSafeEqual } from 'crypto';
 import { DatabaseService } from 'src/database/databaseservice';
 import { OrdersService } from 'src/orders/orders.service';
+import { TrustService } from '../trust/trust.service';
 import { parseWeightKg } from 'src/products/price-rules.util';
 import { buildCouriers } from './courier.adapters';
 import type { CourierAdapter, CourierId, ShipmentInput } from './courier.types';
@@ -24,6 +25,7 @@ export class CouriersService {
     private readonly db: DatabaseService,
     private readonly ordersService: OrdersService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   /** Delivery methods a seller may choose, each with a reason when it is not selectable. */
@@ -195,6 +197,11 @@ export class CouriersService {
         { $push: { [`sellerOrders.${idx}.trackingEvents`]: { status: ev.status, description: ev.description, location: ev.location, at: ev.at, source: adapter.id } } },
       );
       applied++;
+
+      // Trust & Safety learns from refused / returned / undelivered COD parcels.
+      if (ev.status === 'failed' || ev.status === 'returned') {
+        void this.trust?.recordDeliveryOutcome(String(order._id), String(so._id), /refus/i.test(ev.description ?? '') ? 'refused' : ev.status === 'returned' ? 'returned' : 'failed', `courier:${adapter.id}`, ev.description ?? '');
+      }
 
       // Move the order forward through the normal path (notifications, activity log, ledger rules).
       try {

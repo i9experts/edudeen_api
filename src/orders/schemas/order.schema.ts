@@ -650,6 +650,10 @@ export class Order {
   @Prop({ type: [Object], default: [] })
   adminFlags: { kind: 'suspicious' | 'fraud' | 'cod_risk' | 'other'; note: string | null; by: string; at: Date }[];
 
+  // Trust & Safety score taken when the COD order was placed (sellers see the level and reasons, never other stores).
+  @Prop({ type: Object, default: null })
+  trustRisk: { score: number; level: string; reasons: { code: string; points: number; text: string }[]; phoneVerified: boolean; assessedAt: Date } | null;
+
   // Phone confirmation attempts for cash-on-delivery orders.
   @Prop({ type: [Object], default: [] })
   codConfirmations: { outcome: 'confirmed' | 'no_answer' | 'refused' | 'wrong_number'; note: string | null; by: string; at: Date }[];

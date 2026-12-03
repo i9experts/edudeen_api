@@ -675,6 +675,10 @@ export class Store {
   @Prop({ type: Boolean, default: true })
   codEnabled: boolean;
 
+  // The store's own cash-on-delivery rules on top of Edudeen's Trust & Safety check (trust/trust.util StoreCodRules).
+  @Prop({ type: Object, default: null })
+  codRules: { maxCodPKR: number | null; blockFrom: 'medium' | 'high' | null; alwaysOtp: boolean } | null;
+
   // Seller-funded "Edudeen Premium" member price. enabled + percent (1-70) apply to every product that has no
   // own Product.premiumDiscountPercent. The seller chooses this; the platform never discounts on their behalf.
   @Prop({ type: Object, default: null })

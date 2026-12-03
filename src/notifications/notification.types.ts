@@ -86,6 +86,7 @@ export const NOTIFICATION_TYPES = {
   AR_UPDATE: 'ar_update',
   // Growth Intelligence: platform health alerts for the Edudeen team (transactional, never muted).
   GROWTH_ALERT: 'growth_alert',
+  TRUST_ALERT: 'trust_alert',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
