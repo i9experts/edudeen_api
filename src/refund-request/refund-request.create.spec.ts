@@ -9,9 +9,10 @@ const NOTE = 'The cover was torn when the parcel arrived.';
 function build(itemType: 'physical' | 'digital' = 'physical') {
   const sellerOrder = {
     _id: { toString: () => 'so-1' }, storeId: 'store-1', sellerId: 'seller-1', status: 'delivered',
-    items: [{ _id: { toString: () => 'item-1' }, name: 'Book', type: itemType, status: 'delivered', downloadCount: 0 }],
+    items: [{ _id: { toString: () => 'item-1' }, name: 'Book', type: itemType, status: 'delivered', downloadCount: 0, totalPrice: 500 }],
   };
-  const order = { _id: 'order-1', userId: 'buyer-1', orderNumber: 'O1', isPaid: true, paymentType: 'stripe', sellerOrders: [sellerOrder] };
+  // A paid order (free orders cannot be refunded: refundBlockReason).
+  const order = { _id: 'order-1', userId: 'buyer-1', orderNumber: 'O1', isPaid: true, paymentType: 'stripe', totalAmount: 500, sellerOrders: [sellerOrder] };
   const rows: any[] = [];
   const model: any = {
     // yield so a racing caller would see the same empty table

@@ -50,7 +50,12 @@ describe('store banners', () => {
       await expect(make().svc.update(SID, 's1', 'b1', { linkType: 'external', linkTarget: bad } as any)).rejects.toBeInstanceOf(BadRequestException);
     }
     await expect(make().svc.update(SID, 's1', 'b1', { linkType: 'product', linkTarget: 'not-an-id' } as any)).rejects.toBeInstanceOf(BadRequestException);
-    await expect(make().svc.update(SID, 's1', 'b1', { linkType: 'external', linkTarget: 'https://ok.example/x' } as any)).resolves.toBeDefined();
+    // Slides link only to the store's own live products/collections: even a safe https site is refused now.
+    await expect(make().svc.update(SID, 's1', 'b1', { linkType: 'external', linkTarget: 'https://ok.example/x' } as any)).rejects.toBeInstanceOf(BadRequestException);
+    const own = make();
+    own.svc.databaseService.repositories.productModel = { exists: jest.fn().mockResolvedValue({ _id: SID }) };
+    await expect(own.svc.update(SID, 's1', 'b1', { linkType: 'product', linkTarget: SID } as any)).resolves.toBeDefined();
+    expect(own.model.findByIdAndUpdate.mock.calls[0][1].$set).toEqual({ linkType: 'product', linkTarget: SID });
   });
 
   it('an empty update is a 400, and a non-live store serves no banners', async () => {

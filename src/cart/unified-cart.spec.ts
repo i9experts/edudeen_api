@@ -107,6 +107,8 @@ function makeSvc(
     sellerModel: { find: jest.fn(() => chain([])) },
     storeModel: {
       find: jest.fn(() => chain(stores)),
+      // the store of the product being added: open (not on holiday)
+      findOne: jest.fn((f: any) => chain(stores.find((st: any) => String(st._id) === String(f?._id)) ?? { _id: f?._id, status: 'active', holiday: null })),
       exists: jest.fn().mockResolvedValue(true),
     },
     productVariantModel: { findById: jest.fn(), find: jest.fn(() => chain([])) },
@@ -282,6 +284,7 @@ describe('CartService.getUnifiedCart', () => {
       slug: 'a',
       logo: 'a.png',
       isActive: true,
+      holiday: null,
     });
     expect(data[0].totalPrice).toBe(1000);
   });
