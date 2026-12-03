@@ -1,0 +1,1108 @@
+{
+ "month": "2026-12",
+ "campaign": "Read Beyond Borders",
+ "source": "edudeen-december-content.xlsx",
+ "days": [
+  {
+   "date": "2026-12-01",
+   "day": "Tue",
+   "items": [
+    {
+     "series": "Launch",
+     "platforms": "Instagram, Facebook, X, LinkedIn",
+     "format": "Video (60 s) + pinned post",
+     "hook": "A shelf for every learner",
+     "caption_en": "Assalamu alaikum! Meet Edudeen: one marketplace for Islamic and school learning. 📚\n\nFrom a first Qaida to an A Level past paper, from Quran and Arabic to science kits and school supplies: 20 categories, 154 shelves, in 16 languages, from Muslim teachers and publishers in eight countries.\n\nFind your shelf at edudeen.com. #ReadBeyondBorders",
+     "visual_brief": "Launch film “A shelf for every learner” (script in the Launch film tab). Pin to the top of every profile for December.",
+     "hashtags": "#ReadBeyondBorders #Edudeen #IslamicEducation #MuslimParents #MuslimTeachers",
+     "caption_ur": "السلام علیکم! ملیے ایڈودین سے: اسلامی اور اسکول کی تعلیم کے لیے ایک مارکیٹ پلیس۔ 📚\n\nپہلے قاعدے سے لے کر اے لیول کے پرانے پرچوں تک، قرآن اور عربی سے لے کر سائنس کٹس اور اسکول کے سامان تک: 20 زمرے، 154 شیلفیں، 16 زبانوں میں، آٹھ ملکوں کے مسلمان اساتذہ اور پبلشرز کی جانب سے۔\n\nاپنی شیلف تلاش کیجیے: edudeen.com",
+     "caption_ar": "السلام عليكم! تعرّفوا على إديودين: سوق واحد للتعليم الإسلامي والمدرسي. 📚\n\nمن القاعدة النورانية الأولى إلى أوراق امتحانات المستوى المتقدم، ومن القرآن واللغة العربية إلى أدوات العلوم واللوازم المدرسية: 20 فئة و154 رفًّا بـ16 لغة، من معلمين وناشرين مسلمين في ثمانية بلدان.\n\nاعثر على رفّك على edudeen.com"
+    },
+    {
+     "series": "Ask the Teacher",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "My child finds reading boring. What helps?",
+     "caption_en": "Short daily reading, the child’s choice of book, and reading together out loud. A teacher shares 3 tips.\n\nMore resources for home and class on Edudeen.",
+     "visual_brief": "A teacher to camera, captions on screen, end card with the logo. Voice only, no music.",
+     "hashtags": "#AskTheTeacher #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Noorani Qaida",
+     "category": "Quran & Tajweed",
+     "hook": "Today’s shelf: Noorani Qaida",
+     "caption_en": "Frame 1: “Today’s shelf: Noorani Qaida” + link sticker. Frame 2: poll “Who are you shopping for? Kids / Class / Me”.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-02",
+   "day": "Wed",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Stories of the Prophets",
+     "category": "Islamic Studies",
+     "hook": "Shelf 2 of 154: Stories of the Prophets",
+     "caption_en": "Shelf 2 of 154: Stories of the Prophets 📚\n\nOn Edudeen you’ll find illustrated stories of the Prophets for bedtime, classrooms and family reading.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Islamic Studies › Stories of the Prophets",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 2/154” + “Stories of the Prophets”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Read-aloud: a story of the Prophets",
+     "caption_en": "A 60-second read-aloud from a picture book on the Stories of the Prophets shelf (with the publisher’s permission).",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Stories of the Prophets",
+     "category": "Islamic Studies",
+     "hook": "Today’s shelf: Stories of the Prophets",
+     "caption_en": "Frame 1: “Today’s shelf: Stories of the Prophets” + link sticker. Frame 2–3: a seller behind the scenes.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-03",
+   "day": "Thu",
+   "items": [
+    {
+     "series": "Seller Stories",
+     "platforms": "Instagram, Facebook, YouTube",
+     "format": "Video (60 s)",
+     "hook": "[Founding seller name], [city]",
+     "caption_en": "Meet [seller name] from [city]. [One line on what they make and why, in their words.]\n\nTheir [books / worksheets / classes] are now on Edudeen, for families in eight countries.\n\nVisit their store: link in bio.",
+     "visual_brief": "60-second film with the seller in their shop, classroom or studio: hands on the work, one sentence to camera, the product, the store page on a phone. Get the seller’s written consent first.",
+     "hashtags": "#SellerStories #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Ustadh",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How can I help my child love the Quran?",
+     "caption_en": "Practical, gentle advice from a qualified teacher: short daily sessions, listening, praise, starting with Noorani Qaida.\n\nAnswer recorded and reviewed by [qualified teacher]. Find Quran learning resources on Edudeen.",
+     "visual_brief": "Qualified teacher to camera; reviewed by Edudeen’s Islamic content reviewer before posting. Voice only.",
+     "hashtags": "#AskTheUstadh #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Arabic for Kids",
+     "category": "Arabic Language",
+     "hook": "Today’s shelf: Arabic for Kids",
+     "caption_en": "Frame 1: “Today’s shelf: Arabic for Kids” + link sticker. Frame 2–3: a buyer review (with permission).",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-04",
+   "day": "Fri",
+   "items": [
+    {
+     "series": "Jumu'ah",
+     "platforms": "Instagram, Facebook",
+     "format": "Single image",
+     "hook": "“Read, in the name of your Lord who created.” (Quran 96:1)",
+     "caption_en": "The first word revealed was “Read”. This Friday, pick one book to read with your family.\n\nJumu’ah Mubarak from all of us at Edudeen.",
+     "visual_brief": "Calm navy card, gold Arabic calligraphy or a soft photo of an open book. No music.",
+     "hashtags": "#JumuahMubarak #Edudeen #ReadBeyondBorders",
+     "caption_ur": "جمعہ مبارک! اس جمعہ اپنے گھر والوں کے ساتھ پڑھنے کے لیے ایک کتاب چنیے۔ ایڈودین کی جانب سے نیک تمنائیں۔",
+     "caption_ar": "جمعة مباركة! اختر هذه الجمعة كتابًا واحدًا تقرؤه مع عائلتك. مع أطيب التمنيات من إديودين."
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Children's Story Books",
+     "category": "Textbooks & Books",
+     "hook": "Today’s shelf: Children's Story Books",
+     "caption_en": "Frame 1: “Today’s shelf: Children's Story Books” + link sticker. Frame 2: Jumu’ah Mubarak card.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-05",
+   "day": "Sat",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Alphabets & Numbers",
+     "category": "Early Learning",
+     "hook": "Shelf 5 of 154: Alphabets & Numbers",
+     "caption_en": "Shelf 5 of 154: Alphabets & Numbers 📚\n\nOn Edudeen you’ll find first letters and numbers: tracing books, flashcards and wall charts.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Early Learning › Alphabets & Numbers",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 5/154” + “Alphabets & Numbers”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation",
+     "caption_ur": "شیلف 5 از 154: Alphabets & Numbers 📚\n\nایڈودین پر عمر، جماعت، امتحانی بورڈ اور زبان کے مطابق تلاش کیجیے اور وہی پائیے جو آپ کے بچے کے لیے موزوں ہو۔\n\nاپنی شیلف تلاش کیجیے: لنک بائیو میں",
+     "caption_ar": "الرف 5 من 154: Alphabets & Numbers 📚\n\nابحث في إديودين حسب العمر والصف ونظام الامتحانات واللغة، واعثر على ما يناسب طفلك تمامًا.\n\nاعثر على رفّك: الرابط في الصفحة الشخصية"
+    },
+    {
+     "series": "Creator collab",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Creator Reel (collab post)",
+     "hook": "Creator collab",
+     "caption_en": "Ambassador unboxing: a parent opens an order from Edudeen and shows what they chose for their child. Brief + tracked link sent to ambassador.\n\nPartnership disclosed (“Paid partnership” or #ad).",
+     "visual_brief": "Creator films; Edudeen reposts as a collab. Check the content code before posting.",
+     "hashtags": "#MyEdudeenShelf #ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Alphabets & Numbers",
+     "category": "Early Learning",
+     "hook": "Today’s shelf: Alphabets & Numbers",
+     "caption_en": "Frame 1: “Today’s shelf: Alphabets & Numbers” + link sticker. Frame 2–3: weekend reading list.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-06",
+   "day": "Sun",
+   "items": [
+    {
+     "series": "Weekly roundup",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "hook": "This week on Edudeen",
+     "caption_en": "This week’s shelves: Noorani Qaida, Stories of the Prophets, Arabic for Kids, Children's Story Books, Alphabets & Numbers, Worksheets & Printables.\n\nWhich one are you visiting first? Tell us in the comments, and share your finds with #MyEdudeenShelf.",
+     "visual_brief": "Carousel: one slide per shelf of the week, gold numbers, final slide “Which shelf is yours?”.",
+     "hashtags": "#ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "3 games to learn Arabic letters",
+     "caption_en": "Letter hunt, sand tracing, flashcard memory game. Uses items from Arabic for Kids and Alphabets & Numbers.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Worksheets & Printables",
+     "category": "Teacher Resources",
+     "hook": "Today’s shelf: Worksheets & Printables",
+     "caption_en": "Frame 1: “Today’s shelf: Worksheets & Printables” + link sticker. Frame 2: next week’s shelves teaser.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-07",
+   "day": "Mon",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Dua & Azkar",
+     "category": "Quran & Tajweed",
+     "hook": "Shelf 7 of 154: Dua & Azkar",
+     "caption_en": "Shelf 7 of 154: Dua & Azkar 📚\n\nOn Edudeen you’ll find daily duas and adhkar for children and families: cards, books and charts.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Quran & Tajweed › Dua & Azkar",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 7/154” + “Dua & Azkar”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Did You Know Edudeen",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (20–30 s)",
+     "hook": "Did you know? Filter by exam board",
+     "caption_en": "Searching for Matric, GCSE or KSSM material? On Edudeen you can filter by 34 exam boards and syllabi, so you only see what fits your child’s board.",
+     "visual_brief": "Screen recording: open a category, tap the exam-board filter, pick a board, results change. Voice-over or captions only.",
+     "hashtags": "#Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Dua & Azkar",
+     "category": "Quran & Tajweed",
+     "hook": "Today’s shelf: Dua & Azkar",
+     "caption_en": "Frame 1: “Today’s shelf: Dua & Azkar” + link sticker. Frame 2–3: WhatsApp weekly picks.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-08",
+   "day": "Tue",
+   "items": [
+    {
+     "series": "Teacher Tuesday",
+     "platforms": "Instagram, Facebook, Pinterest, LinkedIn",
+     "format": "Carousel + free PDF",
+     "shelf": "Worksheets & Printables",
+     "category": "Teacher Resources",
+     "hook": "Free this week: a ready-to-use sample from an Edudeen teacher",
+     "caption_en": "Teacher Tuesday ✏️\n\nThis week’s free sample: [resource name] by [seller], for [class / age]. Download it free, try it in class, and find the full pack on Edudeen.\n\nTeachers: save this post for Monday morning.",
+     "visual_brief": "Carousel: cover with “FREE” in gold, 2 preview pages, the seller’s store, “Download free”. Agree the free sample with the seller in advance.",
+     "hashtags": "#TeacherTuesday #MuslimTeachers #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Teacher",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How do I help with homework without doing it?",
+     "caption_en": "Ask questions instead of giving answers, set a routine, praise effort. A teacher explains in 45 seconds.\n\nMore resources for home and class on Edudeen.",
+     "visual_brief": "A teacher to camera, captions on screen, end card with the logo. Voice only, no music.",
+     "hashtags": "#AskTheTeacher #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Tajweed Rules",
+     "category": "Quran & Tajweed",
+     "hook": "Today’s shelf: Tajweed Rules",
+     "caption_en": "Frame 1: “Today’s shelf: Tajweed Rules” + link sticker. Frame 2: poll “Who are you shopping for? Kids / Class / Me”.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-09",
+   "day": "Wed",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Islamic Studies Worksheets",
+     "category": "Islamic Studies",
+     "hook": "Shelf 9 of 154: Islamic Studies Worksheets",
+     "caption_en": "Shelf 9 of 154: Islamic Studies Worksheets 📚\n\nOn Edudeen you’ll find Aqeedah, Fiqh, Seerah and Akhlaq worksheets for home and madrasa.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Islamic Studies › Islamic Studies Worksheets",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 9/154” + “Islamic Studies Worksheets”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "A 5-minute Qaida routine",
+     "caption_en": "A parent shows a simple daily routine with a Noorani Qaida book.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Islamic Studies Worksheets",
+     "category": "Islamic Studies",
+     "hook": "Today’s shelf: Islamic Studies Worksheets",
+     "caption_en": "Frame 1: “Today’s shelf: Islamic Studies Worksheets” + link sticker. Frame 2–3: a seller behind the scenes.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-10",
+   "day": "Thu",
+   "items": [
+    {
+     "series": "Seller Stories",
+     "platforms": "Instagram, Facebook, YouTube",
+     "format": "Video (60 s)",
+     "hook": "[Founding seller name], [city]",
+     "caption_en": "Meet [seller name] from [city]. [One line on what they make and why, in their words.]\n\nTheir [books / worksheets / classes] are now on Edudeen, for families in eight countries.\n\nVisit their store: link in bio.",
+     "visual_brief": "60-second film with the seller in their shop, classroom or studio: hands on the work, one sentence to camera, the product, the store page on a phone. Get the seller’s written consent first.",
+     "hashtags": "#SellerStories #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Ustadh",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "At what age should my child start Qaida?",
+     "caption_en": "A Quran teacher talks about readiness signs rather than a fixed age, and how to start gently.\n\nAnswer recorded and reviewed by [qualified teacher]. Find Quran learning resources on Edudeen.",
+     "visual_brief": "Qualified teacher to camera; reviewed by Edudeen’s Islamic content reviewer before posting. Voice only.",
+     "hashtags": "#AskTheUstadh #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Colouring & Activity Books",
+     "category": "Early Learning",
+     "hook": "Today’s shelf: Colouring & Activity Books",
+     "caption_en": "Frame 1: “Today’s shelf: Colouring & Activity Books” + link sticker. Frame 2–3: a buyer review (with permission).",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-11",
+   "day": "Fri",
+   "items": [
+    {
+     "series": "Jumu'ah",
+     "platforms": "Instagram, Facebook",
+     "format": "Single image",
+     "hook": "Seeking knowledge is a journey",
+     "caption_en": "Every page a child reads is a step on that journey. What is your family reading this week? Tell us in the comments.\n\nJumu’ah Mubarak.",
+     "visual_brief": "Calm navy card, gold Arabic calligraphy or a soft photo of an open book. No music.",
+     "hashtags": "#JumuahMubarak #Edudeen #ReadBeyondBorders",
+     "caption_ur": "جمعہ مبارک! اس جمعہ اپنے گھر والوں کے ساتھ پڑھنے کے لیے ایک کتاب چنیے۔ ایڈودین کی جانب سے نیک تمنائیں۔",
+     "caption_ar": "جمعة مباركة! اختر هذه الجمعة كتابًا واحدًا تقرؤه مع عائلتك. مع أطيب التمنيات من إديودين."
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Phonics & Early Reading",
+     "category": "Languages",
+     "hook": "Today’s shelf: Phonics & Early Reading",
+     "caption_en": "Frame 1: “Today’s shelf: Phonics & Early Reading” + link sticker. Frame 2: Jumu’ah Mubarak card.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-12",
+   "day": "Sat",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Lesson Plans",
+     "category": "Teacher Resources",
+     "hook": "Shelf 12 of 154: Lesson Plans",
+     "caption_en": "Shelf 12 of 154: Lesson Plans 📚\n\nOn Edudeen you’ll find complete lesson plans from experienced teachers, ready for tomorrow’s class.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Teacher Resources › Lesson Plans",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 12/154” + “Lesson Plans”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation",
+     "caption_ur": "شیلف 12 از 154: Lesson Plans 📚\n\nایڈودین پر عمر، جماعت، امتحانی بورڈ اور زبان کے مطابق تلاش کیجیے اور وہی پائیے جو آپ کے بچے کے لیے موزوں ہو۔\n\nاپنی شیلف تلاش کیجیے: لنک بائیو میں",
+     "caption_ar": "الرف 12 من 154: Lesson Plans 📚\n\nابحث في إديودين حسب العمر والصف ونظام الامتحانات واللغة، واعثر على ما يناسب طفلك تمامًا.\n\nاعثر على رفّك: الرابط في الصفحة الشخصية"
+    },
+    {
+     "series": "Creator collab",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Creator Reel (collab post)",
+     "hook": "Creator collab",
+     "caption_en": "Teacher creator: “My 3 favourite resources for my class this term”, all found on Edudeen.\n\nPartnership disclosed (“Paid partnership” or #ad).",
+     "visual_brief": "Creator films; Edudeen reposts as a collab. Check the content code before posting.",
+     "hashtags": "#MyEdudeenShelf #ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Lesson Plans",
+     "category": "Teacher Resources",
+     "hook": "Today’s shelf: Lesson Plans",
+     "caption_en": "Frame 1: “Today’s shelf: Lesson Plans” + link sticker. Frame 2–3: weekend reading list.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-13",
+   "day": "Sun",
+   "items": [
+    {
+     "series": "Weekly roundup",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "hook": "This week on Edudeen",
+     "caption_en": "This week’s shelves: Dua & Azkar, Tajweed Rules, Islamic Studies Worksheets, Colouring & Activity Books, Phonics & Early Reading, Lesson Plans, Seerah of the Prophet ﷺ.\n\nWhich one are you visiting first? Tell us in the comments, and share your finds with #MyEdudeenShelf.",
+     "visual_brief": "Carousel: one slide per shelf of the week, gold numbers, final slide “Which shelf is yours?”.",
+     "hashtags": "#ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Busy-hands activity for the winter break",
+     "caption_en": "A colouring and activity book idea for a rainy afternoon.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Seerah of the Prophet ﷺ",
+     "category": "Islamic Studies",
+     "hook": "Today’s shelf: Seerah of the Prophet ﷺ",
+     "caption_en": "Frame 1: “Today’s shelf: Seerah of the Prophet ﷺ” + link sticker. Frame 2: next week’s shelves teaser.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-14",
+   "day": "Mon",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Islamic Books",
+     "category": "Textbooks & Books",
+     "hook": "Shelf 14 of 154: Islamic Books",
+     "caption_en": "Shelf 14 of 154: Islamic Books 📚\n\nOn Edudeen you’ll find Islamic books for every reader: belief, history, family and personal growth.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Textbooks & Books › Islamic Books",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 14/154” + “Islamic Books”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Did You Know Edudeen",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (20–30 s)",
+     "hook": "Did you know? Shop in your language",
+     "caption_en": "Edudeen lists resources in 16 languages, including Urdu, Arabic, English, Malay and Turkish. Filter by language and read in the one you love.",
+     "visual_brief": "Screen recording of the language filter; text overlays in English, Urdu and Arabic.",
+     "hashtags": "#Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Islamic Books",
+     "category": "Textbooks & Books",
+     "hook": "Today’s shelf: Islamic Books",
+     "caption_en": "Frame 1: “Today’s shelf: Islamic Books” + link sticker. Frame 2–3: WhatsApp weekly picks.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-15",
+   "day": "Tue",
+   "items": [
+    {
+     "series": "Teacher Tuesday",
+     "platforms": "Instagram, Facebook, Pinterest, LinkedIn",
+     "format": "Carousel + free PDF",
+     "shelf": "Worksheets & Printables",
+     "category": "Teacher Resources",
+     "hook": "Free this week: a ready-to-use sample from an Edudeen teacher",
+     "caption_en": "Teacher Tuesday ✏️\n\nThis week’s free sample: [resource name] by [seller], for [class / age]. Download it free, try it in class, and find the full pack on Edudeen.\n\nTeachers: save this post for Monday morning.",
+     "visual_brief": "Carousel: cover with “FREE” in gold, 2 preview pages, the seller’s store, “Download free”. Agree the free sample with the seller in advance.",
+     "hashtags": "#TeacherTuesday #MuslimTeachers #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Teacher",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "Screens or books in the winter break?",
+     "caption_en": "A simple plan: one book a day, one activity, limited screens, a reading log. Download a free log from a seller.\n\nMore resources for home and class on Edudeen.",
+     "visual_brief": "A teacher to camera, captions on screen, end card with the logo. Voice only, no music.",
+     "hashtags": "#AskTheTeacher #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Urdu Qaida & Alphabet",
+     "category": "Languages",
+     "hook": "Today’s shelf: Urdu Qaida & Alphabet",
+     "caption_en": "Frame 1: “Today’s shelf: Urdu Qaida & Alphabet” + link sticker. Frame 2: poll “Who are you shopping for? Kids / Class / Me”.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-16",
+   "day": "Wed",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Hifz & Revision",
+     "category": "Quran & Tajweed",
+     "hook": "Shelf 16 of 154: Hifz & Revision",
+     "caption_en": "Shelf 16 of 154: Hifz & Revision 📚\n\nOn Edudeen you’ll find Hifz planners, revision charts and memorisation aids.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Quran & Tajweed › Hifz & Revision",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 16/154” + “Hifz & Revision”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Read-aloud: a story about good manners",
+     "caption_en": "A short read-aloud from the Akhlaq & Adab shelf.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Hifz & Revision",
+     "category": "Quran & Tajweed",
+     "hook": "Today’s shelf: Hifz & Revision",
+     "caption_en": "Frame 1: “Today’s shelf: Hifz & Revision” + link sticker. Frame 2–3: a seller behind the scenes.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-17",
+   "day": "Thu",
+   "items": [
+    {
+     "series": "Seller Stories",
+     "platforms": "Instagram, Facebook, YouTube",
+     "format": "Video (60 s)",
+     "hook": "[Founding seller name], [city]",
+     "caption_en": "Meet [seller name] from [city]. [One line on what they make and why, in their words.]\n\nTheir [books / worksheets / classes] are now on Edudeen, for families in eight countries.\n\nVisit their store: link in bio.",
+     "visual_brief": "60-second film with the seller in their shop, classroom or studio: hands on the work, one sentence to camera, the product, the store page on a phone. Get the seller’s written consent first.",
+     "hashtags": "#SellerStories #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Ustadh",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How do we build a Quran routine at home?",
+     "caption_en": "Same time every day, small goals, a family reading corner, and celebrating each surah learned.\n\nAnswer recorded and reviewed by [qualified teacher]. Find Quran learning resources on Edudeen.",
+     "visual_brief": "Qualified teacher to camera; reviewed by Edudeen’s Islamic content reviewer before posting. Voice only.",
+     "hashtags": "#AskTheUstadh #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Learning Toys",
+     "category": "Educational Toys & Games",
+     "hook": "Today’s shelf: Learning Toys",
+     "caption_en": "Frame 1: “Today’s shelf: Learning Toys” + link sticker. Frame 2–3: a buyer review (with permission).",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-18",
+   "day": "Fri",
+   "items": [
+    {
+     "series": "Jumu'ah",
+     "platforms": "Instagram, Facebook",
+     "format": "Single image",
+     "hook": "Small deeds, done often",
+     "caption_en": "Ten minutes of reading a day adds up to over 60 hours a year. Start with one page today.\n\nJumu’ah Mubarak.",
+     "visual_brief": "Calm navy card, gold Arabic calligraphy or a soft photo of an open book. No music.",
+     "hashtags": "#JumuahMubarak #Edudeen #ReadBeyondBorders",
+     "caption_ur": "جمعہ مبارک! اس جمعہ اپنے گھر والوں کے ساتھ پڑھنے کے لیے ایک کتاب چنیے۔ ایڈودین کی جانب سے نیک تمنائیں۔",
+     "caption_ar": "جمعة مباركة! اختر هذه الجمعة كتابًا واحدًا تقرؤه مع عائلتك. مع أطيب التمنيات من إديودين."
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Puzzles",
+     "category": "Educational Toys & Games",
+     "hook": "Today’s shelf: Puzzles",
+     "caption_en": "Frame 1: “Today’s shelf: Puzzles” + link sticker. Frame 2: Jumu’ah Mubarak card.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-19",
+   "day": "Sat",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Stories & Poetry",
+     "category": "Languages",
+     "hook": "Shelf 19 of 154: Stories & Poetry",
+     "caption_en": "Shelf 19 of 154: Stories & Poetry 📚\n\nOn Edudeen you’ll find Urdu stories and poetry for children and young readers.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Languages › Stories & Poetry",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 19/154” + “Stories & Poetry”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation",
+     "caption_ur": "شیلف 19 از 154: Stories & Poetry 📚\n\nایڈودین پر عمر، جماعت، امتحانی بورڈ اور زبان کے مطابق تلاش کیجیے اور وہی پائیے جو آپ کے بچے کے لیے موزوں ہو۔\n\nاپنی شیلف تلاش کیجیے: لنک بائیو میں",
+     "caption_ar": "الرف 19 من 154: Stories & Poetry 📚\n\nابحث في إديودين حسب العمر والصف ونظام الامتحانات واللغة، واعثر على ما يناسب طفلك تمامًا.\n\nاعثر على رفّك: الرابط في الصفحة الشخصية"
+    },
+    {
+     "series": "Creator collab",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Creator Reel (collab post)",
+     "hook": "Creator collab",
+     "caption_en": "Bookstagrammer: “My winter reading stack”, with #MyEdudeenShelf.\n\nPartnership disclosed (“Paid partnership” or #ad).",
+     "visual_brief": "Creator films; Edudeen reposts as a collab. Check the content code before posting.",
+     "hashtags": "#MyEdudeenShelf #ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Stories & Poetry",
+     "category": "Languages",
+     "hook": "Today’s shelf: Stories & Poetry",
+     "caption_en": "Frame 1: “Today’s shelf: Stories & Poetry” + link sticker. Frame 2–3: weekend reading list.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-20",
+   "day": "Sun",
+   "items": [
+    {
+     "series": "Weekly roundup",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "hook": "This week on Edudeen",
+     "caption_en": "This week’s shelves: Islamic Books, Urdu Qaida & Alphabet, Hifz & Revision, Learning Toys, Puzzles, Stories & Poetry, Science Experiments & Kits.\n\nWhich one are you visiting first? Tell us in the comments, and share your finds with #MyEdudeenShelf.",
+     "visual_brief": "Carousel: one slide per shelf of the week, gold numbers, final slide “Which shelf is yours?”.",
+     "hashtags": "#ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Counting with Islamic flashcards",
+     "caption_en": "Counting and colours using learning cards and toys.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Science Experiments & Kits",
+     "category": "Science",
+     "hook": "Today’s shelf: Science Experiments & Kits",
+     "caption_en": "Frame 1: “Today’s shelf: Science Experiments & Kits” + link sticker. Frame 2: next week’s shelves teaser.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-21",
+   "day": "Mon",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Akhlaq & Adab",
+     "category": "Islamic Studies",
+     "hook": "Shelf 21 of 154: Akhlaq & Adab",
+     "caption_en": "Shelf 21 of 154: Akhlaq & Adab 📚\n\nOn Edudeen you’ll find good character and manners, taught through stories, charts and activities.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Islamic Studies › Akhlaq & Adab",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 21/154” + “Akhlaq & Adab”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Did You Know Edudeen",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (20–30 s)",
+     "hook": "Did you know? Who is it for?",
+     "caption_en": "Shopping for a 5-year-old, a teacher or a whole madrasa? Filter by audience and age and skip everything that doesn’t fit.",
+     "visual_brief": "Screen recording: audience filter → Kids → age 5–7.",
+     "hashtags": "#Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Akhlaq & Adab",
+     "category": "Islamic Studies",
+     "hook": "Today’s shelf: Akhlaq & Adab",
+     "caption_en": "Frame 1: “Today’s shelf: Akhlaq & Adab” + link sticker. Frame 2–3: WhatsApp weekly picks.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-22",
+   "day": "Tue",
+   "items": [
+    {
+     "series": "Teacher Tuesday",
+     "platforms": "Instagram, Facebook, Pinterest, LinkedIn",
+     "format": "Carousel + free PDF",
+     "shelf": "Worksheets & Printables",
+     "category": "Teacher Resources",
+     "hook": "Free this week: a ready-to-use sample from an Edudeen teacher",
+     "caption_en": "Teacher Tuesday ✏️\n\nThis week’s free sample: [resource name] by [seller], for [class / age]. Download it free, try it in class, and find the full pack on Edudeen.\n\nTeachers: save this post for Monday morning.",
+     "visual_brief": "Carousel: cover with “FREE” in gold, 2 preview pages, the seller’s store, “Download free”. Agree the free sample with the seller in advance.",
+     "hashtags": "#TeacherTuesday #MuslimTeachers #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Teacher",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How much should a 6-year-old read each day?",
+     "caption_en": "10–15 minutes, read together, little and often. A teacher explains why consistency beats long sessions.\n\nMore resources for home and class on Edudeen.",
+     "visual_brief": "A teacher to camera, captions on screen, end card with the logo. Voice only, no music.",
+     "hashtags": "#AskTheTeacher #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Handwriting Practice",
+     "category": "Handwriting, Art & Creativity",
+     "hook": "Today’s shelf: Handwriting Practice",
+     "caption_en": "Frame 1: “Today’s shelf: Handwriting Practice” + link sticker. Frame 2: poll “Who are you shopping for? Kids / Class / Me”.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23",
+   "day": "Wed",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Coding for Kids",
+     "category": "Computer & Digital Skills",
+     "hook": "Shelf 23 of 154: Coding for Kids",
+     "caption_en": "Shelf 23 of 154: Coding for Kids 📚\n\nOn Edudeen you’ll find first steps in coding and computational thinking.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Computer & Digital Skills › Coding for Kids",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 23/154” + “Coding for Kids”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Our family reading corner",
+     "caption_en": "A parent shows how they set up a cosy reading corner at home.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Coding for Kids",
+     "category": "Computer & Digital Skills",
+     "hook": "Today’s shelf: Coding for Kids",
+     "caption_en": "Frame 1: “Today’s shelf: Coding for Kids” + link sticker. Frame 2–3: a seller behind the scenes.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
+   "day": "Thu",
+   "items": [
+    {
+     "series": "Seller Stories",
+     "platforms": "Instagram, Facebook, YouTube",
+     "format": "Video (60 s)",
+     "hook": "[Founding seller name], [city]",
+     "caption_en": "Meet [seller name] from [city]. [One line on what they make and why, in their words.]\n\nTheir [books / worksheets / classes] are now on Edudeen, for families in eight countries.\n\nVisit their store: link in bio.",
+     "visual_brief": "60-second film with the seller in their shop, classroom or studio: hands on the work, one sentence to camera, the product, the store page on a phone. Get the seller’s written consent first.",
+     "hashtags": "#SellerStories #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Ustadh",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How do I teach my child duas?",
+     "caption_en": "One dua at a time, linked to daily moments (eating, sleeping, leaving home), with cards and charts.\n\nAnswer recorded and reviewed by [qualified teacher]. Find Quran learning resources on Edudeen.",
+     "visual_brief": "Qualified teacher to camera; reviewed by Edudeen’s Islamic content reviewer before posting. Voice only.",
+     "hashtags": "#AskTheUstadh #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Homeschool Curriculum",
+     "category": "Homeschool & Parenting",
+     "hook": "Today’s shelf: Homeschool Curriculum",
+     "caption_en": "Frame 1: “Today’s shelf: Homeschool Curriculum” + link sticker. Frame 2–3: a buyer review (with permission).",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
+   "day": "Fri",
+   "items": [
+    {
+     "series": "Jumu'ah",
+     "platforms": "Instagram, Facebook",
+     "format": "Single image",
+     "hook": "Gratitude for teachers",
+     "caption_en": "This Friday, thank a teacher who shaped you. Tag them below.\n\nJumu’ah Mubarak from Edudeen.",
+     "visual_brief": "Calm navy card, gold Arabic calligraphy or a soft photo of an open book. No music.",
+     "hashtags": "#JumuahMubarak #Edudeen #ReadBeyondBorders",
+     "caption_ur": "جمعہ مبارک! اس جمعہ اپنے گھر والوں کے ساتھ پڑھنے کے لیے ایک کتاب چنیے۔ ایڈودین کی جانب سے نیک تمنائیں۔",
+     "caption_ar": "جمعة مباركة! اختر هذه الجمعة كتابًا واحدًا تقرؤه مع عائلتك. مع أطيب التمنيات من إديودين."
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Mental Math",
+     "category": "Mathematics",
+     "hook": "Today’s shelf: Mental Math",
+     "caption_en": "Frame 1: “Today’s shelf: Mental Math” + link sticker. Frame 2: Jumu’ah Mubarak card.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-26",
+   "day": "Sat",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Calligraphy (Khattati)",
+     "category": "Handwriting, Art & Creativity",
+     "hook": "Shelf 26 of 154: Calligraphy (Khattati)",
+     "caption_en": "Shelf 26 of 154: Calligraphy (Khattati) 📚\n\nOn Edudeen you’ll find Arabic calligraphy guides, pens and practice books.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Handwriting, Art & Creativity › Calligraphy (Khattati)",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 26/154” + “Calligraphy (Khattati)”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation",
+     "caption_ur": "شیلف 26 از 154: Calligraphy (Khattati) 📚\n\nایڈودین پر عمر، جماعت، امتحانی بورڈ اور زبان کے مطابق تلاش کیجیے اور وہی پائیے جو آپ کے بچے کے لیے موزوں ہو۔\n\nاپنی شیلف تلاش کیجیے: لنک بائیو میں",
+     "caption_ar": "الرف 26 من 154: Calligraphy (Khattati) 📚\n\nابحث في إديودين حسب العمر والصف ونظام الامتحانات واللغة، واعثر على ما يناسب طفلك تمامًا.\n\nاعثر على رفّك: الرابط في الصفحة الشخصية"
+    },
+    {
+     "series": "Creator collab",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Creator Reel (collab post)",
+     "hook": "Creator collab",
+     "caption_en": "Homeschool parent: “How we plan our week”, featuring the Homeschool Curriculum shelf.\n\nPartnership disclosed (“Paid partnership” or #ad).",
+     "visual_brief": "Creator films; Edudeen reposts as a collab. Check the content code before posting.",
+     "hashtags": "#MyEdudeenShelf #ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Calligraphy (Khattati)",
+     "category": "Handwriting, Art & Creativity",
+     "hook": "Today’s shelf: Calligraphy (Khattati)",
+     "caption_en": "Frame 1: “Today’s shelf: Calligraphy (Khattati)” + link sticker. Frame 2–3: weekend reading list.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-27",
+   "day": "Sun",
+   "items": [
+    {
+     "series": "Weekly roundup",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "hook": "This week on Edudeen",
+     "caption_en": "This week’s shelves: Akhlaq & Adab, Handwriting Practice, Coding for Kids, Homeschool Curriculum, Mental Math, Calligraphy (Khattati), Ramadan & Eid.\n\nWhich one are you visiting first? Tell us in the comments, and share your finds with #MyEdudeenShelf.",
+     "visual_brief": "Carousel: one slide per shelf of the week, gold numbers, final slide “Which shelf is yours?”.",
+     "hashtags": "#ReadBeyondBorders #Edudeen"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Tracing letters together",
+     "caption_en": "Handwriting practice for English, Urdu or Arabic letters.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Ramadan & Eid",
+     "category": "Islamic Lifestyle & Family",
+     "hook": "Today’s shelf: Ramadan & Eid",
+     "caption_en": "Frame 1: “Today’s shelf: Ramadan & Eid” + link sticker. Frame 2: next week’s shelves teaser.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-28",
+   "day": "Mon",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "Study Skills & Planners",
+     "category": "Homeschool & Parenting",
+     "hook": "Shelf 28 of 154: Study Skills & Planners",
+     "caption_en": "Shelf 28 of 154: Study Skills & Planners 📚\n\nOn Edudeen you’ll find planners and study-skill guides for students and parents.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Homeschool & Parenting › Study Skills & Planners",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 28/154” + “Study Skills & Planners”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Did You Know Edudeen",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (20–30 s)",
+     "hook": "Did you know? Instant downloads",
+     "caption_en": "Worksheets, e-books and printables arrive the moment you pay. No waiting, no shipping.",
+     "visual_brief": "Phone POV: buy a printable, open it in My Library, print it.",
+     "hashtags": "#Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Study Skills & Planners",
+     "category": "Homeschool & Parenting",
+     "hook": "Today’s shelf: Study Skills & Planners",
+     "caption_en": "Frame 1: “Today’s shelf: Study Skills & Planners” + link sticker. Frame 2–3: WhatsApp weekly picks.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-29",
+   "day": "Tue",
+   "items": [
+    {
+     "series": "Teacher Tuesday",
+     "platforms": "Instagram, Facebook, Pinterest, LinkedIn",
+     "format": "Carousel + free PDF",
+     "shelf": "Worksheets & Printables",
+     "category": "Teacher Resources",
+     "hook": "Free this week: a ready-to-use sample from an Edudeen teacher",
+     "caption_en": "Teacher Tuesday ✏️\n\nThis week’s free sample: [resource name] by [seller], for [class / age]. Download it free, try it in class, and find the full pack on Edudeen.\n\nTeachers: save this post for Monday morning.",
+     "visual_brief": "Carousel: cover with “FREE” in gold, 2 preview pages, the seller’s store, “Download free”. Agree the free sample with the seller in advance.",
+     "hashtags": "#TeacherTuesday #MuslimTeachers #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Teacher",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "My child finds reading boring. What helps?",
+     "caption_en": "Short daily reading, the child’s choice of book, and reading together out loud. A teacher shares 3 tips.\n\nMore resources for home and class on Edudeen.",
+     "visual_brief": "A teacher to camera, captions on screen, end card with the logo. Voice only, no music.",
+     "hashtags": "#AskTheTeacher #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Matric / SSC",
+     "category": "Exam Prep & Past Papers",
+     "hook": "Today’s shelf: Matric / SSC",
+     "caption_en": "Frame 1: “Today’s shelf: Matric / SSC” + link sticker. Frame 2: poll “Who are you shopping for? Kids / Class / Me”.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
+   "day": "Wed",
+   "items": [
+    {
+     "series": "154 Shelves",
+     "platforms": "Instagram, Facebook",
+     "format": "Carousel",
+     "shelf": "O Level & A Level",
+     "category": "Exam Prep & Past Papers",
+     "hook": "Shelf 30 of 154: O Level & A Level",
+     "caption_en": "Shelf 30 of 154: O Level & A Level 📚\n\nOn Edudeen you’ll find Cambridge O and A Level notes, topical past papers and revision guides.\n\nFilter by age, class, exam board and language to find exactly what fits.\n\nFind your shelf: link in bio → Exam Prep & Past Papers › O Level & A Level",
+     "visual_brief": "Carousel, 5 slides, navy and gold template. 1: “Shelf 30/154” + “O Level & A Level”. 2: who it’s for. 3–4: three real listings from this shelf (screenshots, seller names shown with permission). 5: “Find your shelf” + edudeen.com.",
+     "hashtags": "#ReadBeyondBorders #154Shelves #Edudeen #IslamicEducation"
+    },
+    {
+     "series": "Little Learners",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (30–60 s)",
+     "hook": "Puzzle time",
+     "caption_en": "A puzzle challenge with a 4-year-old; why puzzles build patience.",
+     "visual_brief": "Hands and books in frame, child’s face not shown without parental consent. Captions; voice or nasheed-free sound.",
+     "hashtags": "#LittleLearners #MuslimKids #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "O Level & A Level",
+     "category": "Exam Prep & Past Papers",
+     "hook": "Today’s shelf: O Level & A Level",
+     "caption_en": "Frame 1: “Today’s shelf: O Level & A Level” + link sticker. Frame 2–3: a seller behind the scenes.",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-31",
+   "day": "Thu",
+   "items": [
+    {
+     "series": "Seller Stories",
+     "platforms": "Instagram, Facebook, YouTube",
+     "format": "Video (60 s)",
+     "hook": "[Founding seller name], [city]",
+     "caption_en": "Meet [seller name] from [city]. [One line on what they make and why, in their words.]\n\nTheir [books / worksheets / classes] are now on Edudeen, for families in eight countries.\n\nVisit their store: link in bio.",
+     "visual_brief": "60-second film with the seller in their shop, classroom or studio: hands on the work, one sentence to camera, the product, the store page on a phone. Get the seller’s written consent first.",
+     "hashtags": "#SellerStories #Edudeen #ReadBeyondBorders"
+    },
+    {
+     "series": "Ask the Ustadh",
+     "platforms": "Instagram Reels, TikTok, YouTube Shorts",
+     "format": "Reel (45–60 s)",
+     "hook": "How do we keep Quran learning going in the holidays?",
+     "caption_en": "A lighter holiday plan: shorter sessions, listening in the car, and a revision chart on the fridge.\n\nAnswer recorded and reviewed by [qualified teacher]. Find Quran learning resources on Edudeen.",
+     "visual_brief": "Qualified teacher to camera; reviewed by Edudeen’s Islamic content reviewer before posting. Voice only.",
+     "hashtags": "#AskTheUstadh #MuslimParents #Edudeen"
+    },
+    {
+     "series": "Story",
+     "platforms": "Instagram & Facebook Stories, WhatsApp Channel",
+     "format": "Story (3 frames)",
+     "shelf": "Spoken English & IELTS",
+     "category": "Languages",
+     "hook": "Today’s shelf: Spoken English & IELTS",
+     "caption_en": "Frame 1: “Today’s shelf: Spoken English & IELTS” + link sticker. Frame 2–3: a buyer review (with permission).",
+     "visual_brief": "Story template: navy background, gold “Today’s shelf” label, product photo, link sticker.",
+     "hashtags": "#Edudeen"
+    }
+   ]
+  }
+ ]
+}
