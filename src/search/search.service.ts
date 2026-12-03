@@ -4,6 +4,7 @@ import { SmartSearchService } from 'src/ai-studio/features/smart-search.service'
 import { DatabaseService } from 'src/database/databaseservice';
 import { ProductsService } from 'src/products/products.service';
 import { StoreService } from 'src/store/store.service';
+import { GrowthTrackingService } from 'src/growth/growth-tracking.service';
 
 const MAX_RECENT_SEARCHES = 15;
 const MAX_RECENTLY_VIEWED = 30;
@@ -20,6 +21,7 @@ export class SearchService {
     private readonly storeService: StoreService,
     // Phase 5: optional AI fallback for zero-result searches (EN / Urdu / Roman Urdu -> filters). Absent/unavailable AI = plain search only.
     @Optional() private readonly smartSearch?: SmartSearchService,
+    @Optional() private readonly growth?: GrowthTrackingService,
   ) {}
 
   private get r() {
@@ -30,7 +32,8 @@ export class SearchService {
 
   /** Runs the search and, for logged-in callers, records the term (fire-and-
    *  forget — a history write must never fail the search itself). */
-  async searchProducts(q: string, page: number, limit: number, userId: string | null, viewerId: string | null = userId, exact = false) {
+  /** `countSearch` = false for search-as-you-type previews (half-typed words are not real searches). */
+  async searchProducts(q: string, page: number, limit: number, userId: string | null, viewerId: string | null = userId, exact = false, countSearch = true) {
     // viewerId (for member pricing) can be set without recording history (userId null).
     // Synonym expansion happens inside productsService.searchProducts; withSpellFix adds typo tolerance.
     let result: any = await this.productsService.withSpellFix(q, exact, (t) => this.productsService.searchProducts(t ?? '', page, limit, viewerId));
@@ -46,6 +49,9 @@ export class SearchService {
         }
       } catch { /* never let the AI fallback break search */ }
     }
+
+    // Growth Intelligence: count the search (first page only, so paging is not counted twice). Never awaited.
+    if (this.growth && page === 1 && countSearch) void this.growth.logSearch(q, Number(result?.data?.total ?? 0));
 
     if (userId && (q || '').trim()) {
       this.recordSearch(userId, q).catch(() => undefined);

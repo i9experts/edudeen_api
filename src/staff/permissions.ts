@@ -12,6 +12,7 @@ export interface PermissionDef { key: string; label: string; group: string; sens
 export const PERMISSIONS: PermissionDef[] = [
   { key: 'analytics.view', label: 'View analytics & overview', group: 'Insights' },
   { key: 'activity.view', label: 'View the platform activity log', group: 'Insights' },
+  { key: 'growth.manage', label: 'Set growth targets, enter marketing spend, manage the weekly report and alerts', group: 'Insights' },
   { key: 'activity.export', label: 'Download the activity log as CSV', group: 'Exports', sensitive: true },
   { key: 'users.export', label: 'Download buyers & sellers as CSV', group: 'Exports', sensitive: true },
   { key: 'orders.export', label: 'Download orders as CSV', group: 'Exports', sensitive: true },
@@ -178,6 +179,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/seo(\/|$)/i, read: 'seo.view', write: 'seo.manage' },
   { re: /^\/api\/admin\/ai-studio(\/|$)/i, read: 'ai.manage', write: 'ai.manage' },
   { re: /^\/api\/admin\/ar(\/|$)/i, read: 'ar.view', write: 'ar.manage' },
+  { re: /^\/api\/admin\/growth(\/|$)/i, read: 'analytics.view', write: 'growth.manage' },
   { re: /^\/api\/(platform-plans\/admin|admin\/premium)(\/|$)/i, read: 'plans.view', write: 'plans.manage' },
   { re: /^\/api\/checkout\/admin(\/|$)/i, read: 'config.view', write: 'config.manage' },
   { re: /^\/api\/admin\/analytics(\/|$)/i, read: 'analytics.view', write: 'analytics.view' },

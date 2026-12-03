@@ -49,6 +49,7 @@ import { QueueModule } from './queues/queue.module';
 import { HealthModule } from './health/health.module';
 import { ShopifyImportModule } from './shopify-import/shopify-import.module';
 import { ArModule } from './ar/ar.module';
+import { GrowthModule } from './growth/growth.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
@@ -113,6 +114,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     HealthModule,
     ShopifyImportModule,
     ArModule,
+    GrowthModule,
     ActivityLogModule,
     AuthModule,
     categoryModule,
