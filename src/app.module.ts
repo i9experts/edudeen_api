@@ -80,6 +80,7 @@ import { AttributesModule } from './attributes/attributes.module';
 import { StoreDashboardModule } from './store-dashboard/store-dashboard.module';
 import { CouriersModule } from './couriers/couriers.module';
 import { RetentionModule } from './retention/retention.module';
+import { EmailAlertsModule } from './email-alerts/email-alerts.module';
 import { ChildrenModule } from './children/children.module';
 import { PremiumModule } from './premium/premium.module';
 import { StaffModule } from './staff/staff.module';
@@ -181,6 +182,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     StoreDashboardModule,
     CouriersModule,
     RetentionModule,
+    EmailAlertsModule,
     ChildrenModule,
     PremiumModule,
     StaffModule,

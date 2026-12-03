@@ -64,6 +64,8 @@ export const NOTIFICATION_TYPES = {
   // Not in NOTIFICATION_CATEGORY on purpose: these are transactional, so muting "promotions" must not hide them.
   PRODUCT_SCHEDULED: 'product_scheduled',
   PRODUCT_PUBLISHED: 'product_published',
+  // Seller: "N buyers who searched for something like this were e-mailed about your new listing" (src/email-alerts).
+  LISTING_REACH: 'listing_reach',
   LISTING_IN_REVIEW: 'listing_in_review',
   LISTING_FIX_REQUESTED: 'listing_fix_requested',
   STORE_DELETED: 'store_deleted',
@@ -126,6 +128,7 @@ export const NOTIFICATION_CATEGORY: Record<string, 'orders' | 'messages' | 'prom
   [NOTIFICATION_TYPES.CART_REMINDER]: 'promotions',
   [NOTIFICATION_TYPES.WISHLIST_BACK_IN_STOCK]: 'promotions',
   [NOTIFICATION_TYPES.WISHLIST_PRICE_DROP]: 'promotions',
+  [NOTIFICATION_TYPES.LISTING_REACH]: 'promotions',
   [NOTIFICATION_TYPES.REFERRAL_REWARD]: 'loyalty',
   [NOTIFICATION_TYPES.DOWNLOAD_LINK_RESENT]: 'orders',
   [NOTIFICATION_TYPES.PREMIUM_PAYMENT_SUBMITTED]: 'subscriptions',

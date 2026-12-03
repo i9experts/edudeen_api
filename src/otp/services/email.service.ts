@@ -31,11 +31,21 @@ export class EmailService {
   }
 
   /** Generic transactional email — used by any module (e.g. subscription notifications). */
-  async sendMail(to: string, subject: string, html: string): Promise<boolean> {
+  async sendMail(
+    to: string,
+    subject: string,
+    html: string,
+    headers?: Record<string, string>,
+  ): Promise<boolean> {
     try {
       // Shared outbound path (Brevo HTTPS API when BREVO_API_KEY is set,
       // SMTP otherwise) — see common/mailer.util.ts.
-      const id = await sendMailUtil({ to, subject, html });
+      const id = await sendMailUtil({
+        to,
+        subject,
+        html,
+        ...(headers ? { headers } : {}),
+      });
       console.log('✅ Email sent:', id);
       return true;
     } catch (error) {

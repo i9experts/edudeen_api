@@ -20,6 +20,8 @@ export interface OutgoingMail {
   subject: string;
   html: string;
   text?: string;
+  /** Optional extra headers (e.g. List-Unsubscribe for alert mail). Absent for every transactional e-mail. */
+  headers?: Record<string, string>;
 }
 
 let smtpTransport: nodemailer.Transporter | null = null;
@@ -105,6 +107,7 @@ export async function sendMail(mail: OutgoingMail): Promise<string> {
         subject: mail.subject,
         htmlContent: mail.html,
         ...(mail.text ? { textContent: mail.text } : {}),
+        ...(mail.headers ? { headers: mail.headers } : {}),
         ...(configured.replyTo
           ? { replyTo: { email: configured.replyTo } }
           : {}),
@@ -137,6 +140,7 @@ export async function sendMail(mail: OutgoingMail): Promise<string> {
     subject: mail.subject,
     html: mail.html,
     text: mail.text,
+    ...(mail.headers ? { headers: mail.headers } : {}),
     ...(configured.replyTo ? { replyTo: configured.replyTo } : {}),
   });
   return info.messageId;

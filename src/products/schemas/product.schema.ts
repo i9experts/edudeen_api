@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { actingStaffPlugin } from '../../common/acting-staff.context';
+import { attachProductLiveHooks } from '../../email-alerts/product-live.hooks';
 import { Document } from 'mongoose';
 import { SeoMeta, SeoMetaSchema } from 'src/seo/schemas/seo-meta.schema';
 import { AUDIENCES, CURRICULA, PRODUCT_LANGUAGES, type Audience, type ProductLanguage } from 'src/common/edu-filters.const';
@@ -489,6 +490,8 @@ export class Product {
 }
 
 export const ProductSchema = SchemaFactory.createForClass(Product);
+// "Product went live" signal for the search-alert e-mails (email-alerts). Hooks only report ids; they never alter a write.
+attachProductLiveHooks(ProductSchema);
 ProductSchema.plugin(actingStaffPlugin, { createdField: 'createdByStaffId', editedField: 'lastEditedByStaffId', editedAtField: 'lastEditedByStaffAt' });
 ProductSchema.index({ createdByStaffId: 1 }, { partialFilterExpression: { createdByStaffId: { $type: 'string' } } });
 
