@@ -155,3 +155,41 @@ describe('bulkPublish (drafts through the product page\'s own publish)', () => {
     await expect(svc.bulkPublish(SELLER, { ids: Array.from({ length: 26 }, (_, i) => oid(i + 1)) })).rejects.toThrow(/At most 25/);
   });
 });
+
+describe('bulkUnpublish (back to drafts)', () => {
+  it('live, scheduled, in-review and inactive go back to drafts; approval kept; one audit entry', async () => {
+    const products = [product(1), product(2, { status: 'scheduled', scheduledAt: new Date() }), product(3, { status: 'pending_review' }), product(4, { status: 'inactive' })];
+    const { svc, productBulkWrite, log } = build({ products, variants: [] });
+    const r: any = await svc.bulkUnpublish(SELLER, { ids: products.map((p) => String(p._id)) });
+    expect(r.data.unpublished.map((u: any) => u.from)).toEqual(['active', 'scheduled', 'pending_review', 'inactive']);
+    const ops = productBulkWrite.mock.calls[0][0];
+    expect(ops).toHaveLength(4);
+    expect(ops[0].updateOne.update.$set).toEqual({ status: 'draft', scheduledAt: null });
+    expect(ops[1].updateOne.filter.status).toBe('scheduled');
+    expect(JSON.stringify(ops)).not.toContain('approvedAt');
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0].action).toBe('products_bulk_unpublished');
+  });
+  it('skips drafts, plan-paused and Edudeen-removed products with the reason', async () => {
+    const products = [product(1, { status: 'draft' }), product(2, { status: 'inactive', pausedFromStatus: 'active' }), product(3, { status: 'inactive', removedByAdmin: true }), product(4)];
+    const { svc, productBulkWrite } = build({ products, variants: [] });
+    const r: any = await svc.bulkUnpublish(SELLER, { ids: products.map((p) => String(p._id)) });
+    expect(r.data.unpublished.map((u: any) => u.id)).toEqual([oid(4)]);
+    expect(r.data.skipped.map((s: any) => s.id)).toEqual([oid(1), oid(2), oid(3)]);
+    expect(productBulkWrite.mock.calls[0][0]).toHaveLength(1);
+  });
+  it('foreign id = 403 and nothing written', async () => {
+    const products = [product(1), product(2, { sellerId: oid(777) })];
+    const { svc, productBulkWrite, log } = build({ products, variants: [] });
+    await expect(svc.bulkUnpublish(SELLER, { ids: [oid(1), oid(2)] })).rejects.toThrow(ForbiddenException);
+    expect(productBulkWrite).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+  it('nothing to change writes nothing', async () => {
+    const products = [product(1, { status: 'draft' })];
+    const { svc, productBulkWrite } = build({ products, variants: [] });
+    const r: any = await svc.bulkUnpublish(SELLER, { ids: [oid(1)] });
+    expect(r.data.unpublished).toHaveLength(0);
+    expect(productBulkWrite).not.toHaveBeenCalled();
+  });
+});

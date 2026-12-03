@@ -416,6 +416,21 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.bulk.draftIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
   }
 
+  // Bulk unpublish: { ids[<=100] } back to drafts (approval kept). A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-unpublish')
+  async bulkUnpublish(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkUnpublish(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('live-ids')
+  async liveIds(@Req() req: any, @Query('storeId') storeId?: string) {
+    return this.bulk.liveIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
+  }
+
   // Bulk Activate / Deactivate: { ids[<=100], active }. A foreign id = 403 for the whole request.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

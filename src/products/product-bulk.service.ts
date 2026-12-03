@@ -57,6 +57,59 @@ export class ProductBulkService {
     return { success: true, data: { ids: rows.slice(0, MAX_DRAFT_IDS).map((r) => String(r._id)), more: rows.length > MAX_DRAFT_IDS } };
   }
 
+  /** Every live or scheduled product of the seller's store (for "Unpublish all"), newest first. */
+  async liveIds(sellerId: string, storeId: string) {
+    if (!isValidObjectId(storeId)) throw new BadRequestException('storeId is required');
+    const { storeModel, productModel } = this.databaseService.repositories;
+    const store = await storeModel.findOne({ _id: storeId, sellerId, isDelete: false }).select('_id').lean();
+    if (!store) throw new ForbiddenException('This is not your store');
+    const rows: any[] = await productModel.find({ storeId, sellerId, isDelete: false, status: { $in: ['active', 'scheduled'] } })
+      .sort({ createdAt: -1, _id: -1 }).limit(MAX_DRAFT_IDS + 1).select('_id').lean();
+    return { success: true, data: { ids: rows.slice(0, MAX_DRAFT_IDS).map((r) => String(r._id)), more: rows.length > MAX_DRAFT_IDS } };
+  }
+
+  /**
+   * PATCH bulk-unpublish: back to DRAFT (off the shop; the reverse of bulk publish). Live, scheduled, in-review,
+   * needs-changes and deactivated products qualify. Edudeen's earlier approval is kept, so publishing again later goes
+   * live without a new review. Buyers who already bought keep their downloads and courses (those never depend on the
+   * listing being live). Plan-paused and Edudeen-removed listings are skipped with the reason.
+   */
+  async bulkUnpublish(sellerId: string, body: any) {
+    const ids = normaliseIds(body?.ids);
+    const products = await this.loadOwned(sellerId, ids);
+    const { productModel } = this.databaseService.repositories;
+    const unpublished: { id: string; name: string; from: string }[] = [];
+    const skipped: { id: string; name: string; reason: string }[] = [];
+    const ops: any[] = [];
+    const FROM = ['active', 'scheduled', 'pending_review', 'rejected', 'inactive'];
+    for (const p of products) {
+      const id = String(p._id);
+      if (p.status === 'draft') { skipped.push({ id, name: p.name, reason: 'Already a draft.' }); continue; }
+      if (p.pausedFromStatus) { skipped.push({ id, name: p.name, reason: 'Paused because your plan ended. It is already hidden.' }); continue; }
+      if (p.removedByAdmin) { skipped.push({ id, name: p.name, reason: 'Removed by Edudeen, so it cannot be changed here.' }); continue; }
+      if (!FROM.includes(p.status)) { skipped.push({ id, name: p.name, reason: 'This product cannot be unpublished.' }); continue; }
+      // Guarded on the status we read, so a change made meanwhile (e.g. an approval) is not overwritten blindly.
+      ops.push({ updateOne: { filter: { _id: id, sellerId, isDelete: false, status: p.status, pausedFromStatus: null }, update: { $set: { status: 'draft', scheduledAt: null } } } });
+      unpublished.push({ id, name: p.name, from: p.status });
+    }
+    let modified = unpublished.length;
+    if (ops.length) {
+      const res: any = await productModel.bulkWrite(ops, { ordered: false });
+      modified = res?.modifiedCount ?? res?.nModified ?? unpublished.length;
+    }
+    await this.activityLogService.log({
+      storeId: String(products[0].storeId), category: 'products', action: 'products_bulk_unpublished',
+      description: `${unpublished.length} product(s) moved back to drafts in bulk${skipped.length ? `, ${skipped.length} skipped` : ''}`,
+      actorId: sellerId, actorRole: 'seller', targetType: 'product',
+      metadata: { unpublished: unpublished.slice(0, 100), skipped: skipped.slice(0, 100).map((x) => ({ id: x.id, reason: x.reason })) },
+    } as any);
+    return {
+      success: true,
+      message: `${unpublished.length} product${unpublished.length === 1 ? '' : 's'} moved to drafts${skipped.length ? `, ${skipped.length} skipped` : ''}.`,
+      data: { unpublished, skipped, changedMeanwhile: Math.max(0, unpublished.length - modified) },
+    };
+  }
+
   /**
    * PATCH bulk-publish: each DRAFT goes through the very same publish as the product's own page (editProduct with
    * status 'active'): photo, class range, card style, category review, plan and contact-detail checks all apply, and
