@@ -111,3 +111,47 @@ describe('bulkSetPrice', () => {
     expect(variantBulkWrite).not.toHaveBeenCalled();
   });
 });
+
+describe('bulkPublish (drafts through the product page\'s own publish)', () => {
+  function withEdit(products: any[], outcome: (id: string) => string | Error) {
+    const { svc, log } = build({ products, variants: [] });
+    const editProduct = jest.fn(async (_s: string, body: any, opts: any) => {
+      const r = outcome(body.productId);
+      if (r instanceof Error) throw r;
+      expect(body).toEqual({ productId: body.productId, status: 'active' });
+      expect(opts).toEqual({ quiet: true });
+      return { data: { product: { _id: body.productId, status: r } } };
+    });
+    (svc as any).products = { editProduct };
+    return { svc, log, editProduct };
+  }
+
+  it('live, sent for review and "needs changes" are reported per product, in the order chosen; one audit entry', async () => {
+    const products = [product(1, { status: 'draft' }), product(2, { status: 'draft' }), product(3, { status: 'draft' })];
+    const { svc, log, editProduct } = withEdit(products, (id) =>
+      id === oid(1) ? 'active' : id === oid(2) ? 'pending_review' : new BadRequestException('Add at least 1 photo before publishing. You can save it as a draft without one.'));
+    const r: any = await svc.bulkPublish(SELLER, { ids: [oid(1), oid(2), oid(3)] });
+    expect(r.data.live.map((x: any) => x.id)).toEqual([oid(1)]);
+    expect(r.data.review.map((x: any) => x.id)).toEqual([oid(2)]);
+    expect(r.data.failed).toEqual([{ id: oid(3), name: 'P3', reason: 'Add at least 1 photo before publishing. You can save it as a draft without one.' }]);
+    expect(editProduct).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0].action).toBe('products_bulk_published');
+  });
+
+  it('a product that is not a draft is skipped untouched', async () => {
+    const products = [product(1, { status: 'draft' }), product(2, { status: 'active' })];
+    const { svc, editProduct } = withEdit(products, () => 'active');
+    const r: any = await svc.bulkPublish(SELLER, { ids: [oid(1), oid(2)] });
+    expect(r.data.skipped).toEqual([{ id: oid(2), name: 'P2', reason: 'Not a draft any more.' }]);
+    expect(editProduct).toHaveBeenCalledTimes(1);
+  });
+
+  it('another seller\'s product = 403 and nothing published; more than 25 per request refused', async () => {
+    const products = [product(1, { status: 'draft' }), product(2, { status: 'draft', sellerId: oid(777) })];
+    const { svc, editProduct } = withEdit(products, () => 'active');
+    await expect(svc.bulkPublish(SELLER, { ids: [oid(1), oid(2)] })).rejects.toThrow(ForbiddenException);
+    expect(editProduct).not.toHaveBeenCalled();
+    await expect(svc.bulkPublish(SELLER, { ids: Array.from({ length: 26 }, (_, i) => oid(i + 1)) })).rejects.toThrow(/At most 25/);
+  });
+});

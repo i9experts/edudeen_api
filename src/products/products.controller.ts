@@ -401,6 +401,21 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.lifecycle.setVisibility(req.user.userId, productId, body);
   }
 
+  // Bulk publish of drafts: { ids[<=25] }; each runs the product page's own publish checks. A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-publish')
+  async bulkPublish(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkPublish(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('draft-ids')
+  async draftIds(@Req() req: any, @Query('storeId') storeId?: string) {
+    return this.bulk.draftIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
+  }
+
   // Bulk Activate / Deactivate: { ids[<=100], active }. A foreign id = 403 for the whole request.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

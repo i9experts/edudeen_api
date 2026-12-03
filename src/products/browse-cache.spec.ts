@@ -13,7 +13,7 @@ describe('productController browse cache', () => {
     };
   };
   const make = (redis: any, realtime?: any) =>
-    new productController({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, redis, realtime);
+    new productController({} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, redis, realtime);
 
   it('serves the second guest call from Redis (loader runs once)', async () => {
     const redis = makeRedis(); const c: any = make(redis);

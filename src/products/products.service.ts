@@ -2144,7 +2144,8 @@ export class ProductsService {
     };
   }
 
-  async editProduct(sellerId: string, body: any) {
+  /** `opts.quiet`: no per-product publish notification (bulk publish reports once instead of one notification per product). */
+  async editProduct(sellerId: string, body: any, opts: { quiet?: boolean } = {}) {
     const { productModel, productVariantModel, sellerModel } =
       this.databaseService.repositories;
 
@@ -2417,7 +2418,7 @@ export class ProductsService {
     if (updatedProduct && status !== undefined) {
       const nextStatus = (updatedProduct as any).status;
       const dateChanged = String((updatedProduct as any).scheduledAt ?? '') !== String((product as any).scheduledAt ?? '');
-      if (nextStatus !== (product as any).status || (nextStatus === 'scheduled' && dateChanged)) {
+      if (!opts.quiet && (nextStatus !== (product as any).status || (nextStatus === 'scheduled' && dateChanged))) {
         notifyPublishRequest(this.notifications, updatedProduct, status, nextStatus);
       }
     }
