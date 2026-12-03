@@ -48,6 +48,7 @@ import { AdminFinanceModule } from './admin-finance/admin-finance.module';
 import { QueueModule } from './queues/queue.module';
 import { HealthModule } from './health/health.module';
 import { ShopifyImportModule } from './shopify-import/shopify-import.module';
+import { ArModule } from './ar/ar.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
@@ -110,6 +111,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     RealtimeModule,
     HealthModule,
     ShopifyImportModule,
+    ArModule,
     ActivityLogModule,
     AuthModule,
     categoryModule,
