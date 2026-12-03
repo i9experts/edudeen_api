@@ -34,7 +34,7 @@ describe('normaliseBulkOffers', () => {
     expect(() => normaliseBulkOffers({ ...base, productIds: ['nope'] })).toThrow(BadRequestException);
     expect(() => normaliseBulkOffers({ ...base, action: 'delete_all' })).toThrow(BadRequestException);
     expect(() => normaliseBulkOffers({ ...base, action: 'premium_on' })).toThrow(BadRequestException); // percent missing
-    expect(() => normaliseBulkOffers({ ...base, action: 'premium_on', percent: 51 })).toThrow(BadRequestException);
+    expect(() => normaliseBulkOffers({ ...base, action: 'premium_on', percent: 71 })).toThrow(BadRequestException);
     expect(() => normaliseBulkOffers({ ...base, action: 'premium_on', percent: 0 })).toThrow(BadRequestException);
     expect(normaliseBulkOffers({ ...base, action: 'premium_on', percent: 15 }).percent).toBe(15);
     expect(() => normaliseBulkOffers({ ...base, action: 'campaign_add' })).toThrow(BadRequestException); // campaignId missing

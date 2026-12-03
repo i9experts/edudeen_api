@@ -366,7 +366,7 @@ export class Product {
   campaignIds: string[];
 
   // Seller-funded Edudeen Premium price: optional per-product override of Store.premiumDiscount.percent
-  // (1-50). null = follow the store setting. Premium members only; the seller bears this discount.
+  // (1-70). null = follow the store setting. Premium members only; the seller bears this discount.
   @Prop({ type: Number, default: null })
   premiumDiscountPercent: number | null;
 

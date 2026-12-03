@@ -18,22 +18,24 @@ describe('premiumPercentFor', () => {
     expect(premiumPercentFor({}, { premiumDiscount: null })).toBe(0);
   });
   it('ignores out-of-range values', () => {
-    expect(premiumPercentFor({ premiumDiscountPercent: 80 }, { premiumDiscount: { enabled: true, percent: 99 } })).toBe(0);
+    expect(premiumPercentFor({ premiumDiscountPercent: 71 }, { premiumDiscount: { enabled: true, percent: 99 } })).toBe(0);
+    expect(premiumPercentFor({ premiumDiscountPercent: 70 }, null)).toBe(70);
   });
 });
 
 describe('validation', () => {
-  it('product percent: undefined untouched, null clears, 1-50 accepted, else 400', () => {
+  it('product percent: undefined untouched, null clears, 1-70 accepted, else 400', () => {
     expect(cleanPremiumPercent(undefined)).toBeUndefined();
     expect(cleanPremiumPercent(null)).toBeNull();
     expect(cleanPremiumPercent(20)).toBe(20);
-    for (const bad of [0, 51, -3, 'abc', NaN]) expect(() => cleanPremiumPercent(bad)).toThrow(BadRequestException);
+    expect(cleanPremiumPercent(70)).toBe(70);
+    for (const bad of [0, 71, -3, 'abc', NaN]) expect(() => cleanPremiumPercent(bad)).toThrow(BadRequestException);
   });
-  it('store setting: {enabled, percent 1-50}', () => {
+  it('store setting: {enabled, percent 1-70}', () => {
     expect(cleanStorePremiumDiscount({ enabled: true, percent: 15 })).toEqual({ enabled: true, percent: 15 });
     expect(cleanStorePremiumDiscount(null)).toBeNull();
     expect(cleanStorePremiumDiscount(undefined)).toBeUndefined();
-    expect(() => cleanStorePremiumDiscount({ enabled: true, percent: 60 })).toThrow(BadRequestException);
+    expect(() => cleanStorePremiumDiscount({ enabled: true, percent: 71 })).toThrow(BadRequestException);
     expect(() => cleanStorePremiumDiscount('x')).toThrow(BadRequestException);
   });
 });

@@ -3,7 +3,8 @@ import { BadRequestException } from '@nestjs/common';
 
 export const DEFAULT_CHILDREN_LIMIT = 8;
 export const PREMIUM_MIN_PERCENT = 1;
-export const PREMIUM_MAX_PERCENT = 50;
+export const PREMIUM_MAX_PERCENT = 70; // store-wide setting
+export const PREMIUM_PRODUCT_MAX_PERCENT = 70; // per-product override (form, bulk, Excel)
 
 export interface Entitlements {
   isPremium: boolean;
@@ -31,7 +32,7 @@ export function addPeriod(from: Date, interval: 'monthly' | 'yearly'): Date {
 export function premiumPercentFor(product: { premiumDiscountPercent?: number | null; premiumOptOut?: boolean | null } | null | undefined, store: { premiumDiscount?: { enabled?: boolean; percent?: number } | null } | null | undefined): number {
   if (product?.premiumOptOut === true) return 0;
   const own = product?.premiumDiscountPercent;
-  if (typeof own === 'number' && own >= PREMIUM_MIN_PERCENT && own <= PREMIUM_MAX_PERCENT) return own;
+  if (typeof own === 'number' && own >= PREMIUM_MIN_PERCENT && own <= PREMIUM_PRODUCT_MAX_PERCENT) return own;
   const s = store?.premiumDiscount;
   if (s && s.enabled && typeof s.percent === 'number' && s.percent >= PREMIUM_MIN_PERCENT && s.percent <= PREMIUM_MAX_PERCENT) return s.percent;
   return 0;
@@ -47,8 +48,8 @@ export function cleanPremiumPercent(v: unknown): number | null | undefined {
   if (v === undefined) return undefined;
   if (v === null || v === '') return null;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < PREMIUM_MIN_PERCENT || n > PREMIUM_MAX_PERCENT) {
-    throw new BadRequestException(`premiumDiscountPercent must be between ${PREMIUM_MIN_PERCENT} and ${PREMIUM_MAX_PERCENT}`);
+  if (!Number.isFinite(n) || n < PREMIUM_MIN_PERCENT || n > PREMIUM_PRODUCT_MAX_PERCENT) {
+    throw new BadRequestException(`premiumDiscountPercent must be between ${PREMIUM_MIN_PERCENT} and ${PREMIUM_PRODUCT_MAX_PERCENT}`);
   }
   return Math.round(n * 100) / 100;
 }

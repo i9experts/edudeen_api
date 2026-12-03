@@ -25,7 +25,7 @@ const EDIT_MAX_PRODUCTS = 500; // same as the create-many limit
 const EDIT_CONCURRENCY = 6; // products applied in parallel inside one chunk (each product's own steps stay in order)
 const EXPORT_CAP = 2000;
 const EDIT_LABELS: Record<string, string> = {
-  title: 'Title', description: 'Description', price: 'Price', compare: 'Compare-at price', stock: 'Stock', classFrom: 'Class from', classTo: 'Class to',
+  title: 'Title', description: 'Description', price: 'Price', compare: 'Compare-at price', premium: 'Premium discount %', stock: 'Stock', classFrom: 'Class from', classTo: 'Class to',
   ageMin: 'Age from', ageMax: 'Age to', language: 'Language', tags: 'Tags', series: 'Series', seriesOrder: 'Position in series', author: 'Author', publisher: 'Publisher', status: 'Status',
   category: 'Category', board: 'Exam board', photos: 'Photos', descPictures: 'Description pictures', samplePages: 'Look-inside pages', cardStyle: 'Card style',
   edition: 'Edition', pages: 'Pages', binding: 'Binding', parcelType: 'Parcel type', dispatchDays: 'Dispatch days', weight: 'Weight',
@@ -143,6 +143,7 @@ export class ProductSheetService {
           : null,
         classFrom: d.classFrom ?? null, classTo: d.classTo ?? null, ageMin: d.ageMin ?? null, ageMax: d.ageMax ?? null, language: d.language ?? null,
         tags: d.tags ?? [], series: d.series ?? null, seriesOrder: d.seriesOrder ?? null, author: d.author ?? null, publisher: d.publisher ?? null,
+        premiumPercent: typeof d.premiumDiscountPercent === 'number' ? d.premiumDiscountPercent : null,
         categoryPath: pathOf(d), curricula: d.curricula ?? [], images: d.images ?? [], descriptionImages: d.descriptionImages ?? [], samplePages: d.samplePages ?? [],
         coverStyle: d.coverStyle ?? null, edition: d.edition ?? null, pages: d.pages ?? null, binding: d.binding ?? null,
         parcelType: d.parcelType ?? null, dispatchDays: d.dispatchDaysOverride ?? null,
@@ -303,10 +304,18 @@ export class ProductSheetService {
         else if (!live) fail(`A product that is "${statusLabel(info.status)}" cannot be switched here. Use the Edit product page.`);
         else { p.activate = sub.status === 'Active'; note('status'); }
       }
-      if (p.price && !p.errors.length) {
-        try { await assertPremiumGap(this.premium, store, doc.premiumDiscountPercent, [{ price: p.price.price, compareAtPrice: p.price.compareAt }], doc.premiumOptOut === true); }
-        catch (e: any) { fail(errText(e)); }
-      }
+      // Premium % of the product (own value). undefined = the cell was not changed.
+      let nextPremium: number | null | undefined;
+      if ('premium' in sub) guard(() => {
+        if (sub.premium === '') nextPremium = null;
+        else {
+          if (!/^\d+(\.\d{1,2})?$/.test(sub.premium)) throw new BadRequestException('Premium discount % must be a plain number such as 25 or 17.5');
+          const n = Number(sub.premium);
+          if (n < 1 || n > 70) throw new BadRequestException('Premium discount % must be from 1 to 70');
+          nextPremium = n;
+        }
+        p.edit.premiumDiscountPercent = nextPremium; note('premium');
+      });
 
       // ── Digital download settings ──
       if (DIGITAL_KEYS.some((k) => k in sub)) {
@@ -339,8 +348,16 @@ export class ProductSheetService {
 
       // ── Variants (physical): one row per variant, same Product ID; an empty Variant ID row = a NEW variant ──
       if (info.type === 'physical' && (info.variants?.length ?? 0) > 0 && 'variantId' in r.cells) this.planVariants({ p, group, info, multi, store, fail, guard });
-      if (p.variantChecks?.length && !p.errors.length) {
-        try { await assertPremiumGap(this.premium, store, doc.premiumDiscountPercent, p.variantChecks, doc.premiumOptOut === true); } catch (e: any) { fail(errText(e)); }
+      // Normal sale vs Premium: the sale must stay at least the minimum gap below Premium (new price and/or new Premium %).
+      if (!p.errors.length) {
+        const prices = p.price ? [{ price: p.price.price, compareAtPrice: p.price.compareAt }]
+          : p.variantChecks?.length ? p.variantChecks
+            : nextPremium !== undefined
+              ? (info.variants?.length ? info.variants.map((v) => ({ price: v.price, compareAtPrice: v.compareAt })) : info.price != null ? [{ price: info.price, compareAtPrice: info.compareAt }] : [])
+              : [];
+        if (prices.length) {
+          try { await assertPremiumGap(this.premium, store, nextPremium !== undefined ? nextPremium : doc.premiumDiscountPercent, prices, doc.premiumOptOut === true && nextPremium === undefined); } catch (e: any) { fail(errText(e)); }
+        }
       }
       planned.push(p);
     }

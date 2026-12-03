@@ -213,6 +213,28 @@ describe('product sheet', () => {
     expect(editCellValues(empty).photo1).toBe('');
   });
 
+  it('Premium discount % column: create parses 1-70, edit file round-trips it', async () => {
+    const ok = await filled('digital', (ws, col, r) => {
+      ws.getCell(r, col('title')).value = 'Class 5 Maths Worksheets Pack'; ws.getCell(r, col('description')).value = 'Twenty printable worksheets for class five maths.';
+      ws.getCell(r, col('price')).value = 500; ws.getCell(r, col('category')).value = 'Mathematics > Algebra'; ws.getCell(r, col('fileName')).value = 'm.pdf';
+      ws.getCell(r, col('premium')).value = 70;
+      ws.getCell(r + 1, col('title')).value = 'Class 6 Maths Worksheets Pack'; ws.getCell(r + 1, col('description')).value = 'Twenty printable worksheets for class six maths.';
+      ws.getCell(r + 1, col('price')).value = 500; ws.getCell(r + 1, col('category')).value = 'Mathematics > Algebra'; ws.getCell(r + 1, col('fileName')).value = 'm6.pdf';
+      ws.getCell(r + 1, col('premium')).value = 71;
+    });
+    const { rows } = parseCreateRows(await readSheet(ok, createColumns('digital')), 'digital', cats);
+    expect(rows[0].errors).toEqual([]);
+    expect(rows[0].row.premiumPct).toBe('70');
+    expect(rows[1].errors.join(' ')).toContain('Premium discount % must be from 1 to 70');
+
+    const p: EditProductInfo = { id: '65f1f1f1f1f1f1f1f1f1f1f4', type: 'physical', name: 'Wooden abacus', description: 'A counting frame for kids.', status: 'active', price: 1500, compareAt: 1800, stock: 20, priceEditable: true, stockEditable: true, classFrom: null, classTo: null, ageMin: null, ageMax: null, language: null, tags: [], series: null, seriesOrder: null, author: null, publisher: null, premiumPercent: 25 };
+    expect(editColumns('mixed').map((c) => c.key)).toContain('premium');
+    const { rows: er } = await parseEditRows(await buildEditWorkbook([p], 'PKR'));
+    expect(editCellValues(p).premium).toBe('25');
+    expect(normEditCell('premium', er[0].cells.premium ?? '')).toBe('25');
+    expect(editCellValues({ ...p, premiumPercent: null }).premium).toBe('');
+  });
+
   it('edit file: variants get their own rows and digital download settings round-trip', async () => {
     const mk = (id: string, price: number, size: string, extra: Partial<EditVariantInfo> = {}): EditVariantInfo => ({ id, price, compareAt: null, stock: 5, unlimited: false, weight: '0.5 kg', options: [{ name: 'Size', value: size }], image: null, ...extra });
     const phys: EditProductInfo = { id: '65f1f1f1f1f1f1f1f1f1f1f4', type: 'physical', name: 'Wooden abacus', description: 'A counting frame for kids.', status: 'active', price: 100, compareAt: null, stock: 5, priceEditable: true, stockEditable: true, classFrom: null, classTo: null, ageMin: null, ageMax: null, language: null, tags: [], series: null, seriesOrder: null, author: null, publisher: null, weightEditable: true, weight: '0.5 kg', variants: [mk('aaaaaaaaaaaaaaaaaaaaaaa1', 100, 'A4'), mk('aaaaaaaaaaaaaaaaaaaaaaa2', 150, 'A5', { image: 'https://x.com/v.jpg' })] };

@@ -28,7 +28,7 @@ export function normaliseBulkOffers(body: any): BulkOffersInput {
   const out: BulkOffersInput = { storeId, productIds: [...new Set(raw as string[])], action };
   if (action === 'premium_on') {
     const pct = cleanPremiumPercent(body?.percent);
-    if (typeof pct !== 'number') throw new BadRequestException('percent is required (1-50) to add products to the Premium offer');
+    if (typeof pct !== 'number') throw new BadRequestException('percent is required (1-70) to add products to the Premium offer');
     out.percent = pct;
   }
   if (action === 'campaign_add' || action === 'campaign_remove') {

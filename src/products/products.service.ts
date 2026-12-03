@@ -2219,7 +2219,7 @@ export class ProductsService {
       productUpdate.isListedOnEdudeen = isListedOnEdudeen;
     if (body.campaignIds !== undefined)
       productUpdate.campaignIds = await this.marketingService.resolveProductCampaignIds(product.storeId, body.campaignIds);
-    Object.assign(productUpdate, premiumFieldsFromBody(body)); // seller-funded Premium member price override (1-50 or null) + opt-out
+    Object.assign(productUpdate, premiumFieldsFromBody(body)); // seller-funded Premium member price override (1-70 or null) + opt-out
     // Owner rule R3: platform sale XOR Premium offer (checked only when this request touches one of them).
     if (body.campaignIds !== undefined || body.premiumDiscountPercent !== undefined || body.premiumOptOut !== undefined) {
       const offerStore = await this.databaseService.repositories.storeModel.findById(product.storeId).select('premiumDiscount').lean();

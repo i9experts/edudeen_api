@@ -675,7 +675,7 @@ export class Store {
   @Prop({ type: Boolean, default: true })
   codEnabled: boolean;
 
-  // Seller-funded "Edudeen Premium" member price. enabled + percent (1-50) apply to every product that has no
+  // Seller-funded "Edudeen Premium" member price. enabled + percent (1-70) apply to every product that has no
   // own Product.premiumDiscountPercent. The seller chooses this; the platform never discounts on their behalf.
   @Prop({ type: Object, default: null })
   premiumDiscount: { enabled: boolean; percent: number } | null;

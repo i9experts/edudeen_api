@@ -744,7 +744,7 @@ export class StoreService {
     if (contactPhone !== undefined) updateData.contactPhone = cleaned.contactPhone;
     if (sellerType !== undefined) updateData.sellerType = sellerType;
     if (codEnabled !== undefined) updateData.codEnabled = !!codEnabled;
-    // Seller-funded Edudeen Premium member price { enabled, percent 1-50 }; null clears it.
+    // Seller-funded Edudeen Premium member price { enabled, percent 1-70 }; null clears it.
     {
       const pd = cleanStorePremiumDiscount(body.premiumDiscount);
       if (pd !== undefined) updateData.premiumDiscount = pd;

@@ -68,6 +68,7 @@ export const CREATE_COLS: SheetCol[] = [
   c('description', 'Description', 'both', 'long', 50, 'At least 20 characters. Do not write phone numbers, WhatsApp or e-mail here (the product is held for review).', ['A sturdy wooden counting frame that helps children learn numbers and simple sums.', 'Twenty printable worksheets covering the class 5 science syllabus with an answer key.'], { required: ['physical', 'digital'] }),
   c('price', 'Price', 'both', 'money', 12, 'Number only, in your store currency. No Rs, no commas. Write 0 only if the product is free (and Free = Yes for downloads).', ['1500', '500'], { required: ['physical', 'digital'] }),
   c('compare', 'Compare-at price', 'both', 'money', 16, 'Optional. The old price shown crossed out. Must be MORE than the price.', ['1800', '']),
+  c('premium', 'Premium discount %', 'both', 'money', 14, 'Optional. Discount in % (1 to 70) for Edudeen Premium members. If this product also has a sale (Compare-at price), Premium must be at least your sale % + 5 (the minimum gap set by Edudeen). Example: sale 20% -> Premium 25% or more. Empty = your store setting.', ['', '']),
   c('category', 'Category', 'both', 'list', 34, 'Pick from the drop-down (Main > Sub). The list is on the Lists sheet.', ['', ''], { required: ['physical', 'digital'], list: 'category' }),
   c('stock', 'Stock', 'physical', 'int', 10, 'Whole number of items you have (0 to 100000). Leave empty only if Unlimited stock = Yes.', ['20', ''], { required: ['physical'] }),
   c('unlimited', 'Unlimited stock', 'physical', 'yesno', 14, 'Yes = never runs out (print on demand). Default No.', ['No', ''], { list: 'yesno' }),
@@ -123,6 +124,7 @@ export const EDIT_COLS: SheetCol[] = [
   c('category', 'Category', 'both', 'list', 34, 'Pick from the drop-down (Main > Sub). An empty cell keeps the current category.', ['', ''], { list: 'category' }),
   c('price', 'Price', 'both', 'money', 12, 'Number only. Products with several options or courses cannot be changed here.', ['', '']),
   c('compare', 'Compare-at price', 'both', 'money', 16, 'Old price shown crossed out. Must be more than price. Empty removes it.', ['', '']),
+  c('premium', 'Premium discount %', 'both', 'money', 14, 'Discount in % (1 to 70) for Edudeen Premium members. If this product has a sale (Compare-at price), Premium must be at least your sale % + 5 (minimum gap set by Edudeen). Empty removes the product-level value (your store setting applies).', ['', '']),
   c('stock', 'Stock', 'physical', 'int', 10, 'Physical products with one option only. Whole number 0-100000.', ['', '']),
   c('weight', 'Weight', 'physical', 'text', 11, 'Weight of THIS variant (or the product). Example: 0.6 kg or 600 g (max 50 kg).', ['', '']),
   c('variantId', 'Variant ID', 'physical', 'id', 26, 'DO NOT CHANGE. Tells Edudeen which variant the row is. Leave EMPTY to add a NEW variant: put the row directly under its product, copy the Product ID into column B, then fill the variant name, value, price and stock.', ['', '']),
@@ -167,7 +169,7 @@ export const EDIT_COLS: SheetCol[] = [
   c('status', 'Status', 'both', 'list', 14, 'Change Active <-> Inactive. Draft / In review products cannot be changed here.', ['', ''], { list: 'status' }),
 ];
 
-const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
+const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'premium', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
   'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
   'author', 'publisher', 'edition', 'pages', 'binding', 'series', 'seriesOrder', 'parcelType', 'dispatchDays',
   'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'listed'];
@@ -275,6 +277,7 @@ function validationFor(col: SheetCol, ref: Map<string, string>): ExcelJS.DataVal
         ? ({ ...base, type: 'list', formulae: [ref.get('board')!], errorStyle: 'warning', errorTitle: 'Exam board', error: 'This is not in the list. Press Yes only if you typed several boards separated by |.' } as any)
         : ({ ...base, type: 'list', formulae: [ref.get(col.list ?? 'yesno')!], errorTitle: col.header, error: `Choose a value from the drop-down list for "${col.header}".` } as any);
     case 'money':
+      if (col.key === 'premium') return { ...base, type: 'decimal', operator: 'between', formulae: [1, 70], errorTitle: col.header, error: 'Premium discount must be a number from 1 to 70 (no % sign).' } as any;
       return { ...base, type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], errorTitle: col.header, error: `${col.header} must be a plain number (no Rs, no commas), 0 or more.` } as any;
     case 'int':
       if (col.key === 'pages') return { ...base, type: 'whole', operator: 'greaterThanOrEqual', formulae: [1], errorTitle: col.header, error: `${col.header} must be a whole number, 1 or more.` } as any;
@@ -332,7 +335,7 @@ export const PLACEHOLDERS: Record<string, { physical: string; digital: string }>
 const placeholderOf = (key: string, type: SheetType) => PLACEHOLDERS[key]?.[type] ?? '';
 
 const GROUP_OF: Record<string, string> = {
-  title: 'PRODUCT', description: 'PRODUCT', category: 'PRODUCT', price: 'PRICE', compare: 'PRICE', free: 'PRICE',
+  title: 'PRODUCT', description: 'PRODUCT', category: 'PRODUCT', price: 'PRICE', compare: 'PRICE', premium: 'PRICE', free: 'PRICE',
   stock: 'STOCK & WEIGHT', unlimited: 'STOCK & WEIGHT', weight: 'STOCK & WEIGHT', weightUnit: 'STOCK & WEIGHT', fileName: 'PRODUCT FILE',
   classFrom: 'WHO IT IS FOR', classTo: 'WHO IT IS FOR', language: 'WHO IT IS FOR', photo1: 'PHOTOS', photo2: 'PHOTOS', photo3: 'PHOTOS', publish: 'PUBLISH',
   opt1n: 'VARIANTS (SIZE, COLOUR...)', opt1v: 'VARIANTS (SIZE, COLOUR...)', opt2n: 'VARIANTS (SIZE, COLOUR...)', opt2v: 'VARIANTS (SIZE, COLOUR...)', opt3n: 'VARIANTS (SIZE, COLOUR...)', opt3v: 'VARIANTS (SIZE, COLOUR...)', variantPhoto: 'VARIANTS (SIZE, COLOUR...)',
@@ -431,7 +434,7 @@ const MISTAKES = [
   'Two variants with the same option values, or different option names on different rows of the same product.',
   'Digital: File name does not match the PDF you drop (spelling, extension).',
 ];
-const NOT_IN_TEMPLATE = 'Not in this template (add later on the product, or use the bulk offers bar): Premium member discount and platform sales, product video, extra download files, classroom / school licence prices, category-specific details, free sample file.';
+const NOT_IN_TEMPLATE = 'Not in this template (add later on the product, or use the bulk offers bar): platform sales, product video, extra download files, classroom / school licence prices, category-specific details, free sample file.';
 
 function instructionSheet(wb: ExcelJS.Workbook, o: { heading: string; currency?: string | null; cols: SheetCol[]; type: SheetType | null; variantsExample: boolean; steps?: [string, string][] }) {
   const ins = wb.addWorksheet('How to fill', { properties: { tabColor: { argb: NAVY } }, views: [{ showGridLines: false }] });
@@ -688,6 +691,8 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
     out.title = text('title'); out.description = text('description');
     if (!out.title) errors.push('Title is missing. If this row is a variant it must be directly under its product row (no empty row in between); otherwise add a title or clear the row.');
     out.price = num('price', 'Price'); out.compareAt = num('compare', 'Compare-at price');
+    out.premiumPct = num('premium', 'Premium discount %');
+    if (out.premiumPct && (Number(out.premiumPct) < 1 || Number(out.premiumPct) > 70)) { errors.push('Premium discount % must be from 1 to 70'); out.premiumPct = ''; }
     const cat = resolveCategory(cell('category'), cats);
     if ('error' in cat) errors.push(cat.error); else { out.categoryId = cat.rootId; out.subCategoryId = cat.subId ?? ''; }
     const cf = classValue(cell('classFrom')); const ct = classValue(cell('classTo'));
@@ -789,6 +794,7 @@ export interface EditProductInfo {
   classFrom: string | null; classTo: string | null; ageMin: number | null; ageMax: number | null; language: string | null;
   tags: string[]; series: string | null; seriesOrder: number | null; author: string | null; publisher: string | null;
   /** Added so the edit file has every field of the Add form (all optional: older callers/specs may omit them). */
+  premiumPercent?: number | null;
   categoryPath?: string; curricula?: string[]; images?: string[]; descriptionImages?: string[]; samplePages?: string[];
   coverStyle?: string | null; edition?: string | null; pages?: number | null; binding?: string | null;
   parcelType?: string | null; dispatchDays?: number | null; weight?: string | null; weightEditable?: boolean;
@@ -836,7 +842,7 @@ export function editCellValues(p: EditProductInfo): Record<string, string> {
     classFrom: classLabelOf(p.classFrom), classTo: classLabelOf(p.classTo), ageMin: n(p.ageMin), ageMax: n(p.ageMax),
     language: langLabelOf(p.language), tags: (p.tags ?? []).join('|'), series: p.series ?? '', seriesOrder: n(p.seriesOrder),
     author: p.author ?? '', publisher: p.publisher ?? '', status: statusLabel(p.status),
-    category: p.categoryPath ?? '', weight: p.weightEditable ? (p.weight ?? '') : '',
+    premium: n(p.premiumPercent), category: p.categoryPath ?? '', weight: p.weightEditable ? (p.weight ?? '') : '',
     board: (p.curricula ?? []).map(boardLabelOf).join('|'),
     ...photoCells(p.images),
     descPictures: (p.descriptionImages ?? []).join('|'), samplePages: (p.samplePages ?? []).join('|'),
@@ -870,6 +876,7 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
       if ((x.key === 'price' || x.key === 'compare') && !p.priceEditable) cell.fill = grey;
       if (x.key === 'stock' && (v ? v.unlimited : !p.stockEditable)) cell.fill = grey;
       if (x.key === 'weight' && !p.weightEditable) cell.fill = grey;
+      if (x.key === 'premium' && (v ? v !== (p.variants?.[0] ?? null) : false)) cell.fill = grey; // variant rows: Premium belongs to the product row
       if (['parcelType', 'dispatchDays'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
       if (['opt1n', 'opt1v', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'variantPhoto'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
       if (DIGITAL_KEYS.includes(x.key) && !p.digital) cell.fill = grey;
@@ -928,7 +935,7 @@ export async function parseEditRows(buffer: Buffer): Promise<{ rows: EditRowPars
 /** Normalise a submitted cell to the same text editCellValues would produce, so unchanged cells compare equal. */
 export function normEditCell(key: string, v: string): string {
   const t = (v ?? '').trim();
-  if (['price', 'compare'].includes(key)) { const m = moneyText(t); return /^\d+(\.\d+)?$/.test(m) ? String(Number(m)) : m; }
+  if (['price', 'compare', 'premium'].includes(key)) { const m = moneyText(t); return /^\d+(\.\d+)?$/.test(m) ? String(Number(m)) : m; }
   if (['stock', 'ageMin', 'ageMax', 'seriesOrder'].includes(key)) return /^\d+(\.0+)?$/.test(t) ? String(Number(t)) : t;
   if (key === 'tags') return t.split(/[|;]/).map((x) => x.trim()).filter(Boolean).join('|');
   if (['classFrom', 'classTo'].includes(key)) { const c2 = classValue(t); return c2 && c2 !== 'bad' ? classLabelOf(c2) : t; }
