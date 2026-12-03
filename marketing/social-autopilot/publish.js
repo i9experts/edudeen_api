@@ -9,6 +9,7 @@
 //
 // Authentication: the cloud environment's network proxy adds the Page access token for graph.facebook.com,
 // so this script sends a placeholder. Set FB_PAGE_TOKEN to use a token directly instead.
+require('./net');
 const fs = require('fs');
 
 const VERSION = process.env.GRAPH_VERSION || 'v23.0';

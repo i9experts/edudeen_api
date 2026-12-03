@@ -12,20 +12,40 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - Exit code 0 means today's post is already live: stop and report that.
    - Exit code 1 means continue.
    - If it fails with an authentication or permission error, stop. Report the exact error and that nothing was posted. The Page token may have expired.
-3. **Read today's plan.** Use `calendar/<YYYY-MM>.json` for today's date in Asia/Karachi.
-   - If there is no file or no entry, write today's brief yourself using the series rotation below.
-   - Run `node publish.js recent 30` and don't repeat a topic or headline from the last 30 posts.
-4. **Choose one feed post.** Use the day's Instagram/Facebook feed item: 154 Shelves, Jumu'ah, Weekly roundup or Teacher Tuesday.
-   - If the day only has video items (Seller Stories, Launch, Reels), turn the best one into a still post. Use an Ask the Teacher/Ustadh question as a `list` post with 3 practical answers, or the day's Story shelf as a "Today's shelf" `hero` post.
-   - Never publish placeholders such as "[Founding seller name]".
+3. **Choose today's post type.**
+   - Product posts are the default. Use them on about six days out of seven, chosen at random and mixed through the week.
+   - **Friday:** a Jumu'ah quote post (`quote` layout, gold theme).
+   - Seasonal moments can replace a product post, but they should still feature matching products where possible.
+   - Seasonal moments: Ramadan and Eid, back to school, exam season, winter and summer holidays.
+4. **Pick the products.**
+   - Run `node publish.js recent 30 > out/recent.json`, then `node picks.js --exclude out/recent.json > out/pick.json`.
+   - `picks.js` reads the live catalogue (api.edudeen.com). It mostly returns the **latest listings**, and **top products** ranked by real sales, then wishlists and views. It rotates across collections (Quran & Tajweed, Islamic Studies, Arabic, Textbooks, Early Learning and others) and skips products already posted.
+   - It returns one of three modes:
+     - `single`: one featured product.
+     - `collection`: 3–4 new products from one collection, from different sellers where possible.
+     - `top`: top picks.
+   - If the pick repeats yesterday's collection, run it again with `--seed <another number>`.
+   - Use only products that look right: a real cover photo, a sensible title, nothing placeholder-like.
 5. **Design.** Write `out/<date>.json` (spec fields are documented at the top of `render.js`).
+   - `single`: `product` layout, navy theme.
+     - Eyebrow: "New on Edudeen", or "Top pick" if it has sales.
+     - Title: the product name, tidied (fix casing and spacing; don't change the meaning).
+     - Byline: author or publisher.
+     - Store: the seller.
+     - Price: "Rs 1,250" from the API (PKR) when present.
+     - CTA: "Shop now · edudeen.com".
+   - `collection` / `top`: `collection` layout, paper theme.
+     - Eyebrow: "New this week" or "Top picks".
+     - Title: e.g. "Islamic Studies picks" or "New Hadith books".
+     - Items: image, short name, price for each product.
    - Render it with `node render.js out/<date>.json out/<date>.png`.
-   - If the script reports `overflow: true` or exits 3, shorten the text and render again.
-   - Open the PNG and check it: no clipped text, and the text reads well.
+   - If the script reports `overflow: true` or exits 3, shorten the names or the title and render again.
+   - Open the PNG and check it: covers load, no clipped text, and the text reads well.
 6. **Write the caption** to `out/<date>.txt`:
    - English first: a hook line, 2–4 short lines, then a call to action.
    - Then a blank line and a short Urdu version (1–2 lines, natural Urdu, not word-for-word).
-   - Then the link: `https://www.edudeen.com/?utm_source=<facebook_instagram>&utm_medium=social&utm_campaign=<campaign>`. The caption must contain `edudeen.com`.
+   - For product posts: say who each book or product is for and why it's worth having (from its title, author or publisher, and category; never invent contents). Name the seller and the price.
+   - Then the link(s): the product page URL(s) from `pick.json` (`https://www.edudeen.com/product/<slug>`), with `?utm_source=facebook_instagram&utm_medium=social&utm_campaign=daily_post` added. For a collection, list each product with its link. The caption must contain `edudeen.com`. Instagram doesn't make caption links clickable, so also add "Link in bio" or "Search the title on edudeen.com".
    - Then 4–8 hashtags, always including `#Edudeen`.
    - Under 2,000 characters in total.
 7. **Publish** with `node publish.js post out/<date>.png out/<date>.txt`.
@@ -33,7 +53,7 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - Never retry Facebook (that would create a duplicate).
 8. **Report** the post links, the headline and anything that went wrong.
 
-## Series rotation (when no calendar entry exists)
+## Series rotation (for non-product days, or when no products are suitable)
 
 | Day | Series | Layout |
 |---|---|---|
@@ -68,7 +88,7 @@ Edudeen's top-level categories are listed in `src/categories/global-taxonomy.dat
   - Quote only verses with their reference (Surah:Ayah) and well-known authentic hadith with the collection name.
   - No fatwas, no sectarian topics, no images of prophets or companions.
 - **People.** No faces of children. Use no person's name or photo without consent.
-- **Commerce.** No prices, discounts or offers unless they are in the calendar.
+- **Commerce.** Show only prices read from the live API that day. Don't mention discounts or offers unless the API or calendar shows them.
 - **Credentials.** Never put the Page token in files, logs or commits. The environment's network proxy adds it to graph.facebook.com requests.
 
 ## Stopping or pausing
