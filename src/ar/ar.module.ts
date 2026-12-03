@@ -10,6 +10,8 @@ import {
   ArProjectSchema,
   ArScanDaily,
   ArScanDailySchema,
+  ArSettings,
+  ArSettingsSchema,
 } from './ar.schemas';
 import { ArService } from './ar.service';
 import {
@@ -28,6 +30,7 @@ import {
     MongooseModule.forFeature([
       { name: ArProject.name, schema: ArProjectSchema },
       { name: ArScanDaily.name, schema: ArScanDailySchema },
+      { name: ArSettings.name, schema: ArSettingsSchema },
       { name: StaffRole.name, schema: StaffRoleSchema },
     ]),
   ],

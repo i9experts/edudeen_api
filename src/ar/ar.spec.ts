@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import {
-  cleanPlace, deviceFromUserAgent, instalmentsFor, isAllowedAssetUrl, isArCode, newArCode, normaliseItem, normalisePages,
+  DEFAULT_RATE_CARD, cleanPlace, deviceFromUserAgent, instalmentsFor, isAllowedAssetUrl, isArCode, newArCode, normaliseItem, normalisePages, normaliseRateCard,
   normaliseQuote, pagesSignature, payableInstalment, pktDay, roundMoney, statusAfterApproval, statusAfterPayment, stripeUnitAmount,
 } from './ar.util';
 import { permissionForRequest } from '../staff/permissions';
@@ -161,9 +161,14 @@ function makeService(project: any, opts: { plan?: any; sub?: any } = {}) {
   };
   const notify = jest.fn(async () => undefined);
   const entitlements: any = { getActivePlanForStore: jest.fn(async () => (opts.plan ? { plan: opts.plan, subscription: opts.sub ?? { status: 'active' } } : null)) };
-  const svc = new ArService(arModel, scanModel, { find: jest.fn(() => ({ select: () => ({ lean: async () => [] }) })) } as any, db,
+  let settingsDoc: any = null;
+  const settingsModel: any = {
+    findOne: jest.fn(() => ({ lean: async () => settingsDoc })),
+    updateOne: jest.fn(async (_f: any, u: any) => { settingsDoc = { ...(settingsDoc ?? {}), ...u.$set, updatedAt: new Date() }; return { acknowledged: true }; }),
+  };
+  const svc = new ArService(arModel, scanModel, { find: jest.fn(() => ({ select: () => ({ lean: async () => [] }) })) } as any, settingsModel, db,
     { log: jest.fn(async () => true) } as any, { notify } as any, { stripeClient: undefined } as any, entitlements, undefined, undefined);
-  return { svc, doc, arModel, scanModel, notify, entitlements };
+  return { svc, doc, arModel, scanModel, settingsModel, notify, entitlements };
 }
 
 const SELLER = 'seller1';
@@ -261,5 +266,49 @@ describe('AR and store team members', () => {
     expect(memberRequirement('POST', '/api/store/64b000000000000000000001/ar').denied).toMatch(/owner only/);
     expect(memberRequirement('POST', '/api/store/64b000000000000000000001/ar/64b0000000000000000000aa/pay/card').denied).toMatch(/owner only/);
     expect(memberRequirement('PATCH', '/api/store/64b000000000000000000001/arabic-page').denied).toBeUndefined();
+  });
+});
+
+describe('AR rate card and discounts', () => {
+  it('allows a discount line but never a total below zero', () => {
+    const q = normaliseQuote({ currency: 'PKR', lines: [{ label: 'AR page', qty: 10, unitPrice: 5000 }, { label: 'Launch discount', qty: 1, unitPrice: -5000 }] });
+    expect(q.total).toBe(45000);
+    expect(() => normaliseQuote({ currency: 'PKR', lines: [{ label: 'AR page', qty: 1, unitPrice: 1000 }, { label: 'Discount', qty: 1, unitPrice: -2000 }] })).toThrow(/Discounts/);
+  });
+
+  it('normalises the rate card: units, blank prices, rounding, unique ids, defaults', () => {
+    const c = normaliseRateCard({
+      items: [
+        { id: 'page', label: ' AR page ', unit: 'page', pricePKR: '4500.4', priceUSD: 16.999, auto: true },
+        { id: 'page', label: 'Video', unit: 'item', pricePKR: '', priceUSD: null },
+      ],
+      advancePercent: '40', validDays: '',
+    });
+    expect(c.items[0]).toEqual({ id: 'page', label: 'AR page', unit: 'page', pricePKR: 4500, priceUSD: 17, auto: true });
+    expect(c.items[1]).toMatchObject({ id: 'pagex', pricePKR: null, priceUSD: null, auto: false });
+    expect(c).toMatchObject({ advancePercent: 40, validDays: 14, note: '' });
+    expect(() => normaliseRateCard({ items: [{ label: 'x', unit: 'month' }] })).toThrow(/per project/);
+    expect(() => normaliseRateCard({ items: [{ label: '', unit: 'item' }] })).toThrow(/name/);
+    expect(() => normaliseRateCard({ items: [{ label: 'x', unit: 'item', pricePKR: -1 }] })).toThrow(/PKR/);
+    expect(() => normaliseRateCard({ items: [], advancePercent: 100 })).toThrow(/advance/);
+    expect(() => normaliseRateCard({ items: Array.from({ length: 31 }, () => ({ label: 'x', unit: 'item' })) })).toThrow(/At most/);
+  });
+
+  it('serves the starter card until one is saved, then the saved one', async () => {
+    const { svc, settingsModel } = makeService({});
+    const first = await svc.getRateCard();
+    expect(first.data.saved).toBe(false);
+    expect(first.data.items.map((i) => i.id)).toEqual(DEFAULT_RATE_CARD.items.map((i) => i.id));
+    first.data.items[0].label = 'changed';
+    expect(DEFAULT_RATE_CARD.items[0].label).toBe('Setup and design');
+    const saved = await svc.setRateCard('admin1', { items: [{ label: 'AR page', unit: 'page', pricePKR: 5000, auto: true }], advancePercent: 30, validDays: 21 });
+    expect(settingsModel.updateOne).toHaveBeenCalledWith({ key: 'default' }, expect.anything(), { upsert: true });
+    expect(saved.data).toMatchObject({ saved: true, advancePercent: 30, validDays: 21 });
+    expect(saved.data.items).toHaveLength(1);
+  });
+
+  it('rate card is read with ar.view and changed with ar.manage', () => {
+    expect(permissionForRequest('GET', '/api/admin/ar/rate-card')).toBe('ar.view');
+    expect(permissionForRequest('PUT', '/api/admin/ar/rate-card')).toBe('ar.manage');
   });
 });

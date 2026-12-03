@@ -112,3 +112,20 @@ export class ArScanDaily {
 export type ArScanDailyDocument = HydratedDocument<ArScanDaily>;
 export const ArScanDailySchema = SchemaFactory.createForClass(ArScanDaily);
 ArScanDailySchema.index({ projectId: 1, day: 1, event: 1, pageId: 1, city: 1, country: 1, device: 1 }, { unique: true });
+
+/** AR Studio settings (one document, key "default"): the rate card that fills in new quotes. */
+@Schema({ timestamps: true, collection: 'ar_settings' })
+export class ArSettings {
+  @Prop({ type: String, required: true, unique: true }) key: string;
+  @Prop({
+    type: [{ _id: false, id: String, label: String, unit: String, pricePKR: { type: Number, default: null }, priceUSD: { type: Number, default: null }, auto: Boolean }],
+    default: undefined,
+  })
+  items?: { id: string; label: string; unit: string; pricePKR: number | null; priceUSD: number | null; auto: boolean }[];
+  @Prop({ type: Number, default: 50 }) advancePercent: number;
+  @Prop({ type: Number, default: 14 }) validDays: number;
+  @Prop({ type: String, default: '' }) note: string;
+  @Prop({ type: String, default: null }) updatedBy: string | null;
+}
+export type ArSettingsDocument = HydratedDocument<ArSettings>;
+export const ArSettingsSchema = SchemaFactory.createForClass(ArSettings);

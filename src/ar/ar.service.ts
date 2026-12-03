@@ -20,9 +20,9 @@ import { assertRasterImage, looksLikeMarkup, sniffKind } from '../common/file-si
 import { escapeRegex } from '../common/query-safety.util';
 import { StaffRole } from '../staff/staff.schemas';
 import { effectivePermissions } from '../staff/permissions';
-import { ArProject, ArScanDaily } from './ar.schemas';
+import { ArProject, ArScanDaily, ArSettings } from './ar.schemas';
 import {
-  AR_ASSET_EXTENSIONS, AR_ASSET_LIMITS, AR_LANGUAGES, AR_STATUSES, AR_STATUS_LABEL, ArAssetKind, ArStatus,
+  AR_ASSET_EXTENSIONS, AR_ASSET_LIMITS, DEFAULT_RATE_CARD, RateCard, normaliseRateCard, AR_LANGUAGES, AR_STATUSES, AR_STATUS_LABEL, ArAssetKind, ArStatus,
   MAX_BRIEF_ATTACHMENTS, MAX_MESSAGE_LENGTH, cleanPlace, deviceFromUserAgent, instalmentsFor, isAllowedAssetUrl, isArCode,
   newArCode, newPreviewToken, normalisePages, normaliseQuote, pagesSignature, payableInstalment, pktDay, statusAfterApproval,
   statusAfterPayment, stripeUnitAmount,
@@ -43,6 +43,7 @@ export class ArService {
     @InjectModel(ArProject.name) private readonly arModel: Model<ArProject>,
     @InjectModel(ArScanDaily.name) private readonly scanModel: Model<ArScanDaily>,
     @InjectModel(StaffRole.name) private readonly roles: Model<StaffRole>,
+    @InjectModel(ArSettings.name) private readonly settingsModel: Model<ArSettings>,
     private readonly db: DatabaseService,
     private readonly activityLog: ActivityLogService,
     private readonly notifications: NotificationsService,
@@ -605,6 +606,28 @@ export class ArService {
     }
     await p.save();
     return this.adminGet(id);
+  }
+
+  // ── rate card ─────────────────────────────────────────────────────────────
+
+  /** The saved rate card, or the starter one (usual items, no prices) until Edudeen saves its own. */
+  async getRateCard(): Promise<{ success: true; data: RateCard & { saved: boolean; updatedAt: Date | null } }> {
+    const doc: any = await this.settingsModel.findOne({ key: 'default' }).lean();
+    if (!doc?.items) return { success: true, data: { ...DEFAULT_RATE_CARD, items: DEFAULT_RATE_CARD.items.map((i) => ({ ...i })), saved: false, updatedAt: null } };
+    return {
+      success: true,
+      data: { items: doc.items, advancePercent: doc.advancePercent ?? 50, validDays: doc.validDays ?? 14, note: doc.note ?? '', saved: true, updatedAt: doc.updatedAt ?? null },
+    };
+  }
+
+  async setRateCard(adminId: string, body: any) {
+    const card = normaliseRateCard(body);
+    await this.settingsModel.updateOne({ key: 'default' }, { $set: { ...card, updatedBy: adminId } }, { upsert: true });
+    void this.activityLog.log({
+      category: 'ar', action: 'ar_rate_card_updated', description: `AR rate card updated (${card.items.length} items)`,
+      actorId: adminId, actorRole: 'admin', targetType: 'ar_settings',
+    } as any).catch(() => undefined);
+    return this.getRateCard();
   }
 
   async adminQuote(adminId: string, id: string, body: any) {

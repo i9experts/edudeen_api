@@ -76,10 +76,12 @@ export function normaliseQuote(body: any): QuoteInput & { total: number } {
     const unitPrice = num(l?.unitPrice);
     if (!label) throw new BadRequestException(`Line ${i + 1}: add a description`);
     if (!Number.isFinite(qty) || qty <= 0 || qty > 10000) throw new BadRequestException(`Line ${i + 1}: quantity must be between 1 and 10,000`);
-    if (!Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 100_000_000) throw new BadRequestException(`Line ${i + 1}: enter a valid price`);
+    // A negative price is a discount line (e.g. "Launch discount"); the quote total still cannot go below zero.
+    if (!Number.isFinite(unitPrice) || Math.abs(unitPrice) > 100_000_000) throw new BadRequestException(`Line ${i + 1}: enter a valid price`);
     return { label, qty: Math.round(qty * 100) / 100, unitPrice: roundMoney(unitPrice, currency) };
   });
   const total = roundMoney(lines.reduce((s, l) => s + l.qty * l.unitPrice, 0), currency);
+  if (total < 0) throw new BadRequestException('Discounts cannot be more than the rest of the quote');
   const advancePercent = body?.advancePercent === undefined || body?.advancePercent === '' ? 0 : num(body.advancePercent);
   if (!Number.isFinite(advancePercent) || advancePercent < 0 || advancePercent >= 100) {
     throw new BadRequestException('Advance must be 0 (pay in full) or between 1 and 99 percent');
@@ -87,6 +89,60 @@ export function normaliseQuote(body: any): QuoteInput & { total: number } {
   const validDays = body?.validDays === undefined || body?.validDays === '' ? 14 : num(body.validDays);
   if (!Number.isFinite(validDays) || validDays < 1 || validDays > 180) throw new BadRequestException('Quote validity must be 1 to 180 days');
   return { currency, lines, total, advancePercent: Math.round(advancePercent), note: str(body?.note, 2000), validDays: Math.round(validDays) };
+}
+
+// ── rate card ────────────────────────────────────────────────────────────────
+
+/** How a rate-card item is counted on a quote: once per project, once per AR page in the brief, or per piece. */
+export const RATE_UNITS = ['project', 'page', 'item'] as const;
+export type RateUnit = (typeof RATE_UNITS)[number];
+export interface RateCardItem { id: string; label: string; unit: RateUnit; pricePKR: number | null; priceUSD: number | null; auto: boolean }
+export interface RateCard { items: RateCardItem[]; advancePercent: number; validDays: number; note: string }
+export const MAX_RATE_ITEMS = 30;
+
+/** What a new rate card starts with: the usual pieces of an AR job, prices left for Edudeen to fill in. */
+export const DEFAULT_RATE_CARD: RateCard = {
+  items: [
+    { id: 'setup', label: 'Setup and design', unit: 'project', pricePKR: null, priceUSD: null, auto: true },
+    { id: 'page', label: 'AR page', unit: 'page', pricePKR: null, priceUSD: null, auto: true },
+    { id: 'model3d', label: '3D model', unit: 'item', pricePKR: null, priceUSD: null, auto: false },
+    { id: 'video', label: 'Video', unit: 'item', pricePKR: null, priceUSD: null, auto: false },
+    { id: 'audio', label: 'Audio with labels', unit: 'item', pricePKR: null, priceUSD: null, auto: false },
+    { id: 'quiz', label: 'Quiz', unit: 'item', pricePKR: null, priceUSD: null, auto: false },
+    { id: 'rush', label: 'Rush delivery', unit: 'project', pricePKR: null, priceUSD: null, auto: false },
+  ],
+  advancePercent: 50,
+  validDays: 14,
+  note: '',
+};
+
+const optPrice = (v: unknown, currency: ArCurrency, label: string): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = num(v);
+  if (!Number.isFinite(n) || n < 0 || n > 100_000_000) throw new BadRequestException(`${label}: enter a valid ${currency} price or leave it blank`);
+  return roundMoney(n, currency);
+};
+
+/** Checks and normalises the rate card from the admin form. Throws 400 with a readable reason. */
+export function normaliseRateCard(body: any): RateCard {
+  const raw = Array.isArray(body?.items) ? body.items : [];
+  if (raw.length > MAX_RATE_ITEMS) throw new BadRequestException(`At most ${MAX_RATE_ITEMS} items`);
+  const seen = new Set<string>();
+  const items: RateCardItem[] = raw.map((it: any, i: number) => {
+    const label = str(it?.label, 120);
+    if (!label) throw new BadRequestException(`Item ${i + 1}: add a name`);
+    const unit = String(it?.unit ?? '') as RateUnit;
+    if (!RATE_UNITS.includes(unit)) throw new BadRequestException(`${label}: choose per project, per page or per item`);
+    let id = str(it?.id, 40).replace(/[^a-zA-Z0-9_-]/g, '') || `item${i + 1}`;
+    while (seen.has(id)) id = `${id}x`;
+    seen.add(id);
+    return { id, label, unit, pricePKR: optPrice(it?.pricePKR, 'PKR', label), priceUSD: optPrice(it?.priceUSD, 'USD', label), auto: it?.auto === true };
+  });
+  const advancePercent = body?.advancePercent === undefined || body?.advancePercent === '' ? 0 : num(body.advancePercent);
+  if (!Number.isFinite(advancePercent) || advancePercent < 0 || advancePercent >= 100) throw new BadRequestException('Default advance must be 0 to 99 percent');
+  const validDays = body?.validDays === undefined || body?.validDays === '' ? 14 : num(body.validDays);
+  if (!Number.isFinite(validDays) || validDays < 1 || validDays > 180) throw new BadRequestException('Default validity must be 1 to 180 days');
+  return { items, advancePercent: Math.round(advancePercent), validDays: Math.round(validDays), note: str(body?.note, 2000) };
 }
 
 export type InstalmentKey = 'full' | 'advance' | 'balance';

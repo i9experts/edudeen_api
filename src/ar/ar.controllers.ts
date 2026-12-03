@@ -120,6 +120,17 @@ export class ArAdminController {
     return this.ar.adminCreate(req.user.userId, body);
   }
 
+  /** Declared before ':id' so "rate-card" is not read as a project id. */
+  @Get('rate-card')
+  rateCard() {
+    return this.ar.getRateCard();
+  }
+
+  @Put('rate-card')
+  setRateCard(@Req() req: any, @Body() body: any) {
+    return this.ar.setRateCard(req.user.userId, body);
+  }
+
   @Get(':id')
   get(@Param('id', ParseObjectIdPipe) id: string) {
     return this.ar.adminGet(id);
