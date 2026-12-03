@@ -7,24 +7,31 @@
 //   node publish.js posted-today [YYYY-MM-DD]      -> exits 0 and prints the post if today's autopilot post exists, 1 if not
 //   node publish.js post <image.png> <caption.txt> [--facebook-only|--instagram-only]
 //
-// Authentication: the cloud environment's network proxy adds the Page access token for graph.facebook.com,
-// so this script sends a placeholder. Set FB_PAGE_TOKEN to use a token directly instead.
+// Authentication: the cloud environment's network proxy adds the saved token for graph.facebook.com,
+// so this script sends a placeholder header. The saved token may be a Page token or the admin's user token;
+// with a user token, the Edudeen Page's own token is read from me/accounts and used (in memory only, never printed).
+// Set FB_PAGE_TOKEN to use a token directly instead.
 require('./net');
 const fs = require('fs');
 
 const VERSION = process.env.GRAPH_VERSION || 'v23.0';
 const BASE = `https://graph.facebook.com/${VERSION}`;
 const TOKEN = process.env.FB_PAGE_TOKEN || 'placeholder-injected-by-proxy';
+const PAGE_NAME = process.env.FB_PAGE_NAME || 'Edudeen';
 const MARK = 'edudeen.com'; // every autopilot caption contains the site link
 const TZ = 'Asia/Karachi';
+let pageToken = null; // set when the saved token is a user token
 
-async function graph(method, pathAndQuery, body) {
-  const res = await fetch(`${BASE}/${pathAndQuery}`, { method, headers: { Authorization: `Bearer ${TOKEN}` }, body });
+async function graph(method, pathAndQuery, body, { asUser = false } = {}) {
+  let url = `${BASE}/${pathAndQuery}`;
+  if (pageToken && !asUser) url += `${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(pageToken)}`;
+  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${TOKEN}` }, body });
   const text = await res.text();
   let json;
   try { json = JSON.parse(text); } catch { json = { raw: text }; }
   if (!res.ok || json.error) {
-    const msg = json.error ? `${json.error.type || ''} ${json.error.code || ''}: ${json.error.message}` : text.slice(0, 300);
+    let msg = json.error ? `${json.error.type || ''} ${json.error.code || ''}: ${json.error.message}` : text.slice(0, 300);
+    if (pageToken) msg = msg.split(pageToken).join('<redacted>');
     throw new Error(`Graph ${method} ${pathAndQuery.split('?')[0]} failed (${res.status}): ${msg}`);
   }
   return json;
@@ -32,9 +39,25 @@ async function graph(method, pathAndQuery, body) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const todayPk = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
 
+let ident = null;
 async function identity() {
-  const me = await graph('GET', 'me?fields=id,name,instagram_business_account{id,username}');
-  return { pageId: me.id, pageName: me.name, igId: me.instagram_business_account?.id || null, igUser: me.instagram_business_account?.username || null };
+  if (ident) return ident;
+  const me = await graph('GET', 'me?fields=id,name', undefined, { asUser: true });
+  // A Page token answers with the Page itself; a user token lists its Pages under me/accounts.
+  const acc = await graph('GET', 'me/accounts?fields=id,name,access_token&limit=100', undefined, { asUser: true }).catch(() => null);
+  const page = acc?.data?.find((p) => p.name.toLowerCase() === PAGE_NAME.toLowerCase()) || acc?.data?.find((p) => p.name.toLowerCase().includes(PAGE_NAME.toLowerCase()));
+  let pageId = me.id;
+  let pageName = me.name;
+  if (page) {
+    pageToken = page.access_token;
+    pageId = page.id;
+    pageName = page.name;
+  } else if (acc?.data) {
+    throw new Error(`The saved token is a user token, but it has no access to a Page named "${PAGE_NAME}".`);
+  }
+  const pg = await graph('GET', `${pageId}?fields=instagram_business_account{id,username}`);
+  ident = { pageId, pageName, tokenType: page ? 'user (Page token derived)' : 'page', igId: pg.instagram_business_account?.id || null, igUser: pg.instagram_business_account?.username || null };
+  return ident;
 }
 
 async function recent(n = 30) {
@@ -64,7 +87,11 @@ async function post(imagePath, captionPath, mode) {
   out.facebookPhotoId = photo.id;
   out.facebookPostId = photo.post_id || null;
   if (mode === '--facebook-only') return out;
-  if (!id.igId) throw new Error('No Instagram Business account is linked to this Page; posted to Facebook only.');
+  if (!id.igId) {
+    if (mode === '--instagram-only') throw new Error('No Instagram Business account is linked to this Page.');
+    out.instagramSkipped = 'No Instagram Business account is linked to the Page yet; posted to Facebook only.';
+    return out;
+  }
 
   // 2. Instagram needs a public image URL: reuse the Facebook copy of the photo.
   const img = await graph('GET', `${photo.id}?fields=images`);
