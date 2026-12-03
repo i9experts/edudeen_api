@@ -416,6 +416,14 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.bulk.draftIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
   }
 
+  // Bulk delete: { ids[<=100] } (soft delete, same as the single Delete). A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-delete')
+  async bulkDelete(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkDelete(req.user.userId, body);
+  }
+
   // Bulk unpublish: { ids[<=100] } back to drafts (approval kept). A foreign id = 403.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

@@ -111,6 +111,47 @@ export class ProductBulkService {
   }
 
   /**
+   * PATCH bulk-delete: the product page's own Delete for up to 100 products at once (a soft delete: off the shop and
+   * out of the seller's lists; orders, downloads and courses buyers already bought keep working). Products already
+   * deleted (e.g. in another tab, or removed by Edudeen) are skipped, not an error. A foreign id = 403, nothing deleted.
+   * The audit entry keeps each product's name and previous status so support can trace it.
+   */
+  async bulkDelete(sellerId: string, body: any) {
+    const ids = normaliseIds(body?.ids);
+    const { productModel, productVariantModel, sellerModel } = this.databaseService.repositories;
+    const seller = await sellerModel.findOne({ _id: sellerId, status: 'active', isDelete: false }).select('_id').lean();
+    if (!seller) throw new ForbiddenException('Your seller account is not active, so products cannot be deleted.');
+    const rows: any[] = await productModel.find({ _id: { $in: ids } }).select('_id sellerId storeId name status isDelete').lean();
+    const byId = new Map(rows.map((r) => [String(r._id), r]));
+    if (ids.some((id) => !byId.has(id) || String(byId.get(id).sellerId) !== String(sellerId))) {
+      throw new ForbiddenException('One or more products are not in your store. Nothing was deleted.');
+    }
+    const deleted: { id: string; name: string; from: string }[] = [];
+    const skipped: { id: string; name: string; reason: string }[] = [];
+    for (const id of ids) {
+      const p = byId.get(id);
+      if (p.isDelete) skipped.push({ id, name: p.name, reason: 'Already deleted.' });
+      else deleted.push({ id, name: p.name, from: p.status });
+    }
+    if (deleted.length) {
+      const del = deleted.map((d) => d.id);
+      await productModel.updateMany({ _id: { $in: del }, sellerId, isDelete: false }, { $set: { isDelete: true, status: 'inactive' } });
+      await productVariantModel.updateMany({ productId: { $in: del }, isDelete: false }, { $set: { isDelete: true, isDefault: false } });
+      await this.activityLogService.log({
+        storeId: String(byId.get(del[0]).storeId), category: 'products', action: 'products_bulk_deleted',
+        description: `${deleted.length} product(s) deleted in bulk${skipped.length ? `, ${skipped.length} skipped` : ''}`,
+        actorId: sellerId, actorRole: 'seller', targetType: 'product',
+        metadata: { deleted: deleted.slice(0, 100) },
+      } as any);
+    }
+    return {
+      success: true,
+      message: `${deleted.length} product${deleted.length === 1 ? '' : 's'} deleted${skipped.length ? `, ${skipped.length} skipped` : ''}.`,
+      data: { deleted, skipped },
+    };
+  }
+
+  /**
    * PATCH bulk-publish: each DRAFT goes through the very same publish as the product's own page (editProduct with
    * status 'active'): photo, class range, card style, category review, plan and contact-detail checks all apply, and
    * the result is live or "in review" exactly as it would be one by one. A draft that fails a check stays a draft

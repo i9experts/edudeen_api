@@ -5,7 +5,7 @@ const oid = (n: number) => n.toString(16).padStart(24, '0');
 const SELLER = oid(900);
 const STORE = oid(800);
 
-function build(opts: { products: any[]; variants: any[]; premium?: any; planBlock?: boolean }) {
+function build(opts: { products: any[]; variants: any[]; premium?: any; planBlock?: boolean; sellerInactive?: boolean }) {
   const productBulkWrite = jest.fn().mockResolvedValue({ modifiedCount: opts.products.length });
   const variantBulkWrite = jest.fn().mockResolvedValue({});
   const log = jest.fn().mockResolvedValue(true);
@@ -15,6 +15,7 @@ function build(opts: { products: any[]; variants: any[]; premium?: any; planBloc
       productModel: { find: jest.fn((q: any) => lean(opts.products.filter((p) => q._id.$in.includes(String(p._id)) && !p.isDelete))), bulkWrite: productBulkWrite },
       productVariantModel: { find: jest.fn(() => lean(opts.variants)), bulkWrite: variantBulkWrite },
       storeModel: { find: jest.fn(() => lean([{ _id: STORE, baseCurrency: 'PKR', premiumDiscount: null }])) },
+      sellerModel: { findOne: jest.fn(() => ({ select: () => ({ lean: async () => (opts.sellerInactive ? null : { _id: SELLER }) }) })) },
     },
   };
   const entitlements: any = { assertCanCreateProduct: jest.fn(async () => { if (opts.planBlock) throw new Error('Plan ended'); }) };
@@ -191,5 +192,49 @@ describe('bulkUnpublish (back to drafts)', () => {
     const r: any = await svc.bulkUnpublish(SELLER, { ids: [oid(1)] });
     expect(r.data.unpublished).toHaveLength(0);
     expect(productBulkWrite).not.toHaveBeenCalled();
+  });
+});
+
+describe('bulkDelete (soft delete, like the single Delete)', () => {
+  function withDelete(products: any[], sellerInactive = false) {
+    const b = build({ products, variants: [], sellerInactive });
+    const db: any = (b.svc as any).databaseService;
+    const productUpdate = jest.fn().mockResolvedValue({});
+    const variantUpdate = jest.fn().mockResolvedValue({});
+    db.repositories.productModel.find = jest.fn((q: any) => ({ select: () => ({ lean: async () => products.filter((p) => q._id.$in.includes(String(p._id))) }) }));
+    db.repositories.productModel.updateMany = productUpdate;
+    db.repositories.productVariantModel.updateMany = variantUpdate;
+    return { ...b, productUpdate, variantUpdate };
+  }
+  it('deletes products and their variants in one go; one audit entry with names and previous status', async () => {
+    const products = [product(1), product(2, { status: 'draft' })];
+    const { svc, productUpdate, variantUpdate, log } = withDelete(products);
+    const r: any = await svc.bulkDelete(SELLER, { ids: [oid(1), oid(2)] });
+    expect(r.data.deleted.map((d: any) => d.from)).toEqual(['active', 'draft']);
+    expect(productUpdate.mock.calls[0][0]).toEqual({ _id: { $in: [oid(1), oid(2)] }, sellerId: SELLER, isDelete: false });
+    expect(productUpdate.mock.calls[0][1]).toEqual({ $set: { isDelete: true, status: 'inactive' } });
+    expect(variantUpdate.mock.calls[0][1]).toEqual({ $set: { isDelete: true, isDefault: false } });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0].action).toBe('products_bulk_deleted');
+  });
+  it('already-deleted products are skipped, not an error', async () => {
+    const products = [product(1, { isDelete: true }), product(2)];
+    const { svc, productUpdate } = withDelete(products);
+    const r: any = await svc.bulkDelete(SELLER, { ids: [oid(1), oid(2)] });
+    expect(r.data.skipped.map((x: any) => x.id)).toEqual([oid(1)]);
+    expect(productUpdate.mock.calls[0][0]._id.$in).toEqual([oid(2)]);
+  });
+  it('a foreign or unknown id = 403 and nothing deleted', async () => {
+    const products = [product(1), product(2, { sellerId: oid(777) })];
+    const { svc, productUpdate, log } = withDelete(products);
+    await expect(svc.bulkDelete(SELLER, { ids: [oid(1), oid(2)] })).rejects.toThrow(ForbiddenException);
+    await expect(svc.bulkDelete(SELLER, { ids: [oid(1), oid(3)] })).rejects.toThrow(ForbiddenException);
+    expect(productUpdate).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+  it('an inactive seller account cannot delete', async () => {
+    const { svc, productUpdate } = withDelete([product(1)], true);
+    await expect(svc.bulkDelete(SELLER, { ids: [oid(1)] })).rejects.toThrow(ForbiddenException);
+    expect(productUpdate).not.toHaveBeenCalled();
   });
 });
