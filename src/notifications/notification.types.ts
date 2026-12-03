@@ -82,6 +82,8 @@ export const NOTIFICATION_TYPES = {
   DISPATCH_NEW_ORDER: 'dispatch_new_order',
   DISPATCH_ALERT: 'dispatch_alert',
   RIDER_JOB: 'rider_job',
+  // AR Studio: quotes, payments, review and go-live (transactional, never muted).
+  AR_UPDATE: 'ar_update',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];

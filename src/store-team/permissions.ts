@@ -60,6 +60,8 @@ const OWNER_ONLY: { re: RegExp; reason: string; except?: RegExp; writesOnly?: bo
   { re: /^\/api\/store-team\/[0-9a-f]{24}(\/|$)/, reason: 'Team management is for the store owner only.' },
   { re: /^\/api\/orders\/mark-paid(\/|$)/, reason: 'Confirming cash payments is for the store owner only.' },
   { re: /^\/api\/store\/[^/]+\/(custom-domain|white-label)$/, writesOnly: true, reason: 'Domain and branding settings are for the store owner only.' },
+  // AR Studio: requests, quotes and payments commit the owner's money. Members can still look.
+  { re: /^\/api\/store\/[^/]+\/ar(\/|$)/, writesOnly: true, reason: 'AR Studio requests and payments are for the store owner only.' },
 ];
 
 interface Rule { re: RegExp; perm: string }
