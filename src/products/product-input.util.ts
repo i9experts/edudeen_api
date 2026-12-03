@@ -54,7 +54,8 @@ export function cleanShortText(v: unknown, field: string, max: number): string |
 }
 
 export const BOOK_BINDINGS = ['paperback', 'hardcover', 'spiral'] as const;
-export const BOOK_PAGES_MAX = 5000;
+// No practical page limit (only a safe-integer ceiling).
+export const BOOK_PAGES_MAX = Number.MAX_SAFE_INTEGER;
 
 /** ISBN-10 / ISBN-13 checksum. Takes digits (last char of an ISBN-10 may be X). */
 export function isValidIsbn(digits: string): boolean {
@@ -95,7 +96,7 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
     const p = body.pages;
     if (p === null || p === '') out.pages = null;
     else if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= BOOK_PAGES_MAX) out.pages = p;
-    else throw new BadRequestException(`pages must be a whole number from 1 to ${BOOK_PAGES_MAX}`);
+    else throw new BadRequestException('pages must be a whole number, 1 or more');
   }
   const isbn = cleanIsbn(body.isbn);
   if (isbn !== undefined) out.isbn = isbn;

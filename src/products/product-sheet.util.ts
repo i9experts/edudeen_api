@@ -94,7 +94,7 @@ export const CREATE_COLS: SheetCol[] = [
   c('author', 'Author', 'both', 'text', 20, 'Optional (books).', ['', '']),
   c('publisher', 'Publisher', 'both', 'text', 20, 'Optional (books).', ['', '']),
   c('edition', 'Edition', 'both', 'text', 12, 'Optional (books).', ['', '']),
-  c('pages', 'Pages', 'both', 'int', 8, 'Optional. Whole number 1-5000.', ['', '']),
+  c('pages', 'Pages', 'both', 'int', 8, 'Optional. Whole number, 1 or more (no upper limit).', ['', '']),
   c('binding', 'Binding', 'both', 'list', 12, 'Optional.', ['', ''], { list: 'binding' }),
   c('series', 'Series', 'both', 'text', 20, 'Optional. Must match a series from Store settings > Product series.', ['', '']),
   c('seriesOrder', 'Position in series', 'both', 'int', 12, 'Optional. Whole number 1-999.', ['', '']),
@@ -154,7 +154,7 @@ export const EDIT_COLS: SheetCol[] = [
   c('author', 'Author', 'both', 'text', 20, '', ['', '']),
   c('publisher', 'Publisher', 'both', 'text', 20, '', ['', '']),
   c('edition', 'Edition', 'both', 'text', 12, '', ['', '']),
-  c('pages', 'Pages', 'both', 'int', 8, 'Whole number 1-5000.', ['', '']),
+  c('pages', 'Pages', 'both', 'int', 8, 'Whole number, 1 or more (no upper limit).', ['', '']),
   c('binding', 'Binding', 'both', 'list', 12, '', ['', ''], { list: 'binding' }),
   c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['', ''], { list: 'parcel' }),
   c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, '1-7 working days. Empty = your store setting.', ['', '']),
@@ -277,6 +277,7 @@ function validationFor(col: SheetCol, ref: Map<string, string>): ExcelJS.DataVal
     case 'money':
       return { ...base, type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], errorTitle: col.header, error: `${col.header} must be a plain number (no Rs, no commas), 0 or more.` } as any;
     case 'int':
+      if (col.key === 'pages') return { ...base, type: 'whole', operator: 'greaterThanOrEqual', formulae: [1], errorTitle: col.header, error: `${col.header} must be a whole number, 1 or more.` } as any;
       return { ...base, type: 'whole', operator: 'between', formulae: [0, 100000], errorTitle: col.header, error: `${col.header} must be a whole number.` } as any;
     case 'url': case 'urls':
       return { ...base, type: 'custom', formulae: [`ISNUMBER(SEARCH("http",{CELL}))`], errorTitle: col.header, error: 'Paste a full link that starts with https://' } as any;

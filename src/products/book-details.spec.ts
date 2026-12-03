@@ -61,9 +61,10 @@ describe('optional book details (pages / isbn / binding)', () => {
     expect(() => cleanLearningMeta({ isbn: 9780306406157 })).toThrow(BadRequestException);
   });
 
-  it('pages must be a whole number from 1 to 5000', () => {
+  it('pages must be a whole number, 1 or more (no upper limit)', () => {
     expect(cleanLearningMeta({ pages: 5000 }).pages).toBe(5000);
-    for (const bad of [0, -3, 5001, 12.5, '12', NaN]) expect(() => cleanLearningMeta({ pages: bad })).toThrow(BadRequestException);
+    expect(cleanLearningMeta({ pages: 250000 }).pages).toBe(250000);
+    for (const bad of [0, -3, 12.5, '12', NaN]) expect(() => cleanLearningMeta({ pages: bad })).toThrow(BadRequestException);
   });
 
   it('binding must be a known value', () => {
