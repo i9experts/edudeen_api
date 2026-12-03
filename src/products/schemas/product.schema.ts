@@ -226,7 +226,7 @@ export class Product {
   edition: string | null;
 
   // More optional book details. null = not stated. isbn is stored as digits only (10 or 13, checksum-valid).
-  @Prop({ type: Number, min: 1, max: 5000, default: null })
+  @Prop({ type: Number, min: 1, default: null })
   pages: number | null;
 
   @Prop({ type: String, maxlength: 13, default: null })
