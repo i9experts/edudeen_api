@@ -3,7 +3,7 @@
 // Usage: node render.js <spec.json> <out.png>
 //
 // Spec fields (all text is plain; no HTML):
-//   layout:   "hero" | "list" | "quote" | "product" | "collection"
+//   layout:   "highlight" (preferred product post, see layouts/highlight.js) | "hero" | "list" | "quote" | "product" | "collection"
 //   theme:    "navy" | "paper" | "gold"            (default navy)
 //   eyebrow:  small label above the title, e.g. "Shelf 9 of 154"
 //   title:    the main line (keep under ~60 characters)
@@ -78,7 +78,7 @@ if (layout === 'hero') {
   ${spec.source ? `<p class="source">${esc(spec.source)}</p>` : ''}`;
 }
 
-const html = `<!doctype html><html><head><meta charset="utf-8">
+let html = `<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700;800&display=swap">
 <style>
 *{box-sizing:border-box;margin:0}
@@ -123,6 +123,8 @@ ${body}
 <div class="foot"><img src="${img(t.logo)}" alt="Edudeen"><p class="cta">${esc(spec.cta || 'edudeen.com')}</p></div>
 </div></body></html>`;
 
+if (layout === 'highlight') html = require('./layouts/highlight')(spec, { esc, img, iconSvg });
+
 (async () => {
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
   const browser = await chromium.launch(proxy ? { proxy: { server: proxy } } : {});
@@ -131,6 +133,8 @@ ${body}
   await page.evaluate(() => document.fonts.ready);
   // Check that nothing spills past the footer band.
   const overflow = await page.evaluate(() => {
+    const left = document.querySelector('.left');
+    if (left) return left.getBoundingClientRect().bottom > 1030;
     const foot = document.querySelector('.foot').getBoundingClientRect().top;
     return [...document.querySelectorAll('.page > *:not(.foot):not(.deco):not(.deco2)')].some((el) => el.getBoundingClientRect().bottom > foot - 16);
   });
