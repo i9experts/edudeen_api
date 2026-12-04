@@ -38,6 +38,7 @@ import { notifyPublishRequest, pktLabel } from './product-schedule-notify.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { cleanProductVideo } from './product-video.util';
 import { BESTSELLER_MIN_SOLD, isBestsellerBadge, pickSeriesRows } from './bestseller.util';
+import { withWorkKey, assertBookVersionComplete, bookTypeOf, isSameEdition, VERSIONS_MAX_ROWS } from './book-versions.util';
 import { assertSellerStatus, parseScheduledAt, assertStringArray, assertText, cleanDigitalSettings, resolveSellerPublishStatus, sellerSkipsListingReview, cleanLearningMeta, cleanParcelMeta, cleanLicenseTiers, cleanDeliveryFormat } from './product-input.util';
 import { allocateSkus, cleanSku } from './sku.util';
 import { generateProductSlug, nextPreviousSlugs } from 'src/common/slug.util';
@@ -1216,6 +1217,43 @@ export class ProductsService {
     return { success: true, data: { series, products } };
   }
 
+  /**
+   * Other versions of the same book (original / translation / commentary / summary) from ANY store.
+   * Linked by `workKey` only (original title + original author, both required). Read-only; never throws for a missing key.
+   */
+  async getVersions(idOrSlug: string, customerId?: string | null) {
+    const { productModel } = this.databaseService.repositories as any;
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true } };
+    const sel = '_id workKey bookType language translator commentator author isbn';
+    let product: any = await productModel.findOne({ slug: idOrSlug, ...base }).select(sel).lean();
+    if (!product && isValidObjectId(idOrSlug)) product = await productModel.findOne({ _id: idOrSlug, ...base }).select(sel).lean();
+    if (!product) throw new NotFoundException('Product not found');
+    if (!product.workKey) return { success: true, data: { versions: [] as any[] } };
+    const rows: any[] = await productModel
+      .find({ ...base, workKey: product.workKey, isListedOnEdudeen: { $ne: false }, ...RAIL_QUERY_EXCLUDE })
+      .select(sel).sort({ createdAt: 1 }).limit(VERSIONS_MAX_ROWS * 2).lean();
+    // The product being viewed always leads the list (it may be filtered out above only if hidden from rails).
+    const ids = rows.filter((r) => !isSameEdition(product, r)).map((r) => String(r._id));
+    if (!ids.includes(String(product._id))) ids.unshift(String(product._id));
+    if (ids.length < 2) return { success: true, data: { versions: [] as any[] } };
+    const meta = new Map<string, any>([...rows, product].map((r) => [String(r._id), r]));
+    const shaped: any[] = filterRailEligible(await this.getShapedProductsByIds(ids.slice(0, VERSIONS_MAX_ROWS), customerId ?? null));
+    const versions = shaped.map((p) => {
+      const m = meta.get(String(p._id)) ?? {};
+      return {
+        ...this.sanitizeDigitalForPublicView(p),
+        bookType: bookTypeOf(m.bookType),
+        translator: m.translator ?? null,
+        commentator: m.commentator ?? null,
+        bookAuthor: m.author ?? null,
+        bookLanguage: m.language ?? null,
+        isCurrent: String(p._id) === String(product._id),
+      };
+    });
+    if (versions.length < 2) return { success: true, data: { versions: [] as any[] } };
+    return { success: true, data: { versions } };
+  }
+
   /** Real best sellers: ordered by the number of units on paid orders (`purchaseCount`); products nobody has bought are left out. */
   async getBestsellers(limit = 10, customerId?: string | null) {
     const lim = Math.min(24, Math.max(1, Math.floor(limit) || 10));
@@ -1737,6 +1775,7 @@ export class ProductsService {
     assertOfferExclusive(store as any, { ...premiumFieldsFromBody(body), campaignIds });
     const slug = await generateProductSlug(productModel, title);
     const learnMeta = cleanLearningMeta(body);
+    assertBookVersionComplete(learnMeta);
     const dupPrice = (variants.find((v: any) => v.isDefault) ?? variants[0])?.price;
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, typeof dupPrice === 'number' ? dupPrice : Number(dupPrice));
     const quality = this.checkListing({ title, type: 'physical', description, classFrom: learnMeta.classFrom, classTo: learnMeta.classTo, coverStyle: learnMeta.coverStyle, requestedStatus: status, imageCount: cleanImages.length, duplicateOf });
@@ -1908,6 +1947,7 @@ export class ProductsService {
     assertOfferExclusive(store as any, { ...premiumFieldsFromBody(body), campaignIds });
     const slug = await generateProductSlug(productModel, title);
     const learnMeta = cleanLearningMeta(body);
+    assertBookVersionComplete(learnMeta);
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, Number(price));
     const quality = this.checkListing({ title, type: 'digital', description, classFrom: learnMeta.classFrom, classTo: learnMeta.classTo, coverStyle: learnMeta.coverStyle, deliveryFormat: delivery.deliveryFormat ?? 'download', requestedStatus: status, imageCount: cleanImages.length, duplicateOf, hasSample: !!digitalConfig?.sampleFile?.url });
     const requestedStatus = status ? resolveSellerPublishStatus(status, null, paidPlan, catRules.requiresListingReview) : 'draft';
@@ -2248,7 +2288,7 @@ export class ProductsService {
     if (digital !== undefined && product.type === 'digital') {
       productUpdate.digital = await this.buildDigitalConfig(sellerId, digital, product.digital ?? null);
     }
-    Object.assign(productUpdate, cleanLearningMeta(body));
+    { const meta = cleanLearningMeta(body); assertBookVersionComplete(meta, product); Object.assign(productUpdate, withWorkKey(meta, product)); }
     if (product.type === 'physical') Object.assign(productUpdate, cleanParcelMeta(body, false));
     if (product.type === 'digital') {
       Object.assign(productUpdate, cleanDeliveryFormat(body, product as any));

@@ -26,7 +26,7 @@ export class SeoSchemaGeneratorService {
     averageRating?: number;
     ratingCount?: number;
     /** Optional book details; Book fields are added only for the ones that exist. */
-    book?: { author?: string | null; publisher?: string | null; edition?: string | null; pages?: number | null; isbn?: string | null; binding?: string | null; language?: string | null };
+    book?: { author?: string | null; publisher?: string | null; edition?: string | null; pages?: number | null; isbn?: string | null; binding?: string | null; language?: string | null; translator?: string | null; originalTitle?: string | null; originalAuthor?: string | null; bookType?: string | null };
   }): Record<string, any> {
     const schema: Record<string, any> = {
       '@context': 'https://schema.org',
@@ -62,6 +62,13 @@ export class SeoSchemaGeneratorService {
       const bookFields: Record<string, any> = {};
       if (b.author?.trim()) bookFields.author = { '@type': 'Person', name: b.author.trim() };
       if (b.publisher?.trim()) bookFields.publisher = { '@type': 'Organization', name: b.publisher.trim() };
+      if (b.translator?.trim()) bookFields.translator = { '@type': 'Person', name: b.translator.trim() };
+      if (b.originalTitle?.trim() && (b.bookType === 'translation' || b.bookType === 'commentary' || b.bookType === 'summary')) {
+        bookFields.translationOfWork = {
+          '@type': 'Book', name: b.originalTitle.trim(),
+          ...(b.originalAuthor?.trim() ? { author: { '@type': 'Person', name: b.originalAuthor.trim() } } : {}),
+        };
+      }
       if (b.edition?.trim()) bookFields.bookEdition = b.edition.trim();
       if (b.pages) bookFields.numberOfPages = b.pages;
       if (b.isbn) bookFields.isbn = b.isbn;

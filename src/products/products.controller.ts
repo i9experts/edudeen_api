@@ -253,6 +253,13 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.ProductsService.getSeries(id, req.user?.userId ?? null);
   }
 
+  /** Public: other versions (original / translation / sharh / summary) of the same book, from any store (max 8). */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Get('versions/:id')
+  async getVersions(@Req() req: any, @Param('id') id: string) {
+    return this.ProductsService.getVersions(id, req.user?.userId ?? null);
+  }
+
   @UseGuards(OptionalJwtAuthGuard)
   @Get('also-bought/:id')
   async getAlsoBought(@Req() req: any, @Param('id') id: string, @Query('limit') limit?: string) {

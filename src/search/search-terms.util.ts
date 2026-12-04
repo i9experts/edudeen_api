@@ -108,7 +108,8 @@ export function buildAllWordsFilter(term: string): Record<string, any> {
   if (!words.length) return {};
   const clauses = words.map((w) => {
     const rx = buildSearchRegex(w);
-    const or: Record<string, any>[] = [{ name: rx }, { nameUr: rx }, { tags: rx }, { description: rx }, { author: rx }, { publisher: rx }];
+    const or: Record<string, any>[] = [{ name: rx }, { nameUr: rx }, { tags: rx }, { description: rx }, { author: rx }, { publisher: rx },
+      { originalTitle: rx }, { originalAuthor: rx }, { translator: rx }, { commentator: rx }];
     if (LANGUAGE_WORDS[w]) or.push({ language: LANGUAGE_WORDS[w] });
     return { $or: or };
   });

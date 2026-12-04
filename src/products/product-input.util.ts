@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { parseDispatchDays } from '../common/dispatch.util';
 import { cleanClassRange } from './class-levels';
+import { BOOK_TYPES, BOOK_VERSION_LIMITS, withWorkKey, type BookType } from './book-versions.util';
 import { cleanDimensions, ParcelType, PARCEL_TYPES } from '../checkout/shipping-rate.util';
 import { AUDIENCES, PRODUCT_LANGUAGES, type Audience, type ProductLanguage } from '../common/edu-filters.const';
 import { CURRICULA, DELIVERY_FORMATS, DeliveryFormat, DownloadLimit, LicenseType, LICENSE_OPTION_LABEL, LICENSE_OPTION_NAME } from './schemas/product.schema';
@@ -87,6 +88,8 @@ export interface LearningMeta {
   author?: string | null; publisher?: string | null; edition?: string | null;
   pages?: number | null; isbn?: string | null; binding?: (typeof BOOK_BINDINGS)[number] | null;
   series?: string | null; seriesOrder?: number | null;
+  bookType?: BookType | null; originalTitle?: string | null; originalAuthor?: string | null;
+  translator?: string | null; commentator?: string | null; workKey?: string | null;
   imageFit?: 'cover' | 'contain';
 }
 
@@ -107,6 +110,16 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
   }
   for (const k of ['author', 'publisher', 'edition'] as const) {
     const v = cleanShortText(body[k], k, BOOK_DETAIL_LIMITS[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  // Book versions (original / translation / commentary / summary). All optional; the link key is built in withWorkKey().
+  if (body.bookType !== undefined) {
+    if (body.bookType === null || body.bookType === '') out.bookType = null;
+    else if ((BOOK_TYPES as readonly unknown[]).includes(body.bookType)) out.bookType = body.bookType as BookType;
+    else throw new BadRequestException(`bookType must be one of: ${BOOK_TYPES.join(', ')}`);
+  }
+  for (const k of ['originalTitle', 'originalAuthor', 'translator', 'commentator'] as const) {
+    const v = cleanShortText(body[k], k, BOOK_VERSION_LIMITS[k]);
     if (v !== undefined) out[k] = v;
   }
   const series = cleanShortText(body.series, 'series', 80);
@@ -179,7 +192,8 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
     }
     out.imageFit = body.imageFit === 'contain' ? 'contain' : 'cover';
   }
-  return out;
+  // Create: key from this body alone. Edit re-runs withWorkKey() with the stored product (partial bodies).
+  return withWorkKey(out);
 }
 
 /** Extra licenses a digital product can be sold under, each at its own price. */

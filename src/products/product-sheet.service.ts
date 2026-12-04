@@ -28,7 +28,7 @@ const EDIT_LABELS: Record<string, string> = {
   title: 'Title', description: 'Description', price: 'Price', compare: 'Compare-at price', premium: 'Premium discount %', stock: 'Stock', classFrom: 'Class from', classTo: 'Class to',
   ageMin: 'Age from', ageMax: 'Age to', language: 'Language', tags: 'Tags', series: 'Series', seriesOrder: 'Position in series', author: 'Author', publisher: 'Publisher', status: 'Status',
   category: 'Category', board: 'Exam board', photos: 'Photos', descPictures: 'Description pictures', samplePages: 'Look-inside pages', cardStyle: 'Card style',
-  edition: 'Edition', pages: 'Pages', binding: 'Binding', parcelType: 'Parcel type', dispatchDays: 'Dispatch days', weight: 'Weight',
+  edition: 'Edition', pages: 'Pages', binding: 'Binding', bookType: 'Book type', originalTitle: 'Original book title', originalAuthor: 'Original author', translator: 'Translator', commentator: 'Commentator (Sharh by)', parcelType: 'Parcel type', dispatchDays: 'Dispatch days', weight: 'Weight',
   downloadLimit: 'Download limit', linkExpiry: 'Link expiry (days)', thanks: 'Thank-you message', stamping: 'Stamp buyer name on PDF', preview: 'Buyer preview', license: 'Licence',
 };
 const PHOTO_KEYS = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5', 'photo6'];
@@ -146,6 +146,7 @@ export class ProductSheetService {
         premiumPercent: typeof d.premiumDiscountPercent === 'number' ? d.premiumDiscountPercent : null,
         categoryPath: pathOf(d), curricula: d.curricula ?? [], images: d.images ?? [], descriptionImages: d.descriptionImages ?? [], samplePages: d.samplePages ?? [],
         coverStyle: d.coverStyle ?? null, edition: d.edition ?? null, pages: d.pages ?? null, binding: d.binding ?? null,
+        bookType: d.bookType ?? null, originalTitle: d.originalTitle ?? null, originalAuthor: d.originalAuthor ?? null, translator: d.translator ?? null, commentator: d.commentator ?? null,
         parcelType: d.parcelType ?? null, dispatchDays: d.dispatchDaysOverride ?? null,
         weight: phys ? (first?.weight ?? null) : null, weightEditable: phys && !!first,
       };
@@ -257,6 +258,12 @@ export class ProductSheetService {
         note('cardStyle');
       });
       if ('edition' in sub) { p.edit.edition = sub.edition; note('edition'); }
+      for (const k of ['originalTitle', 'originalAuthor', 'translator', 'commentator'] as const) if (k in sub) { p.edit[k] = sub[k]; note(k); }
+      if ('bookType' in sub) guard(() => {
+        if (!sub.bookType) p.edit.bookType = null;
+        else { const v = EDIT_ENUM_VALUE('bookType', sub.bookType); if (!v) throw new BadRequestException('Book type must be Original, Translation, Commentary (Sharh) or Summary'); p.edit.bookType = v; }
+        note('bookType');
+      });
       if ('pages' in sub) guard(() => {
         if (sub.pages && !/^\d+$/.test(sub.pages)) throw new BadRequestException('Pages must be a whole number');
         p.edit.pages = sub.pages ? Number(sub.pages) : null; note('pages');

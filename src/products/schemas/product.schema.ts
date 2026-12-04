@@ -243,6 +243,26 @@ export class Product {
   @Prop({ type: Number, min: 1, max: 999, default: null })
   seriesOrder: number | null;
 
+  // Book versions (all optional; null = not stated = a normal / original listing). `workKey` is derived on save from
+  // originalTitle + originalAuthor (see book-versions.util.ts) and links versions of the same book across sellers.
+  @Prop({ type: String, enum: ['original', 'translation', 'commentary', 'summary'], default: null })
+  bookType: 'original' | 'translation' | 'commentary' | 'summary' | null;
+
+  @Prop({ type: String, maxlength: 150, default: null })
+  originalTitle: string | null;
+
+  @Prop({ type: String, maxlength: 120, default: null })
+  originalAuthor: string | null;
+
+  @Prop({ type: String, maxlength: 120, default: null })
+  translator: string | null;
+
+  @Prop({ type: String, maxlength: 120, default: null })
+  commentator: string | null;
+
+  @Prop({ type: String, maxlength: 300, default: null, index: true })
+  workKey: string | null;
+
   // How the product card is drawn: 'book' (book-cover shape) or 'flat' (plain photo, e.g. toys, stationery).
   // null = legacy listing, shown as a book like before. Required to publish new listings.
   @Prop({ type: String, enum: ['book', 'flat'], default: null })

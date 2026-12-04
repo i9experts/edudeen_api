@@ -4,6 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { CLASS_LEVELS } from './class-levels';
 import { parseWeightKg } from './price-rules.util';
 import { parseCsv } from './product-import.util';
+import { bookVersionProblem } from './book-versions.util';
 import { toCsv } from '../analytics/utils/csv.util';
 
 /**
@@ -17,7 +18,7 @@ export type SheetType = 'physical' | 'digital';
 export const isSheetType = (v: unknown): v is SheetType => v === 'physical' || v === 'digital';
 
 type Kind = 'text' | 'long' | 'money' | 'int' | 'list' | 'yesno' | 'url' | 'urls' | 'date' | 'id' | 'info';
-type ListKey = 'board' | 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
+type ListKey = 'board' | 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'bookType' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
 
 export interface SheetCol {
   key: string;
@@ -46,6 +47,7 @@ export const BOARDS: { value: string; label: string }[] = [
   { value: 'cambridge_o', label: 'Cambridge O Level' }, { value: 'cambridge_a', label: 'Cambridge A Level' }, { value: 'igcse', label: 'IGCSE' },
   { value: 'ib', label: 'IB' }, { value: 'aku_eb', label: 'Aga Khan Board (AKU-EB)' }, { value: 'madrasa', label: 'Madrasa / Wifaq' },
 ];
+const BOOK_TYPE_LIST = [{ value: 'original', label: 'Original' }, { value: 'translation', label: 'Translation' }, { value: 'commentary', label: 'Commentary (Sharh)' }, { value: 'summary', label: 'Summary' }];
 const BINDINGS = [{ value: 'paperback', label: 'Paperback' }, { value: 'hardcover', label: 'Hardcover' }, { value: 'spiral', label: 'Spiral' }];
 const CARD_STYLES = [{ value: 'book', label: 'Book cover' }, { value: 'flat', label: 'Plain photo' }];
 const PARCELS = [{ value: 'standard', label: 'Standard' }, { value: 'document', label: 'Document' }, { value: 'fragile', label: 'Fragile' }, { value: 'bulky', label: 'Bulky' }];
@@ -97,6 +99,11 @@ export const CREATE_COLS: SheetCol[] = [
   c('edition', 'Edition', 'both', 'text', 12, 'Optional (books).', ['', '']),
   c('pages', 'Pages', 'both', 'int', 8, 'Optional. Whole number, 1 or more (no upper limit).', ['', '']),
   c('binding', 'Binding', 'both', 'list', 12, 'Optional.', ['', ''], { list: 'binding' }),
+  c('bookType', 'Book type', 'both', 'list', 16, 'Optional (books). Original, Translation, Commentary (Sharh) or Summary. Empty = a normal listing.', ['', ''], { list: 'bookType' }),
+  c('originalTitle', 'Original book title', 'both', 'text', 24, 'Optional. Title of the ORIGINAL book (also for the original itself). Versions of one book are linked only when BOTH the original title and the original author match.', ['', '']),
+  c('originalAuthor', 'Original author', 'both', 'text', 20, 'Optional. Author of the ORIGINAL book.', ['', '']),
+  c('translator', 'Translator', 'both', 'text', 18, 'Optional. Who translated this version.', ['', '']),
+  c('commentator', 'Commentator (Sharh by)', 'both', 'text', 20, 'Optional. Who wrote the commentary (sharh / tashreeh).', ['', '']),
   c('series', 'Series', 'both', 'text', 20, 'Optional. Must match a series from Store settings > Product series.', ['', '']),
   c('seriesOrder', 'Position in series', 'both', 'int', 12, 'Optional. Whole number 1-999.', ['', '']),
   c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['Standard', ''], { list: 'parcel' }),
@@ -158,6 +165,11 @@ export const EDIT_COLS: SheetCol[] = [
   c('edition', 'Edition', 'both', 'text', 12, '', ['', '']),
   c('pages', 'Pages', 'both', 'int', 8, 'Whole number, 1 or more (no upper limit).', ['', '']),
   c('binding', 'Binding', 'both', 'list', 12, '', ['', ''], { list: 'binding' }),
+  c('bookType', 'Book type', 'both', 'list', 16, 'Original, Translation, Commentary (Sharh) or Summary. Empty clears it.', ['', ''], { list: 'bookType' }),
+  c('originalTitle', 'Original book title', 'both', 'text', 24, 'Title of the ORIGINAL book. Versions link only when BOTH original title and original author match.', ['', '']),
+  c('originalAuthor', 'Original author', 'both', 'text', 20, 'Author of the ORIGINAL book.', ['', '']),
+  c('translator', 'Translator', 'both', 'text', 18, '', ['', '']),
+  c('commentator', 'Commentator (Sharh by)', 'both', 'text', 20, '', ['', '']),
   c('parcelType', 'Parcel type', 'physical', 'list', 13, 'Standard unless fragile, a document or bulky.', ['', ''], { list: 'parcel' }),
   c('dispatchDays', 'Dispatch days', 'physical', 'int', 10, '1-7 working days. Empty = your store setting.', ['', '']),
   c('downloadLimit', 'Download limit', 'digital', 'text', 12, 'Digital downloads: how many times a buyer can download: unlimited, 1, 3 or 5.', ['', '']),
@@ -171,7 +183,7 @@ export const EDIT_COLS: SheetCol[] = [
 
 const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'premium', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
   'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
-  'author', 'publisher', 'edition', 'pages', 'binding', 'series', 'seriesOrder', 'parcelType', 'dispatchDays',
+  'author', 'publisher', 'edition', 'pages', 'binding', 'bookType', 'originalTitle', 'originalAuthor', 'translator', 'commentator', 'series', 'seriesOrder', 'parcelType', 'dispatchDays',
   'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'listed'];
 CREATE_COLS.sort((x, y) => { const i = CREATE_ORDER.indexOf(x.key); const j = CREATE_ORDER.indexOf(y.key); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
 
@@ -221,6 +233,7 @@ function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
     case 'board': return labelsOf(BOARDS);
     case 'yesno': return YES_NO;
     case 'binding': return labelsOf(BINDINGS);
+    case 'bookType': return labelsOf(BOOK_TYPE_LIST);
     case 'cardStyle': return labelsOf(CARD_STYLES);
     case 'parcel': return labelsOf(PARCELS);
     case 'weightUnit': return labelsOf(WEIGHT_UNITS);
@@ -239,7 +252,7 @@ function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[],
   keys.forEach((k, i) => {
     const vals = listValues(k, cats);
     const col = colLetter(i + 1);
-    ws.getCell(`${col}1`).value = { board: 'Exam boards', category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
+    ws.getCell(`${col}1`).value = { board: 'Exam boards', category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', bookType: 'Book type', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
     ws.getCell(`${col}1`).font = { bold: true };
     vals.forEach((v, r) => { ws.getCell(`${col}${r + 2}`).value = v; });
     ws.getColumn(i + 1).width = k === 'category' ? 50 : 20;
@@ -529,7 +542,7 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Edudeen';
   const ws = wb.addWorksheet('Products', { properties: { tabColor: { argb: 'FF2F6AA8' } } });
-  const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'cardStyle', 'parcel', 'weightUnit', 'license'];
+  const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'bookType', 'cardStyle', 'parcel', 'weightUnit', 'license'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
     tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'Variants (size, colour): pick the Variant name from the drop-down, then the next box opens (Variant value, Variant link, then more variants). Each extra variant goes on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
@@ -720,6 +733,12 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
     out.pages = int('pages', 'Pages'); out.isbn = cell('isbn').replace(/[\s-]/g, '');
     if (cell('binding')) { const b = mapLabel(cell('binding'), BINDINGS); if (!b) errors.push('Binding must be Paperback, Hardcover or Spiral'); else out.binding = b; }
     out.series = text('series'); out.seriesOrder = int('seriesOrder', 'Position in series');
+    if (cell('bookType')) { const b = mapLabel(cell('bookType'), BOOK_TYPE_LIST); if (!b) errors.push('Book type must be Original, Translation, Commentary (Sharh) or Summary'); else out.bookType = b; }
+    out.originalTitle = text('originalTitle'); out.originalAuthor = text('originalAuthor'); out.translator = text('translator'); out.commentator = text('commentator');
+    { const bp = bookVersionProblem({ bookType: out.bookType, originalTitle: out.originalTitle, originalAuthor: out.originalAuthor, translator: out.translator, commentator: out.commentator }); if (bp) errors.push(bp); }
+    for (const [k, label, max] of [['originalTitle', 'Original book title', 150], ['originalAuthor', 'Original author', 120], ['translator', 'Translator', 120], ['commentator', 'Commentator', 120]] as const) {
+      if (String(out[k] ?? '').length > max) errors.push(`${label} can be at most ${max} characters`);
+    }
     const pub = yn('publish', 'Publish now', true);
     out.sheetPublish = pub;
     const gl = pktDate(cell('goLive')); if (gl === 'bad') errors.push('Go-live date must look like 2026-12-20 09:00'); else out.scheduledAt = gl ?? '';
@@ -797,6 +816,7 @@ export interface EditProductInfo {
   premiumPercent?: number | null;
   categoryPath?: string; curricula?: string[]; images?: string[]; descriptionImages?: string[]; samplePages?: string[];
   coverStyle?: string | null; edition?: string | null; pages?: number | null; binding?: string | null;
+  bookType?: string | null; originalTitle?: string | null; originalAuthor?: string | null; translator?: string | null; commentator?: string | null;
   parcelType?: string | null; dispatchDays?: number | null; weight?: string | null; weightEditable?: boolean;
   /** Physical products: every live variant, default first. The product row shows the first one. */
   variants?: EditVariantInfo[];
@@ -847,6 +867,7 @@ export function editCellValues(p: EditProductInfo): Record<string, string> {
     ...photoCells(p.images),
     descPictures: (p.descriptionImages ?? []).join('|'), samplePages: (p.samplePages ?? []).join('|'),
     cardStyle: labelIn(CARD_STYLES, p.coverStyle), edition: p.edition ?? '', pages: n(p.pages), binding: labelIn(BINDINGS, p.binding),
+    bookType: labelIn(BOOK_TYPE_LIST, p.bookType), originalTitle: p.originalTitle ?? '', originalAuthor: p.originalAuthor ?? '', translator: p.translator ?? '', commentator: p.commentator ?? '',
     parcelType: p.type === 'physical' ? labelIn(PARCELS, p.parcelType ?? 'standard') : '', dispatchDays: p.type === 'physical' ? n(p.dispatchDays) : '',
   };
 }
@@ -862,7 +883,7 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
     tip: `Change what you need, save, and upload the file again on Bulk upload > Edit your existing products in Excel${currency ? ` (prices in ${currency})` : ''}. Do not change the grey columns (Product ID, Type). Only the cells you change are updated, and you see a preview before anything is saved.`,
     cols, type: null, numbered: 'id', lastRow: last,
   });
-  const ref = addLists(wb, cats, ['category', 'board', 'class', 'language', 'binding', 'cardStyle', 'parcel', 'status', 'yesno', 'license']);
+  const ref = addLists(wb, cats, ['category', 'board', 'class', 'language', 'binding', 'bookType', 'cardStyle', 'parcel', 'status', 'yesno', 'license']);
   const readOnly = new Set(['id', 'type', 'variantId']);
   const grey = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFF2F4F7' } };
   let rowNo = DATA_START;
@@ -945,6 +966,7 @@ export function normEditCell(key: string, v: string): string {
   if (key === 'board') return t.split(/[|;,]/).map((x) => x.trim()).filter(Boolean).map((x) => { const id = mapBoard(x); return id ? boardLabelOf(id) : x; }).join('|');
   if (key === 'cardStyle') { const s = mapLabel(t, CARD_STYLES); return s ? labelIn(CARD_STYLES, s) : t; }
   if (key === 'binding') { const s = mapLabel(t, BINDINGS); return s ? labelIn(BINDINGS, s) : t; }
+  if (key === 'bookType') { const s = mapLabel(t, BOOK_TYPE_LIST); return s ? labelIn(BOOK_TYPE_LIST, s) : t; }
   if (key === 'parcelType') { const s = mapLabel(t, PARCELS); return s ? labelIn(PARCELS, s) : t; }
   if (key === 'weight') { const kg = parseWeightKg(t); return kg === null ? t : `${kg} kg`; }
   if (key === 'descPictures' || key === 'samplePages') return t.split('|').map((x) => x.trim()).filter(Boolean).join('|');
@@ -956,8 +978,8 @@ export function normEditCell(key: string, v: string): string {
   return t;
 }
 /** Label text -> stored value for the edit file's drop-down columns (null = not in the list). */
-export const EDIT_ENUM_VALUE = (key: 'cardStyle' | 'binding' | 'parcelType', label: string): string | null =>
-  mapLabel(label, key === 'cardStyle' ? CARD_STYLES : key === 'binding' ? BINDINGS : PARCELS) ?? null;
+export const EDIT_ENUM_VALUE = (key: 'cardStyle' | 'binding' | 'parcelType' | 'bookType', label: string): string | null =>
+  mapLabel(label, key === 'cardStyle' ? CARD_STYLES : key === 'binding' ? BINDINGS : key === 'bookType' ? BOOK_TYPE_LIST : PARCELS) ?? null;
 export const EDIT_HTTP_URL = httpUrl;
 export const EDIT_LICENSE_VALUE = (label: string): string | null => mapLabel(label, LICENSES) ?? null;
 export const EDIT_YESNO = yesNo;
