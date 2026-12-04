@@ -10,7 +10,7 @@ import { allocateSkus } from './sku.util';
 /** Content fields a copy inherits. Everything else (sales counters, ratings, offers, flags, review/plan markers, slugs) starts fresh. */
 export const DUPLICATE_COPY_FIELDS = [
   'description', 'productType', 'type', 'categoryId', 'subCategoryId', 'educationLevel', 'customLevel', 'normalizedCustomLevel',
-  'curricula', 'ageMin', 'ageMax', 'classFrom', 'classTo', 'language', 'author', 'publisher', 'edition', 'coverStyle', 'parcelType', 'dispatchDaysOverride',
+  'curricula', 'audiences', 'ageMin', 'ageMax', 'classFrom', 'classTo', 'language', 'author', 'publisher', 'edition', 'pages', 'isbn', 'binding', 'coverStyle', 'imageFit', 'parcelType', 'dispatchDaysOverride',
   'packageCm', 'deliveryFormat', 'images', 'tags', 'digital', 'isListedOnEdudeen', 'nameUr', 'descriptionUr',
 ] as const;
 export const VARIANT_COPY_FIELDS = ['price', 'compareAtPrice', 'currency', 'options', 'stock', 'unlimitedStock', 'shippingWeight', 'images', 'isDefault', 'status'] as const;
@@ -24,6 +24,9 @@ export type VisibilityPlan =
 export function planVisibilityChange(p: any, active: boolean, now: Date = new Date()): VisibilityPlan {
   if (!p || p.isDelete) return { ok: false, code: 400, message: 'Product not found' };
   if (p.pausedFromStatus) return { ok: false, code: 409, message: 'Paused - plan ended. Choose a plan in Plan & Billing and this product comes back on its own.' };
+  // Hidden because it ran out of stock: it comes back by itself when stock is added (switching it on by hand would
+  // just be hidden again). Only the stock-hidden marker is checked, so a seller's own inactive product is unaffected.
+  if (active && p.pausedByStockAt) return { ok: false, code: 409, message: 'Hidden - out of stock. Add stock and this product comes back on its own.' };
   if (!active) {
     if (p.status === 'active' || p.status === 'scheduled') return { ok: true, from: p.status, to: 'inactive' };
     return { ok: false, code: 409, message: 'Only a live or scheduled product can be deactivated.' };
@@ -69,7 +72,7 @@ export class ProductLifecycleService {
     const doc: any = { sellerId: src.sellerId, storeId: src.storeId, name, slug, status: 'draft', isTest: false };
     for (const f of DUPLICATE_COPY_FIELDS) if (src[f] !== undefined) doc[f] = src[f];
     // Cloned arrays/objects must not share references with the source document.
-    for (const k of ['images', 'tags', 'curricula', 'digital', 'packageCm']) if (doc[k] != null) doc[k] = JSON.parse(JSON.stringify(doc[k]));
+    for (const k of ['images', 'tags', 'curricula', 'audiences', 'digital', 'packageCm']) if (doc[k] != null) doc[k] = JSON.parse(JSON.stringify(doc[k]));
 
     const created: any = await productModel.create(doc);
     try {

@@ -57,6 +57,8 @@ function world(seeds: Seed[], opts: { ent?: any; storePremium?: any; autoDiscoun
     sellerModel: { find: jest.fn(() => chain([])) },
     shippingZoneModel: { exists: jest.fn().mockResolvedValue(null) },
     addressModel: { findOne: jest.fn(() => chain(null)) },
+    // "already in your library" check: this buyer owns none of these products yet
+    orderModel: { findOne: jest.fn(() => chain(null)) },
     userModel: { findById: jest.fn(() => chain({ currencyPreference: 'USD' })) },
     checkoutModel: { create: jest.fn(async (doc: any) => { const d = { _id: `co${created.length + 1}`, ...doc }; created.push(d); return d; }) },
   };
@@ -84,28 +86,29 @@ const create = (w: ReturnType<typeof world>) => w.svc.createCheckout(w.userId, {
 
 describe('Premium member price in createCheckout (owner rules R1-R4)', () => {
   it('seller 20% only (platform offer off): pays list x 0.8; discount recorded on the line and checkout', async () => {
-    const w = world([{ storeId: 'A', productId: 'pa', price: 100, qty: 2 }], { ent: MEMBER });
+    // Digital items are bought once (quantity is always 1), so one unit: list 100 -> 80.
+    const w = world([{ storeId: 'A', productId: 'pa', price: 100, qty: 1 }], { ent: MEMBER });
     const { data } = await create(w);
     const i = data.checkout.items[0];
     expect(i.price).toBe(80);
-    expect(i.totalPrice).toBe(160);
-    expect(i).toMatchObject({ premiumDiscountUSD: 40, premiumPlatformDiscountUSD: 0, premiumDiscountPercent: 20, premiumSellerPercent: 20, premiumPlatformPercent: 0, originalPrice: 100, premiumFeePercent: 5 });
-    expect(data.checkout.subtotal).toBe(160);
+    expect(i.totalPrice).toBe(80);
+    expect(i).toMatchObject({ premiumDiscountUSD: 20, premiumPlatformDiscountUSD: 0, premiumDiscountPercent: 20, premiumSellerPercent: 20, premiumPlatformPercent: 0, originalPrice: 100, premiumFeePercent: 5 });
+    expect(data.checkout.subtotal).toBe(80);
     expect(data.checkout.isPremiumBuyer).toBe(true);
-    expect(data.checkout.premiumDiscountTotalUSD).toBe(40);
+    expect(data.checkout.premiumDiscountTotalUSD).toBe(20);
     expect(data.checkout.premiumPlatformDiscountTotalUSD).toBe(0);
-    expect(data.summary.premiumDiscountUSD).toBe(40);
+    expect(data.summary.premiumDiscountUSD).toBe(20);
   });
 
   it('seller 15% + platform 5% on a product with a normal 10% sale (price 90, compare-at 100): premium pays 80; normal buyer pays 90', async () => {
-    const seeds = [{ storeId: 'A', productId: 'pa', price: 90, compareAt: 100, qty: 2, productPct: 15 }];
+    const seeds = [{ storeId: 'A', productId: 'pa', price: 90, compareAt: 100, qty: 1, productPct: 15 }];
     const member = (await create(world(seeds, { ent: MEMBER, platformOn: true }))).data;
     const i = member.checkout.items[0];
-    expect(i).toMatchObject({ price: 80, totalPrice: 160, originalPrice: 100, premiumDiscountUSD: 30, premiumPlatformDiscountUSD: 10, premiumDiscountPercent: 20, premiumSellerPercent: 15, premiumPlatformPercent: 5 });
-    expect(member.checkout.premiumPlatformDiscountTotalUSD).toBe(10);
-    expect(member.summary.premiumPlatformDiscountUSD).toBe(10);
+    expect(i).toMatchObject({ price: 80, totalPrice: 80, originalPrice: 100, premiumDiscountUSD: 15, premiumPlatformDiscountUSD: 5, premiumDiscountPercent: 20, premiumSellerPercent: 15, premiumPlatformPercent: 5 });
+    expect(member.checkout.premiumPlatformDiscountTotalUSD).toBe(5);
+    expect(member.summary.premiumPlatformDiscountUSD).toBe(5);
     const off = (await create(world(seeds, { ent: MEMBER, platformOn: false }))).data.checkout.items[0];
-    expect(off).toMatchObject({ price: 85, totalPrice: 170, premiumPlatformDiscountUSD: 0, premiumDiscountPercent: 15 });
+    expect(off).toMatchObject({ price: 85, totalPrice: 85, premiumPlatformDiscountUSD: 0, premiumDiscountPercent: 15 });
     const normal = (await create(world(seeds, { ent: NON_PREMIUM }))).data.checkout.items[0];
     expect(normal.price).toBe(90); // a normal buyer gets exactly the seller's normal sale
     expect(normal.premiumDiscountPercent ?? 0).toBe(0);

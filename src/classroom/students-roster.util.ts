@@ -4,7 +4,7 @@ import { isValidObjectId } from 'mongoose';
 import { clampInt, searchTerm } from '../common/query-safety.util';
 import { maskEmail } from '../store/store-customers.util';
 
-export const ROSTER_MAX_LIMIT = 50;
+export const ROSTER_MAX_LIMIT = 100;
 export const ROSTER_DEFAULT_LIMIT = 25;
 export const ROSTER_EXPORT_CAP = 5000;
 /** Safety cap on (buyer, product) groups read into memory for sorting/filtering by progress. */

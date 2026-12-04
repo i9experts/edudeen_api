@@ -1,4 +1,5 @@
 import { CURRICULA } from './schemas/product.schema';
+import { isAudience } from '../common/edu-filters.const';
 import { CLASS_VALUES } from './class-levels';
 import { clampInt, queryString } from './product-public-view.util';
 import {
@@ -16,13 +17,21 @@ import {
   UseInterceptors,
   UploadedFile,
   Res,
+  Optional,
+  OnModuleInit,
+  OnModuleDestroy,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
+import { RedisService } from '../redis/redis.service';
+import { RealtimeService } from '../realtime/realtime.service';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { ProductImportService } from './product-import.service';
 import { IMPORT_MAX_BYTES, isImportType } from './product-import.util';
+import { ProductSheetService } from './product-sheet.service';
+import { SHEET_MAX_BYTES, isSheetType } from './product-sheet.util';
 
 import { ProductsService } from './products.service';
 import { ProductStockService } from './product-stock.service';
@@ -32,11 +41,18 @@ import { ProductBulkService } from './product-bulk.service';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
+import { BROWSE_VERSION_KEY } from '../common/guest-cache.util';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
 @Controller('api/products')
-export class productController {
+export class productController implements OnModuleInit, OnModuleDestroy {
+  // Guest browse/rail lists are cached for a minute; any catalog/product/category/campaign change bumps the version (below).
+  private static readonly BROWSE_TTL_S = 60;
+  private static readonly BROWSE_VER_KEY = BROWSE_VERSION_KEY;
+  private static readonly BROWSE_TOPICS = new Set(['catalog', 'products', 'categories', 'campaigns', 'store', 'storefront', 'marketplace', 'config']);
+  private unsubscribe: (() => void) | null = null;
+
   constructor(
     private readonly ProductsService: ProductsService,
     private readonly productStockService: ProductStockService,
@@ -44,7 +60,37 @@ export class productController {
     private readonly lifecycle: ProductLifecycleService,
     private readonly bulk: ProductBulkService,
     private readonly importer: ProductImportService,
+    private readonly sheets: ProductSheetService,
+    private readonly redis: RedisService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
+
+  onModuleInit() {
+    this.unsubscribe = this.realtime?.onTopics((topics) => {
+      if (topics.some((t) => productController.BROWSE_TOPICS.has(t))) {
+        this.redis.incrBy(productController.BROWSE_VER_KEY, 1, 86400).catch(() => undefined);
+      }
+    }) ?? null;
+  }
+
+  onModuleDestroy() {
+    this.unsubscribe?.();
+  }
+
+  /** Guest-only cache (a signed-in buyer's list carries member prices / personal badges, so it is never shared). Failures fall through to the DB. */
+  private async cachedBrowse(cacheable: boolean, keyParts: unknown, load: () => Promise<any>): Promise<any> {
+    if (!cacheable) return load();
+    let key = '';
+    try {
+      const ver = (await this.redis.get(productController.BROWSE_VER_KEY)) ?? '0';
+      key = `pbc:v${ver}:` + createHash('sha1').update(JSON.stringify(keyParts)).digest('hex');
+      const hit = await this.redis.get(key);
+      if (hit) return JSON.parse(hit);
+    } catch { key = ''; }
+    const out = await load();
+    if (key) { try { await this.redis.set(key, JSON.stringify(out), productController.BROWSE_TTL_S); } catch { /* optional */ } }
+    return out;
+  }
 
   @UseGuards(OptionalJwtAuthGuard)
   @Get('products-by-category')
@@ -62,6 +108,7 @@ export class productController {
     @Query('attributes') attributesQuery?: string,
     @Query('q') searchQuery?: string,
     @Query('curriculum') curriculumQuery?: string,
+    @Query('audience') audienceQuery?: string,
     @Query('age') ageQuery?: string,
     @Query('featured') featuredQuery?: string,
     @Query('class') classQuery?: string,
@@ -128,6 +175,7 @@ export class productController {
       term,
       {
         curriculum: CURRICULA.includes(curriculumQuery as any) ? curriculumQuery : undefined,
+        audience: isAudience(queryString(audienceQuery)) ? (queryString(audienceQuery) as string) : undefined,
         age: ageQuery !== undefined && /^\d{1,2}$/.test(String(ageQuery)) ? Number(ageQuery) : undefined,
         featured: featuredQuery === '1' || featuredQuery === 'true',
         classValue: CLASS_VALUES.includes(queryString(classQuery) as string) ? (queryString(classQuery) as string) : undefined,
@@ -135,7 +183,12 @@ export class productController {
       },
     );
     // Typo tolerance only for real keyword searches (?exact=1 = "search instead for what I typed").
-    return this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run);
+    const userId = req.user?.userId ?? null;
+    return this.cachedBrowse(
+      !userId && !searchQuery,
+      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, formatQuery },
+      () => this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run),
+    );
   }
 
   /** Public: up to 4 products for the Compare page (?ids=a,b,c) — same shaping/sanitising as listings. */
@@ -157,7 +210,9 @@ export class productController {
   @UseGuards(OptionalJwtAuthGuard)
   @Get('bestsellers')
   async bestsellers(@Req() req: any, @Query('limit') limit?: string) {
-    return this.ProductsService.getBestsellers(clampInt(limit, 10, 1, 24), req.user?.userId ?? null);
+    const lim = clampInt(limit, 10, 1, 24);
+    const userId = req.user?.userId ?? null;
+    return this.cachedBrowse(!userId, { bestsellers: lim }, () => this.ProductsService.getBestsellers(lim, userId));
   }
 
   /** Public home shelf: free downloads and free samples. */
@@ -191,10 +246,27 @@ export class productController {
     return this.ProductsService.getProductSample(id, req.ip);
   }
 
+  /** Public: the other books of this product's series (same store, max 8). */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Get('series/:id')
+  async getSeries(@Req() req: any, @Param('id') id: string) {
+    return this.ProductsService.getSeries(id, req.user?.userId ?? null);
+  }
+
   @UseGuards(OptionalJwtAuthGuard)
   @Get('also-bought/:id')
   async getAlsoBought(@Req() req: any, @Param('id') id: string, @Query('limit') limit?: string) {
-    return this.ProductsService.getAlsoBought(id, clampInt(limit, 8, 1, 20), req.user?.userId ?? null);
+    const userId = req.user?.userId ?? null;
+    const lim = clampInt(limit, 8, 1, 20);
+    return this.cachedBrowse(!userId, { alsoBought: String(id), lim }, () => this.ProductsService.getAlsoBought(id, lim, userId));
+  }
+
+  @UseGuards(OptionalJwtAuthGuard)
+  @Get('also-viewed/:id')
+  async getAlsoViewed(@Req() req: any, @Param('id') id: string, @Query('limit') limit?: string) {
+    const userId = req.user?.userId ?? null;
+    const lim = clampInt(limit, 12, 1, 20);
+    return this.cachedBrowse(!userId, { alsoViewed: String(id), lim }, () => this.ProductsService.getAlsoViewed(id, lim, userId));
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -329,6 +401,44 @@ export class productController {
     return this.lifecycle.setVisibility(req.user.userId, productId, body);
   }
 
+  // Bulk publish of drafts: { ids[<=25] }; each runs the product page's own publish checks. A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-publish')
+  async bulkPublish(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkPublish(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('draft-ids')
+  async draftIds(@Req() req: any, @Query('storeId') storeId?: string) {
+    return this.bulk.draftIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
+  }
+
+  // Bulk delete: { ids[<=100] } (soft delete, same as the single Delete). A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-delete')
+  async bulkDelete(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkDelete(req.user.userId, body);
+  }
+
+  // Bulk unpublish: { ids[<=100] } back to drafts (approval kept). A foreign id = 403.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Patch('bulk-unpublish')
+  async bulkUnpublish(@Req() req: any, @Body() body: any) {
+    return this.bulk.bulkUnpublish(req.user.userId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('live-ids')
+  async liveIds(@Req() req: any, @Query('storeId') storeId?: string) {
+    return this.bulk.liveIds(req.user.userId, typeof storeId === 'string' ? storeId : '');
+  }
+
   // Bulk Activate / Deactivate: { ids[<=100], active }. A foreign id = 403 for the whole request.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')
@@ -370,6 +480,57 @@ export class productController {
     if (!isImportType(body?.type)) throw new BadRequestException('type must be physical or digital');
     return this.importer.commit(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
   }
+  // ── Excel / CSV: create-many template + parse, and the "edit my products" file (export -> preview -> apply) ──────
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Get('import/sheet-template')
+  async sheetTemplate(@Req() req: any, @Query('type') type: string, @Query('storeId') storeId: string, @Query('format') format: string, @Res() res: Response) {
+    if (!isSheetType(type)) throw new BadRequestException('type must be physical or digital');
+    const out = await this.sheets.createTemplate(req.user.userId, String(storeId ?? ''), type, format === 'csv' ? 'csv' : 'xlsx');
+    res.header('Content-Type', out.contentType).header('Content-Disposition', `attachment; filename="${out.filename}"`).header('Cache-Control', 'no-store').send(out.body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Post('import/sheet-parse')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  sheetParse(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the filled template (.xlsx or .csv)');
+    if (!isSheetType(body?.type)) throw new BadRequestException('type must be physical or digital');
+    return this.sheets.parseCreate(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 3_600_000 } })
+  @Get('import/edit-export')
+  async editExport(@Req() req: any, @Query('storeId') storeId: string, @Query('format') format: string, @Res() res: Response) {
+    const out = await this.sheets.exportEdit(req.user.userId, String(storeId ?? ''), format === 'csv' ? 'csv' : 'xlsx');
+    res.header('Content-Type', out.contentType).header('Content-Disposition', `attachment; filename="${out.filename}"`).header('Cache-Control', 'no-store').send(out.body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
+  @Post('import/edit-preview')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  editPreview(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the edited file (.xlsx or .csv)');
+    return this.sheets.editPreview(req.user.userId, String(body?.storeId ?? ''), file.buffer);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 200, ttl: 3_600_000 } })
+  @Post('import/edit-commit')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: SHEET_MAX_BYTES, files: 1 } }))
+  editCommit(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
+    if (!file?.buffer) throw new BadRequestException('Choose the edited file (.xlsx or .csv)');
+    return this.sheets.editCommit(req.user.userId, String(body?.storeId ?? ''), file.buffer, Number(body?.from ?? 0));
+  }
+
   // Bulk price: { ids[<=100], mode: 'set'|'percent', value, dryRun? }. All-or-nothing; dryRun = preview.
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

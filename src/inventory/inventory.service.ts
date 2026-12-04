@@ -22,15 +22,18 @@ import { VisitDaily } from '../analytics-visits/visit-daily.schema';
 import { conversionRate, pktDateOf, pktDayStartOf } from '../analytics-visits/visit-tracking.util';
 import { resolveDateRange } from '../analytics/utils/analytics-date.util';
 import { productSalesRows } from '../analytics/utils/product-performance.util';
-import { QUALITY_LOW, listingQuality } from '../products/product-quality.util';
+import { QUALITY_LOW, listingQuality, basicListingQuality } from '../products/product-quality.util';
 import { DEFAULT_LOW_STOCK_THRESHOLD, effectiveThreshold, isLowStock, parseThresholdInput } from './stock-threshold.util';
+import { STOCK_LOW_MAX, stockBucketOf } from './stock-visibility.util';
 import { StockHistory } from './stock-history.schema';
 
 /** Store-wide passes (sort by views/sales, low-quality filter) look at most this many products. */
 const STORE_PASS_CAP = 2000;
 const PRODUCT_STATUSES = ['draft', 'pending_review', 'active', 'scheduled', 'inactive', 'rejected'];
 
-const STOCK_STATES = ['low', 'out', 'in', 'unlimited'] as const;
+// 'attention' = the Products "Out of stock" tab: live-or-hidden physical products with 0 stock OR 1..STOCK_LOW_MAX left.
+const STOCK_STATES = ['low', 'out', 'in', 'unlimited', 'attention'] as const;
+const STOCK_TAB_STATUSES = ['active', 'scheduled', 'inactive'];
 const INVENTORY_SORTS = ['name', 'price', 'stock', 'status'] as const;
 
 /** Empty = not sent (undefined). Anything outside the allowed list = 400. */
@@ -216,10 +219,13 @@ export class InventoryService {
         const unlimited = p.type === 'digital' || vs.some((v) => v.unlimitedStock);
         const stock = unlimited ? Infinity : vs.reduce((s, v) => s + (v.stock || 0), 0);
         const bucket = unlimited ? 'unlimited' : stock <= 0 ? 'out' : isLowStock(stock, p.lowStockThreshold) ? 'low' : 'in';
+        // Out-of-stock tab rule: fixed limit (0 = out, 1..STOCK_LOW_MAX = low), independent of the per-product "running low" line.
+        const tabBucket = stockBucketOf(p.type, unlimited ? [{ unlimitedStock: true }] : vs);
         const def = vs.find((v) => v.isDefault) || vs[0];
-        return { id: String(p._id), name: String(p.name ?? ''), status: String(p.status ?? ''), stock, bucket, price: def?.price || 0 };
+        return { id: String(p._id), name: String(p.name ?? ''), status: String(p.status ?? ''), stock, bucket, tabBucket, price: def?.price || 0 };
       });
-      if (stockState) rows = rows.filter((r) => r.bucket === stockState);
+      if (stockState === 'attention') rows = rows.filter((r) => (r.tabBucket === 'out' || r.tabBucket === 'low') && STOCK_TAB_STATUSES.includes(r.status));
+      else if (stockState) rows = rows.filter((r) => r.bucket === stockState);
       // Array.sort is stable: ties keep newest first.
       const dir = order === 'desc' ? -1 : 1;
       const cmp: Record<string, (a: any, b: any) => number> = {
@@ -348,6 +354,9 @@ export class InventoryService {
         courseSummary: (product as any).deliveryFormat === 'course' ? (courseSummaryById.get(String(product._id)) ?? { lessonCount: 0, totalMinutes: 0 }) : null,
         stock: stockDisplay,
         stockStatus,
+        // Out-of-stock tab: 'out' (0, red) / 'low' (1..3) / null. stockHidden = hidden from the marketplace because of stock.
+        stockTab: isDigital || hasUnlimitedVariant || !STOCK_TAB_STATUSES.includes(product.status) ? null : (() => { const b = stockBucketOf(product.type, variants); return b === 'out' || b === 'low' ? b : null; })(),
+        stockHidden: !!(product as any).pausedByStockAt,
         status: product.status,
         scheduledAt: product.scheduledAt ?? null,
         // Why an admin sent the listing back (status 'rejected').
@@ -375,6 +384,8 @@ export class InventoryService {
         conversionLocked: !convAllowed,
         qualityScore: quality.score,
         qualityMissing: quality.missing,
+        // Seller 'Listing tips' (only when a basic check fails: < 2 images, short description/title, placeholder title).
+        listingTips: basicListingQuality(product as any).reasons,
         tags: product.tags ?? [],
         // physical-only (defaultVariant fields)
         options: defaultVariant?.options ?? [],
@@ -492,7 +503,7 @@ export class InventoryService {
     const { productModel, productVariantModel } = this.databaseService.repositories;
     const products = await productModel
       .find({ storeId, sellerId, isDelete: false })
-      .select('name type lowStockThreshold')
+      .select('name type lowStockThreshold status')
       .lean();
 
     const productIds = products.map((p: any) => p._id.toString());
@@ -513,7 +524,8 @@ export class InventoryService {
       stockByProduct.set(v.productId, (stockByProduct.get(v.productId) ?? 0) + (v.stock || 0));
     }
 
-    const stats = { totalProducts: products.length, inStock: 0, lowStock: 0, outOfStock: 0, unlimited: 0 };
+    // tabOut / tabLow feed the Products "Out of stock" tab: live-or-hidden physical products with 0 (red) / 1..3 units.
+    const stats = { totalProducts: products.length, inStock: 0, lowStock: 0, outOfStock: 0, unlimited: 0, tabOut: 0, tabLow: 0 };
     const items: { productId: any; name: string; stock: number; threshold: number }[] = [];
     for (const p of products as any[]) {
       const id = p._id.toString();
@@ -522,6 +534,10 @@ export class InventoryService {
         continue;
       }
       const stock = stockByProduct.get(id) ?? 0;
+      if (STOCK_TAB_STATUSES.includes(p.status)) {
+        if (stock <= 0) stats.tabOut++;
+        else if (stock <= STOCK_LOW_MAX) stats.tabLow++;
+      }
       if (stock <= 0) stats.outOfStock++;
       else if (isLowStock(stock, p.lowStockThreshold)) {
         stats.lowStock++;

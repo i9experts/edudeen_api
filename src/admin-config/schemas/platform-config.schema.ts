@@ -84,6 +84,8 @@ export class ManualPaymentConfig {
   @Prop({ type: String, default: null }) jazzcashNumber: string | null;
   @Prop({ type: String, default: null }) easypaisaNumber: string | null;
   @Prop({ type: String, default: null }) instructions: string | null;
+  /** Public image URL of the account's payment QR code (Raast / bank app QR), shown on every bank-transfer screen. */
+  @Prop({ type: String, default: null }) qrImageUrl: string | null;
 
   // How many PKR one USD converts to — applied to a checkout's USD total at
   // the moment the buyer commits to this payment method (not live-fetched

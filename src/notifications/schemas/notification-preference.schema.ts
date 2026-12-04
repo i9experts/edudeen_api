@@ -23,6 +23,11 @@ class PrefFlags {
 
   @Prop({ default: true })
   finance: boolean;
+
+  // Search / new-arrival / weekly-digest e-mails (src/email-alerts). Separate from `promotions` on purpose, so
+  // unsubscribing from these does not switch off the wishlist price-drop alerts that `promotions` controls.
+  @Prop({ default: true })
+  emailAlerts: boolean;
 }
 
 const PrefFlagsSchema = SchemaFactory.createForClass(PrefFlags);

@@ -35,3 +35,6 @@ export const GiftCardTransactionSchema = SchemaFactory.createForClass(GiftCardTr
 
 GiftCardTransactionSchema.index({ giftCardId: 1, createdAt: -1 });
 GiftCardTransactionSchema.index({ storeId: 1 });
+// Accounting posting scans movements in creation order; a gift card purchase is found by its PaymentIntent (checkoutId).
+GiftCardTransactionSchema.index({ createdAt: 1, _id: 1 });
+GiftCardTransactionSchema.index({ checkoutId: 1, type: 1 });

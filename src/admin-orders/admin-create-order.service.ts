@@ -47,7 +47,7 @@ export class AdminCreateOrderService {
     const rx = new RegExp(escapeRegex(query), 'i');
     const products = await productModel
       .find({ status: 'active', isDelete: false, name: rx })
-      .select('name images type storeId')
+      .select('name images imageFit type storeId')
       .limit(20)
       .lean();
     if (!products.length) return { success: true, data: { items: [] } };
@@ -130,7 +130,7 @@ export class AdminCreateOrderService {
     if (total === 0) {
       placeRes = await this.paymentService.freeCheckout(dto.buyerId, { checkoutId });
     } else if ((product as any).type === 'physical') {
-      placeRes = await this.paymentService.codPayment(dto.buyerId, { checkoutId });
+      placeRes = await this.paymentService.codPayment(dto.buyerId, { checkoutId }, { byAdmin: true });
     } else {
       throw new BadRequestException(
         "This digital item isn't free, and manual orders can't collect a card or bank-transfer payment yet — only a free digital item or a priced physical item (Cash on Delivery) can be placed this way. Ask the buyer to check out normally for a paid digital item.",

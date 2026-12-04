@@ -165,7 +165,7 @@ describe('canReview is exactly the rule RatingService.addReview enforces', () =>
     ).toBe(true);
   });
 
-  it('the order list answers it without any extra query per product (only the existing order + seller lookups)', async () => {
+  it('the order list answers it without any extra query per product (one order, one seller and one store-name lookup)', async () => {
     const orders = [
       orderWith({ type: 'digital', status: 'pending' }, true),
       {
@@ -178,8 +178,9 @@ describe('canReview is exactly the rule RatingService.addReview enforces', () =>
       find: jest.fn(() => chain(orders)),
     };
     const sellerModel: any = { find: jest.fn(() => chain([])) };
+    const storeModel: any = { find: jest.fn(() => chain([])) };
     const svc = new OrdersService(
-      { repositories: { orderModel, sellerModel } } as any,
+      { repositories: { orderModel, sellerModel, storeModel } } as any,
       {} as any,
       {} as any,
       {} as any,
@@ -193,6 +194,7 @@ describe('canReview is exactly the rule RatingService.addReview enforces', () =>
     await svc.getOrdersByUserId('u1', {});
     expect(orderModel.find).toHaveBeenCalledTimes(1);
     expect(sellerModel.find).toHaveBeenCalledTimes(1);
+    expect(storeModel.find).toHaveBeenCalledTimes(1); // store names for the whole list, batched
   });
 });
 
@@ -207,7 +209,7 @@ describe('product detail canReview', () => {
       ratingModel,
       productModel: {
         findOne: () =>
-          chain({ _id: id('p1'), sellerId: 's', storeId: 'S', name: 'X' }),
+          chain({ _id: id('p1'), sellerId: 's', storeId: '64b000000000000000000001', name: 'X' }),
       },
       productVariantModel: { find: () => chain([]) },
       sellerModel: {
@@ -223,7 +225,8 @@ describe('product detail canReview', () => {
       databaseService: { repositories: repos },
       subscriptionBenefits: { getActiveBenefits: async () => null },
       isHiddenByEarlyAccess: async () => false,
-      isStoreLive: async () => true,
+      // The store's live status comes from the store lookup above; campaigns are not under test here.
+      loadCampaignsForStores: async () => new Map(),
       attachCampaignBadges: async (x: any[]) => x,
       sanitizeDigitalForPublicView: (x: any) => x,
       applySubscriberPricing: (v: any[]) => v,

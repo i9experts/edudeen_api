@@ -47,6 +47,11 @@ import { AdminAnalyticsModule } from './admin-analytics/admin-analytics.module';
 import { AdminFinanceModule } from './admin-finance/admin-finance.module';
 import { QueueModule } from './queues/queue.module';
 import { HealthModule } from './health/health.module';
+import { ShopifyImportModule } from './shopify-import/shopify-import.module';
+import { ArModule } from './ar/ar.module';
+import { GrowthModule } from './growth/growth.module';
+import { TrustModule } from './trust/trust.module';
+import { BankPaymentsModule } from './bank-payments/bank-payments.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
@@ -72,16 +77,28 @@ import { ClassroomModule } from './classroom/classroom.module';
 import { PromotionsModule } from './promotions/promotions.module';
 import { CommissionRulesModule } from './commission-rules/commission-rules.module';
 import { ManualPaymentsModule } from './manual-payments/manual-payments.module';
+import { KycModule } from './kyc/kyc.module';
 import { ExchangeRateModule } from './exchange-rate/exchange-rate.module';
 import { OnboardingSlidesModule } from './onboarding-slides/onboarding-slides.module';
 import { AttributesModule } from './attributes/attributes.module';
 import { StoreDashboardModule } from './store-dashboard/store-dashboard.module';
 import { CouriersModule } from './couriers/couriers.module';
 import { RetentionModule } from './retention/retention.module';
+import { EmailAlertsModule } from './email-alerts/email-alerts.module';
 import { ChildrenModule } from './children/children.module';
 import { PremiumModule } from './premium/premium.module';
 import { StaffModule } from './staff/staff.module';
+import { AdminStoresModule } from './admin-stores/admin-stores.module';
+import { StoreTeamModule } from './store-team/store-team.module';
 import { PhoneVerificationModule } from './phone-verification/phone-verification.module';
+import { AcademyModule } from './academy/academy.module';
+import { SocialPostsModule } from './social-posts/social-posts.module';
+import { ManagedStoresModule } from './managed-stores/managed-stores.module';
+import { DispatchModule } from './dispatch/dispatch.module';
+import { OperationsModule } from './operations/operations.module';
+import { AccountingModule } from './accounting/accounting.module';
+import { PayrollModule } from './payroll/payroll.module';
+import { StatutoryModule } from './statutory/statutory.module';
 
 @Module({
   imports: [
@@ -97,6 +114,11 @@ import { PhoneVerificationModule } from './phone-verification/phone-verification
     NotificationsModule,
     RealtimeModule,
     HealthModule,
+    ShopifyImportModule,
+    ArModule,
+    GrowthModule,
+    TrustModule,
+    BankPaymentsModule,
     ActivityLogModule,
     AuthModule,
     categoryModule,
@@ -129,6 +151,7 @@ import { PhoneVerificationModule } from './phone-verification/phone-verification
     MessagingModule,
     CommissionRulesModule,
     ManualPaymentsModule,
+    KycModule,
     FinanceModule,
     StripeBillingModule,
     PlatformPlansModule,
@@ -167,10 +190,21 @@ import { PhoneVerificationModule } from './phone-verification/phone-verification
     StoreDashboardModule,
     CouriersModule,
     RetentionModule,
+    EmailAlertsModule,
     ChildrenModule,
     PremiumModule,
     StaffModule,
+    AdminStoresModule,
+    StoreTeamModule,
     PhoneVerificationModule,
+    AcademyModule,
+    SocialPostsModule,
+    ManagedStoresModule,
+    DispatchModule,
+    OperationsModule,
+    AccountingModule,
+    PayrollModule,
+    StatutoryModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }, { provide: APP_INTERCEPTOR, useClass: NoOperatorKeysInterceptor }],

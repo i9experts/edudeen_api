@@ -45,12 +45,23 @@ export class FirebaseAdminService {
       .lean();
     if (!tokens.length) return;
 
+    // FCM data values must be strings.
+    const data = payload.data ? Object.fromEntries(Object.entries(payload.data).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])) : undefined;
+    const urgent = data?.urgent === '1';
+    const base = (process.env.WEB_APP_URL || 'https://edudeen.com').replace(/\/+$/, '');
+    const link = data?.link && data.link.startsWith('/') ? `${base}${data.link}` : undefined;
     const message: admin.messaging.MulticastMessage = {
       tokens: tokens.map((t) => t.fcmToken),
       notification: { title: payload.title, body: payload.body },
-      data: payload.data,
-      android: { priority: 'high' },
-      apns: { payload: { aps: { sound: 'default' } } },
+      data,
+      android: { priority: 'high', ...(urgent ? { notification: { sound: 'default', defaultVibrateTimings: true, tag: data?.tag } } : {}) },
+      apns: { payload: { aps: { sound: 'default' } }, ...(urgent ? { headers: { 'apns-priority': '10' } } : {}) },
+      // Web (installed seller app / admin browser): urgent alerts stay on screen until tapped (new orders, escalations).
+      webpush: {
+        headers: { Urgency: urgent ? 'high' : 'normal' },
+        notification: { requireInteraction: urgent, ...(data?.tag ? { tag: data.tag, renotify: true } : {}), ...(urgent ? { vibrate: [400, 200, 400, 200, 400] } : {}), icon: '/icon-192.png', badge: '/icon-192.png' },
+        ...(link ? { fcmOptions: { link } } : {}),
+      },
     };
 
     try {

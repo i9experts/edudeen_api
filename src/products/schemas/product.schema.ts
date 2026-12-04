@@ -1,7 +1,14 @@
 /* eslint-disable prettier/prettier */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
+import { actingStaffPlugin } from '../../common/acting-staff.context';
+import { attachProductLiveHooks } from '../../email-alerts/product-live.hooks';
 import { Document } from 'mongoose';
 import { SeoMeta, SeoMetaSchema } from 'src/seo/schemas/seo-meta.schema';
+import { AUDIENCES, CURRICULA, PRODUCT_LANGUAGES, type Audience, type ProductLanguage } from 'src/common/edu-filters.const';
+
+// The lists now live in common/edu-filters.const.ts (grouped by region for a global marketplace); re-exported so existing imports keep working.
+export { CURRICULA, AUDIENCES } from 'src/common/edu-filters.const';
+export type { Curriculum, Audience } from 'src/common/edu-filters.const';
 
 export type ProductDocument = Product & Document;
 
@@ -121,12 +128,6 @@ export class DigitalConfig {
 }
 export const DigitalConfigSchema = SchemaFactory.createForClass(DigitalConfig);
 
-/** Exam boards / syllabi a resource follows — the filter general marketplaces don't have. */
-export const CURRICULA = [
-  'federal', 'punjab', 'sindh', 'kpk', 'balochistan', 'ajk_gb',
-  'cambridge_o', 'cambridge_a', 'igcse', 'ib', 'aku_eb', 'madrasa',
-] as const;
-export type Curriculum = (typeof CURRICULA)[number];
 
 /** License a buyer can choose when the seller offers more than one (stored as a variant option). */
 export const LICENSE_OPTION_NAME = 'License';
@@ -190,6 +191,11 @@ export class Product {
   @Prop({ type: [String], enum: CURRICULA, default: [] })
   curricula: string[];
 
+  // Who the resource is for (kids, parents, teachers, schools, ...). A buyer filter that sits beside the category
+  // tree instead of inside it, so one product is not filed in several places. [] = not stated (old products).
+  @Prop({ type: [String], enum: AUDIENCES, default: [] })
+  audiences: Audience[];
+
   // Suitable ages, e.g. 6–8. Either end may be open.
   @Prop({ type: Number, default: null })
   ageMin: number | null;
@@ -206,8 +212,8 @@ export class Product {
   classTo: string | null;
 
   // Optional language of the content (shown in the product-page facts row). null = not stated (all old products).
-  @Prop({ type: String, enum: ['ur', 'en', 'ar', 'mixed'], default: null })
-  language: 'ur' | 'en' | 'ar' | 'mixed' | null;
+  @Prop({ type: String, enum: PRODUCT_LANGUAGES, default: null })
+  language: ProductLanguage | null;
 
   // Optional book details (Details tab / facts row). null = not stated; never required.
   @Prop({ type: String, maxlength: 120, default: null })
@@ -218,6 +224,24 @@ export class Product {
 
   @Prop({ type: String, maxlength: 60, default: null })
   edition: string | null;
+
+  // More optional book details. null = not stated. isbn is stored as digits only (10 or 13, checksum-valid).
+  @Prop({ type: Number, min: 1, default: null })
+  pages: number | null;
+
+  @Prop({ type: String, maxlength: 13, default: null })
+  isbn: string | null;
+
+  @Prop({ type: String, enum: ['paperback', 'hardcover', 'spiral'], default: null })
+  binding: 'paperback' | 'hardcover' | 'spiral' | null;
+
+  // Optional series (e.g. "Maths Workbook"). Products of the SAME store with the same series name are listed in a table
+  // on the product page, ordered by seriesOrder. Old products: null.
+  @Prop({ type: String, maxlength: 80, default: null })
+  series: string | null;
+
+  @Prop({ type: Number, min: 1, max: 999, default: null })
+  seriesOrder: number | null;
 
   // How the product card is drawn: 'book' (book-cover shape) or 'flat' (plain photo, e.g. toys, stationery).
   // null = legacy listing, shown as a book like before. Required to publish new listings.
@@ -246,6 +270,22 @@ export class Product {
   @Prop({ type: [String], default: [] })
   images: string[];
 
+  // How photos sit in square tiles: 'cover' fills the tile (crops edges), 'contain' shows the whole photo
+  // (letterboxed), for landscape/square shots such as page spreads.
+  @Prop({ type: String, enum: ['cover', 'contain'], default: 'cover' })
+  imageFit: 'cover' | 'contain';
+
+  // Set when an Edudeen team member creates/edits this listing in a manage-as-seller session (acting-staff.context.ts).
+  // Internal (select: false): never sent to buyers/sellers; team KPI reports select them explicitly.
+  @Prop({ type: String, default: null, select: false })
+  createdByStaffId: string | null;
+
+  @Prop({ type: String, default: null, select: false })
+  lastEditedByStaffId: string | null;
+
+  @Prop({ type: Date, default: null, select: false })
+  lastEditedByStaffAt: Date | null;
+
   // Optional product video: { url, posterUrl, frontFirst }. Cards always show a picture; the product page gallery plays it.
   @Prop({ type: Object, default: null })
   video: { url: string; posterUrl: string | null; frontFirst: boolean } | null;
@@ -253,6 +293,10 @@ export class Product {
   // Pictures the seller adds INSIDE the description (shown in the product page Description tab). Max 6.
   @Prop({ type: [String], default: [] })
   descriptionImages: string[];
+
+  // Optional "Look inside" sample pages (book pages, worksheets). Array order = page order. Max 6. Old products: [].
+  @Prop({ type: [String], default: [] })
+  samplePages: string[];
 
   @Prop({ type: [String], default: [] })
   tags: string[];
@@ -322,7 +366,7 @@ export class Product {
   campaignIds: string[];
 
   // Seller-funded Edudeen Premium price: optional per-product override of Store.premiumDiscount.percent
-  // (1-50). null = follow the store setting. Premium members only; the seller bears this discount.
+  // (1-70). null = follow the store setting. Premium members only; the seller bears this discount.
   @Prop({ type: Number, default: null })
   premiumDiscountPercent: number | null;
 
@@ -371,6 +415,20 @@ export class Product {
   @Prop({ type: Object, default: null })
   qualityFixRequest: { note: string; at: Date; by: string } | null;
 
+  // Admin "hide from recommendations": out of the product-page rails and search, still reachable by direct URL and on the
+  // store page. All optional with no default (a missing field = not hidden), so no migration. Reason/admin never public.
+  @Prop({ type: Boolean })
+  hiddenFromRecommendations?: boolean;
+
+  @Prop({ type: String })
+  recommendationHiddenReason?: string | null;
+
+  @Prop({ type: String })
+  recommendationHiddenBy?: string | null;
+
+  @Prop({ type: Date })
+  recommendationHiddenAt?: Date | null;
+
   // Seller edits to a LIVE (admin-approved) listing wait here until an admin approves them; the live fields stay as
   // they were. `changes` is a $set-ready object. Reject drops it; approve applies it (see AdminMarketplaceService).
   @Prop({ type: Object, default: null })
@@ -392,6 +450,15 @@ export class Product {
 
   @Prop({ type: Date, default: null })
   pausedByPlanAt: Date | null;
+
+  // Set when the listing was hidden because the whole product ran out of stock (physical, not unlimited).
+  // Separate from pausedFromStatus on purpose: the plan sync must never restore a stock-hidden product.
+  // Only products carrying this marker are switched back on when stock returns.
+  @Prop({ type: Date, default: null })
+  pausedByStockAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  statusBeforeStock: string | null;
 
   @Prop({ default: false })
   isDelete: boolean;
@@ -432,8 +499,16 @@ export class Product {
 }
 
 export const ProductSchema = SchemaFactory.createForClass(Product);
+// "Product went live" signal for the search-alert e-mails (email-alerts). Hooks only report ids; they never alter a write.
+attachProductLiveHooks(ProductSchema);
+ProductSchema.plugin(actingStaffPlugin, { createdField: 'createdByStaffId', editedField: 'lastEditedByStaffId', editedAtField: 'lastEditedByStaffAt' });
+ProductSchema.index({ createdByStaffId: 1 }, { partialFilterExpression: { createdByStaffId: { $type: 'string' } } });
+
+// Products hidden because they ran out of stock (small set; the stock sync looks them up every minute).
+ProductSchema.index({ pausedByStockAt: 1 }, { partialFilterExpression: { pausedByStockAt: { $type: 'date' } } });
 
 ProductSchema.index({ curricula: 1 });
+ProductSchema.index({ audiences: 1 });
 ProductSchema.index({ sellerId: 1 });
 ProductSchema.index({ storeId: 1, campaignIds: 1 });
 ProductSchema.index({ storeId: 1 });

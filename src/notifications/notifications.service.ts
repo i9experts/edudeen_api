@@ -15,7 +15,7 @@ import type { ChannelEvent } from './channels/channel.types';
 import { clampInt } from 'src/common/query-safety.util';
 export interface NotifyParams {
   recipientId: string;
-  recipientRole: 'user' | 'seller';
+  recipientRole: 'user' | 'seller' | 'admin';
   type: string;
   title: string;
   body: string;
@@ -98,7 +98,10 @@ export class NotificationsService {
     }
   }
 
-  private async findRecipient(recipientId: string, recipientRole: 'user' | 'seller') {
+  private async findRecipient(recipientId: string, recipientRole: 'user' | 'seller' | 'admin') {
+    if (recipientRole === 'admin') {
+      return this.databaseService.repositories.adminModel.findById(recipientId).select('email').lean();
+    }
     if (recipientRole === 'seller') {
       return this.databaseService.repositories.sellerModel.findById(recipientId).select('email').lean();
     }

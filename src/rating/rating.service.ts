@@ -18,6 +18,7 @@ import { clampInt } from 'src/common/query-safety.util';
 import { recalcProductRating, recalcStoreRating } from './rating-aggregate.util';
 import { checkVerifiedPurchase } from './verified-purchase.util';
 import { canEditReply } from './review-request.util';
+import { customersSay, starPercentages } from './review-insights.util';
 const DELIVERED_ITEM_STATUSES = ['delivered', 'completed'];
 
 @Injectable()
@@ -273,7 +274,7 @@ export class RatingService {
     const { ratingModel, productModel } = this.r;
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = 10;
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the buyer account
     const skip = (page - 1) * limit;
 
     const filter = { userId, isDelete: false };
@@ -289,7 +290,7 @@ export class RatingService {
       reviews.map(async (r: any) => {
         const product = await productModel
           .findById(r.productId)
-          .select('name images')
+          .select('name images imageFit')
           .lean();
         return {
           reviewId: r._id,
@@ -370,7 +371,7 @@ export class RatingService {
 
     const allForStats = await ratingModel
       .find({ productId, isDelete: false, rating: { $ne: null } })
-      .select('rating')
+      .select('rating comments')
       .lean();
     const ratingBreakdown: Record<string, number> = {
       '5': 0,
@@ -426,6 +427,8 @@ export class RatingService {
           averageRating,
           totalReviews: allForStats.length,
           ratingBreakdown,
+          ratingPercentages: starPercentages(ratingBreakdown),
+          customersSay: customersSay(allForStats.map((r: any) => r.comments), allForStats.length),
         },
         pagination: {
           page,
@@ -585,7 +588,7 @@ export class RatingService {
     await this.verifyStoreAccess(storeId, sellerId, role);
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = 10;
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const skip = (page - 1) * limit;
 
     const filter: any = { storeId, isDelete: false };

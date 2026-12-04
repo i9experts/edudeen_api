@@ -1,9 +1,11 @@
 /* eslint-disable prettier/prettier */
+import { managedCommissionRate } from '../managed-stores/managed-stores.util';
 import { Injectable, NotFoundException, BadRequestException, ConflictException, ServiceUnavailableException, Logger, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import { Connection, ClientSession, isValidObjectId } from 'mongoose';
+import { Connection, ClientSession, isValidObjectId, Types } from 'mongoose';
 import { DEFAULT_PREMIUM_TERMS, PREMIUM_MAX_PERCENT, PREMIUM_MIN_PERCENT, premiumLinePrice, premiumPercentFor } from '../premium/premium.util';
 import { PremiumEntitlementsService } from '../premium/premium-entitlements.service';
+import { offsetDescription, settlementStatus } from '../dispatch/pickup-settlement.util';
 import { DatabaseService } from 'src/database/databaseservice';
 import { RequestPayoutDto } from './dto/request-payout.dto';
 import { AddPayoutMethodDto } from './dto/add-payout-method.dto';
@@ -14,11 +16,17 @@ import { verifyStoreExists, verifyStoreOwnershipStrict } from 'src/common/store-
 import { CommissionRulesService } from 'src/commission-rules/commission-rules.service';
 import { AdminConfigService } from 'src/admin-config/admin-config.service';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
+import { TrustService } from '../trust/trust.service';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
+import { KYC_PAYOUT_BLOCK_MESSAGE } from 'src/kyc/kyc.util';
 
 import { clampInt, csvCell, csvLine, parseDateParam } from 'src/common/query-safety.util';
 import { encryptSeoCredential, decryptSeoCredential } from 'src/common/seo-token-encryption.util';
+import {
+  GIFT_CARD_REF_TYPE, creditableOnCard, feeItemsWithGiftCard, giftCardCreditKey, giftCardFee, giftCardReversalKey,
+  giftCardShareOfPackage, packagePayoutBasis, reversalPortion,
+} from './gift-card-credit.util';
 import { SCHEDULED_FREQUENCIES, nextPayoutDate, resolveNextPayout, earliestRelease, buildStatementLines, statementCsv, lineStatusText, type LedgerTx } from './seller-earnings.util';
 
 /** Keys the account-number encryption may use, most preferred first. Always has JWT_SECRET to fall back on, so saving a payout method never fails just because a dedicated key was not configured; decryption tries every candidate so adding a dedicated key later does not strand existing data. */
@@ -145,6 +153,7 @@ export class FinanceService {
     @InjectConnection() private readonly connection: Connection,
     @Optional() private readonly exchangeRateService?: ExchangeRateService,
     @Optional() private readonly premiumEntitlements?: PremiumEntitlementsService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   // ── Shorthand repo getters ───────────────────────────────────────────────
@@ -186,6 +195,24 @@ export class FinanceService {
     if (!sid) return false;
     const seller: any = await this.sellerModel.findOne({ _id: sid }).select('status').lean();
     return seller?.status === 'suspended';
+  }
+
+  /** Payouts need an approved identity verification (KYC). Earnings still accrue; only withdrawals wait. */
+  private async isKycApproved(sellerId: string | null | undefined): Promise<boolean> {
+    if (!sellerId) return false;
+    try {
+      const seller: any = await this.sellerModel.findOne({ _id: sellerId }).select('kycStatus').lean();
+      return seller?.kycStatus === 'approved';
+    } catch {
+      return false; // e.g. a malformed id: never pay out on doubt
+    }
+  }
+
+  private async assertKycApproved(sellerId: string | null | undefined, adminFacing = false) {
+    if (await this.isKycApproved(sellerId)) return;
+    throw new BadRequestException(adminFacing
+      ? 'This seller has not completed identity verification (KYC). Approve their KYC first, then pay them.'
+      : KYC_PAYOUT_BLOCK_MESSAGE);
   }
 
   /** Admin-facing equivalent — admins may act on any store, so this only checks the store exists (not who owns it). */
@@ -431,10 +458,11 @@ export class FinanceService {
     const platformFeeText = dLabel && pLabel
       ? (dLabel === pLabel ? `${dLabel} per sale` : `${dLabel} digital, ${pLabel} physical`)
       : dLabel ? `${dLabel} digital` : pLabel ? `${pLabel} physical` : null;
+    const managedFee = commissionRate.source === 'managed_mou' ? `${Number((commissionRate.rate * 100).toFixed(2))}% per sale (Edudeen-managed store, per your MOU)` : null;
     const feeBreakdown = {
       marketplaceListingFee: 'Free',
-      transactionFee: platformFeeText ?? `${Number((commissionRate.rate * 100).toFixed(2))}% per sale`,
-      transactionFeeSource: platformFeeText ? 'platform_fees' : commissionRate.source,
+      transactionFee: managedFee ?? platformFeeText ?? `${Number((commissionRate.rate * 100).toFixed(2))}% per sale`,
+      transactionFeeSource: managedFee ? 'managed_mou' : platformFeeText ? 'platform_fees' : commissionRate.source,
       paymentProcessing: `${Number((PAYMENT_PROCESSING_RATE * 100).toFixed(2))}% + $${PAYMENT_PROCESSING_FIXED} (card payments only — not charged for COD or bank transfer)`,
       digitalDelivery: 'Included',
       aiCredits: '750 / month',
@@ -605,6 +633,7 @@ export class FinanceService {
 
   async requestPayout(sellerId: string, storeId: string, dto: RequestPayoutDto) {
     await this.verifyStoreOwnership(sellerId, storeId);
+    await this.assertKycApproved(sellerId);
     const amount = this.normalizeAmount(dto.amount);
 
     const method = await this.methodModel.findById(dto.payoutMethodId);
@@ -661,6 +690,7 @@ export class FinanceService {
 
         if (!schedule.defaultPayoutMethodId) { skipped++; continue; }
         if (await this.isPayoutHold(schedule.storeId, schedule.sellerId)) { skipped++; continue; }
+        if (!(await this.isKycApproved(schedule.sellerId))) { skipped++; continue; }
 
         const currency = schedule.currency || 'USD';
         const [method, balance, hasPendingPayout] = await Promise.all([
@@ -945,6 +975,7 @@ export class FinanceService {
     if (dto.externalAccountId !== undefined) method.externalAccountId = dto.externalAccountId;
     if (dto.currency !== undefined)    method.currency = dto.currency;
 
+    if (destinationChanged) (method as any).destinationChangedAt = new Date();
     if (destinationChanged && method.status !== 'pending_verification') {
       method.status = 'pending_verification';
       method.verifiedByAdminId = null;
@@ -1282,7 +1313,7 @@ export class FinanceService {
       currency,
       // New names first; the old commission* names stay as aliases for existing clients.
       platformFeeRate: commissionRate.rate,
-      platformFeeText: await this.platformFeeText(),
+      platformFeeText: await this.platformFeeText(storeId),
       platformFee: s.commission,
       codPlatformFeeOwed: s.codCommissionOwed,
       commissionRate: commissionRate.rate,
@@ -1738,6 +1769,7 @@ export class FinanceService {
         if (!minimums.has(currency)) minimums.set(currency, await this.adminConfigService.getPayoutMinimum(currency));
         const amount = this.round(b.availableBalance ?? 0);
         if (amount < minimums.get(currency)! || amount <= 0) { skip('below_minimum'); continue; }
+        if (!(await this.isKycApproved(b.sellerId))) { skip('kyc_not_approved'); continue; }
 
         const [method, inFlight] = await Promise.all([
           this.methodModel.findOne({ storeId: b.storeId, currency, isDefault: true, status: 'active' }),
@@ -1931,6 +1963,14 @@ export class FinanceService {
     if (pending && await this.isPayoutHold(pending.storeId, pending.sellerId)) {
       throw new BadRequestException('This seller is suspended - the payout is on hold. Unsuspend the seller to pay it, or reject it to return the money to their balance');
     }
+    if (pending && !(await this.isKycApproved(pending.sellerId))) {
+      throw new BadRequestException('This seller has not completed identity verification (KYC). Approve their KYC first, or reject this payout to return the money to their balance');
+    }
+    if (pending && this.trust) {
+      // Trust & Safety: bank details just changed, refund/cancel spikes, shared accounts, self-orders.
+      const blocked = await this.trust.payoutCheck(payoutId);
+      if (blocked) throw new BadRequestException(blocked);
+    }
     if (pending && pending.payoutMethodId !== 'admin-manual') {
       const method = await this.methodModel.findById(pending.payoutMethodId).select('status').lean<{ status: string }>();
       if (!method || method.status !== 'active') {
@@ -2120,6 +2160,7 @@ export class FinanceService {
     requestedCurrency?: string,
   ) {
     const store = await this.verifyStoreExistsForAdmin(storeId);
+    await this.assertKycApproved(store.sellerId, true);
     amount = this.normalizeAmount(amount);
     if (amount > MANUAL_PAYOUT_MAX) throw new BadRequestException(`A single manual payout cannot exceed ${MANUAL_PAYOUT_MAX.toLocaleString('en-US')}`);
     if (requestedCurrency !== undefined && !MANUAL_PAYOUT_CURRENCIES.includes(requestedCurrency)) {
@@ -2329,14 +2370,30 @@ export class FinanceService {
    *  override / category / default) — shared by `recordSale` and the COD
    *  commission debit so the two can never drift. */
   private async platformCommission(storeId: string, saleAmount: number, currency = 'USD', feeItems?: FeeItem[], fxSnapshots?: any[]) {
+    // Managed (MOU) store: the MOU commission on the item price REPLACES every other fee (per-type platform
+    // fees, Premium line fees, commission rules). `saleAmount` never includes shipping.
+    const mouRate = await this.managedMouRate(storeId);
+    if (mouRate !== null) return { rate: mouRate, source: 'managed_mou', platformFee: this.round(Math.max(0, saleAmount) * mouRate) };
     const perType = await this.perTypePlatformFee(saleAmount, currency, feeItems, fxSnapshots);
     if (perType) return perType;
     const { rate, source } = await this.commissionRulesService.resolveRate(storeId);
     return { rate, source, platformFee: this.round(saleAmount * rate) };
   }
 
-  /** Seller-facing text of the configured platform fees, e.g. "20% digital, 10% physical" (null when unset). */
-  private async platformFeeText(): Promise<string | null> {
+  /** MOU commission (fraction) of a managed store, or null for a self-managed store. */
+  private async managedMouRate(storeId: any): Promise<number | null> {
+    if (!storeId) return null;
+    let q: any = this.storeModel.findById(storeId);
+    if (typeof q?.select === 'function') q = q.select('managementType +mou');
+    if (typeof q?.lean === 'function') q = q.lean();
+    return managedCommissionRate(await q);
+  }
+
+  /** Seller-facing text of the configured platform fees, e.g. "20% digital, 10% physical" (null when unset).
+   *  A managed store sees its MOU commission instead. */
+  private async platformFeeText(storeId?: any): Promise<string | null> {
+    const mouRate = await this.managedMouRate(storeId);
+    if (mouRate !== null) return `${Number((mouRate * 100).toFixed(2))}% per sale (Edudeen-managed store, per your MOU)`;
     const fees: any = typeof this.adminConfigService?.getPlatformFees === 'function'
       ? await this.adminConfigService.getPlatformFees().catch(() => null) : null;
     const label = (r: any) => (r?.mode === 'percentage' ? `${Number(Number(r.value).toFixed(2))}%` : r?.mode === 'fixed' ? `$${Number(Number(r.value).toFixed(2))} per item` : null);
@@ -2348,6 +2405,8 @@ export class FinanceService {
   /** Single fee rate (0-1) shown in seller screens: the admin's Platform fees when digital and physical are
    *  the same percentage, otherwise the legacy commission rule. */
   private async displayFeeRate(storeId: any): Promise<{ rate: number; source: string }> {
+    const mouRate = await this.managedMouRate(storeId);
+    if (mouRate !== null) return { rate: mouRate, source: 'managed_mou' };
     const fees: any = typeof this.adminConfigService?.getPlatformFees === 'function'
       ? await this.adminConfigService.getPlatformFees().catch(() => null) : null;
     const d = fees?.digital; const p = fees?.physical;
@@ -2556,7 +2615,195 @@ export class FinanceService {
           );
         }
       }
+
+      // Dispatch Phase 3: a package Edudeen paid for outside the wallet (credit / cash / bank / online at pickup) is
+      // taken straight back out in this same transaction, so this credit can never be paid out a second time.
+      await this.offsetPickupSettlementInSale({ storeId, sellerId, orderId, currency, netAmount, saleTxId: saleTx._id, balance, session });
     });
+  }
+
+  // ── Dispatch Phase 3: packages paid outside the wallet ─────────────────────
+  // A pickup_settlements row (src/dispatch) says how the seller is paid for one package Edudeen picked up. For every
+  // method but 'wallet', the package's net credit must leave the wallet exactly once: here (sale credited after the
+  // settlement exists, the usual order) or in offsetPickupSettlement (sale already credited). The settlement row's
+  // `offsetApplied` flag is claimed atomically inside the transaction, so the two paths can never both apply it.
+
+  private pickupSettlementCollection(): any {
+    const c: any = this.connection as any;
+    return typeof c?.collection === 'function' ? c.collection('pickup_settlements') : null;
+  }
+
+  private async offsetPickupSettlementInSale(a: {
+    storeId: string; sellerId: string; orderId: string; currency: string; netAmount: number; saleTxId: unknown; balance: any; session: ClientSession;
+  }) {
+    const coll = this.pickupSettlementCollection();
+    if (!coll) return;
+    const net = this.round(a.netAmount);
+    const now = new Date();
+    const res: any = await coll.findOneAndUpdate(
+      { storeId: a.storeId, orderId: a.orderId, method: { $ne: 'wallet' }, status: { $ne: 'void' }, offsetApplied: { $ne: true } },
+      { $set: { offsetApplied: true, offsetAmount: net, finalShare: net, offsetAt: now }, $push: { history: { action: 'wallet_offset', at: now, actorId: 'system', note: `Sale credited (${net}); taken out of the wallet` } } },
+      { session: a.session, returnDocument: 'after' },
+    );
+    const doc: any = res && typeof res === 'object' && 'value' in res && 'ok' in res ? res.value : res;
+    if (!doc) return;
+    // The credit just went to pending: take it back out and close the sale row so clearing never moves it.
+    a.balance.pendingBalance = this.round(a.balance.pendingBalance - net);
+    this.reevaluateDebtFlag(a.balance);
+    await a.balance.save({ session: a.session });
+    await this.txModel.updateOne({ _id: a.saleTxId as any }, { $set: { status: 'completed', 'metadata.settledOutsideWallet': String(doc._id) } }, { session: a.session });
+    const tx = await new this.txModel({
+      storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+      type: 'adjustment', amount: -net,
+      balanceBefore: a.balance.availableBalance, balanceAfter: a.balance.availableBalance,
+      description: offsetDescription(doc.method, doc.orderNumber),
+      referenceId: a.orderId, referenceType: 'order', status: 'completed',
+      metadata: { pickupSettlement: true, settlementId: String(doc._id), method: doc.method, bucket: 'pending' },
+    }).save({ session: a.session });
+    await coll.updateOne(
+      { _id: doc._id },
+      { $set: { offsetTxId: String(tx._id), status: settlementStatus({ ...doc, finalShare: net }) } },
+      { session: a.session },
+    );
+  }
+
+  /** Sale already credited when the settlement was made: neutralise it now (pending if not cleared yet, else available). */
+  async offsetPickupSettlement(settlementId: string): Promise<{ status: 'applied' | 'already' | 'not_credited' | 'skipped'; amount?: number }> {
+    const coll = this.pickupSettlementCollection();
+    if (!coll || !isValidObjectId(settlementId)) return { status: 'skipped' };
+    return this.withTransaction(async (session) => {
+      const s: any = await coll.findOne({ _id: new Types.ObjectId(settlementId) }, { session });
+      if (!s || s.method === 'wallet' || s.status === 'void') return { status: 'skipped' as const };
+      if (s.offsetApplied) return { status: 'already' as const };
+      const sale: any = await this.txModel.findOne({ storeId: s.storeId, referenceId: s.orderId, referenceType: 'order', type: 'sale' }).session(session).lean();
+      if (!sale) return { status: 'not_credited' as const };
+      const net = this.round(Number(sale.metadata?.netAmount ?? 0));
+      const now = new Date();
+      const claim = await coll.updateOne(
+        { _id: s._id, offsetApplied: { $ne: true } },
+        { $set: { offsetApplied: true, offsetAmount: net, finalShare: net, offsetAt: now }, $push: { history: { action: 'wallet_offset', at: now, actorId: 'system', note: `Sale already credited (${net}); taken out of the wallet` } } },
+        { session },
+      );
+      if (claim.modifiedCount !== 1) return { status: 'already' as const };
+      const currency = sale.currency || s.currency;
+      const balance = await this.getOrCreateBalance(s.storeId, s.sellerId, currency, session);
+      // Claim the sale row: still pending → it never reaches "available"; already cleared → take it from available.
+      const flip = await this.txModel.updateOne({ _id: sale._id, status: 'pending' }, { $set: { status: 'completed', 'metadata.settledOutsideWallet': settlementId } }, { session });
+      const bucket = flip.modifiedCount === 1 ? 'pending' : 'available';
+      if (bucket === 'pending') balance.pendingBalance = this.round(balance.pendingBalance - net);
+      else balance.availableBalance = this.round(balance.availableBalance - net);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: s.storeId, sellerId: s.sellerId, currency,
+        type: 'adjustment', amount: -net,
+        balanceBefore: balance.availableBalance, balanceAfter: balance.availableBalance,
+        description: offsetDescription(s.method, s.orderNumber),
+        referenceId: s.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, settlementId, method: s.method, bucket },
+      }).save({ session });
+      await coll.updateOne({ _id: s._id }, { $set: { offsetTxId: String(tx._id), status: settlementStatus({ ...s, finalShare: net }) } }, { session });
+      return { status: 'applied' as const, amount: net };
+    });
+  }
+
+  /**
+   * Trust & Safety advance: the buyer paid part of a cash-on-delivery package to Edudeen online and the seller collected only
+   * the rest in cash, so that part is owed to the seller. Credited once per (order, package, purpose) to the available balance
+   * (the money is already in Edudeen's hands). Books Dr Customer advances / Cr Seller payables (posting rule codAdvance).
+   */
+  async creditCodAdvance(a: { storeId: string; sellerId: string; orderId: string; orderNumber?: string | null; sellerOrderId: string; amount: number; currency: string; kept?: boolean }): Promise<{ txId: string; already: boolean }> {
+    const amount = this.round(Math.abs(a.amount));
+    if (!(amount > 0)) throw new BadRequestException('Nothing to credit');
+    const ref = `${a.orderId}:${a.sellerOrderId}:${a.kept ? 'kept' : 'applied'}`;
+    return this.withTransaction(async (session) => {
+      const existing: any = await this.txModel.findOne({ storeId: a.storeId, type: 'adjustment', 'metadata.codAdvanceRef': ref }).session(session).lean();
+      if (existing) return { txId: String(existing._id), already: true };
+      const balance = await this.getOrCreateBalance(a.storeId, a.sellerId, a.currency, session);
+      const before = balance.availableBalance;
+      balance.availableBalance = this.round(balance.availableBalance + amount);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+        type: 'adjustment', amount, balanceBefore: before, balanceAfter: balance.availableBalance,
+        description: `${a.orderNumber ? `Order #${a.orderNumber}` : 'Order'} — ${a.kept ? 'advance kept after the buyer refused the parcel' : 'advance the buyer paid online'}`.slice(0, 300),
+        referenceId: a.orderId, referenceType: 'order', status: 'completed',
+        metadata: { codAdvance: true, codAdvanceRef: ref, sellerOrderId: a.sellerOrderId, kept: !!a.kept },
+      }).save({ session });
+      return { txId: String(tx._id), already: false };
+    });
+  }
+
+  /** The settlement was voided or switched back to the wallet: give the package back to the wallet (once). */
+  async reversePickupOffset(settlementId: string, reason: string): Promise<{ status: 'reversed' | 'not_applied' | 'skipped'; amount?: number }> {
+    const coll = this.pickupSettlementCollection();
+    if (!coll || !isValidObjectId(settlementId)) return { status: 'skipped' };
+    return this.withTransaction(async (session) => {
+      const s: any = await coll.findOne({ _id: new Types.ObjectId(settlementId) }, { session });
+      if (!s) return { status: 'skipped' as const };
+      if (!s.offsetApplied) return { status: 'not_applied' as const };
+      const amount = this.round(Number(s.offsetAmount) || 0);
+      const now = new Date();
+      const claim = await coll.updateOne(
+        { _id: s._id, offsetApplied: true },
+        { $set: { offsetApplied: false, offsetAmount: null, offsetAt: null, offsetTxId: null }, $push: { history: { action: 'wallet_offset_reversed', at: now, actorId: 'system', note: `${amount} returned to the wallet: ${reason}`.slice(0, 300) } } },
+        { session },
+      );
+      if (claim.modifiedCount !== 1) return { status: 'not_applied' as const };
+      const sale: any = await this.txModel.findOne({ storeId: s.storeId, referenceId: s.orderId, referenceType: 'order', type: 'sale' }).session(session).lean();
+      const currency = sale?.currency || s.currency;
+      const balance = await this.getOrCreateBalance(s.storeId, s.sellerId, currency, session);
+      balance.availableBalance = this.round(balance.availableBalance + amount);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      await new this.txModel({
+        storeId: s.storeId, sellerId: s.sellerId, currency,
+        type: 'adjustment', amount,
+        balanceBefore: this.round(balance.availableBalance - amount), balanceAfter: balance.availableBalance,
+        description: `${s.orderNumber ? `Order #${s.orderNumber}` : 'Order'} — back to your wallet (${reason})`.slice(0, 300),
+        referenceId: s.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, settlementId, reversal: true },
+      }).save({ session });
+      return { status: 'reversed' as const, amount };
+    });
+  }
+
+  /** Recovery of an overpaid pickup by deducting it from the seller's available balance (once per payment id). */
+  async deductPickupRecovery(a: { storeId: string; sellerId: string; currency: string; amount: number; settlementId: string; paymentId: string; orderId: string; orderNumber?: string | null }): Promise<{ txId: string; already: boolean }> {
+    const amount = this.round(Math.abs(a.amount));
+    if (!(amount > 0)) throw new BadRequestException('Enter an amount above 0.');
+    return this.withTransaction(async (session) => {
+      const existing: any = await this.txModel.findOne({ storeId: a.storeId, type: 'adjustment', 'metadata.pickupPaymentId': a.paymentId }).session(session).lean();
+      if (existing) return { txId: String(existing._id), already: true };
+      const balance = await this.getOrCreateBalance(a.storeId, a.sellerId, a.currency, session);
+      const before = balance.availableBalance;
+      balance.availableBalance = this.round(balance.availableBalance - amount);
+      this.reevaluateDebtFlag(balance, 'Pickup overpayment recovered from the wallet');
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+        type: 'adjustment', amount: -amount, balanceBefore: before, balanceAfter: balance.availableBalance,
+        description: `${a.orderNumber ? `Order #${a.orderNumber}` : 'Order'} — overpaid at pickup, recovered from your wallet`,
+        referenceId: a.orderId, referenceType: 'order', status: 'completed',
+        metadata: { pickupSettlement: true, recovery: true, settlementId: a.settlementId, pickupPaymentId: a.paymentId },
+      }).save({ session });
+      return { txId: String(tx._id), already: false };
+    });
+  }
+
+  /** The seller's share of one package as the sale credit will compute it (same commission rules as recordSale). */
+  async pickupShareEstimate(order: any, so: any) {
+    const itemsTotal = this.round(so.settlementAmount != null ? Number(so.settlementAmount) : Number(so.subtotal ?? 0) + Number(so.platformSponsoredDiscountUSD ?? 0));
+    const currency = so.settlementCurrency ?? order.currency ?? 'USD';
+    const shippingCredit = shippingCreditFor(order, so);
+    const { rate, source, platformFee } = await this.platformCommission(String(so.storeId), itemsTotal, currency, feeItemsFor(so), order.fxSnapshots ?? []);
+    const processingFee = order.paymentType === 'stripe' ? this.round((itemsTotal + shippingCredit) * PAYMENT_PROCESSING_RATE + PAYMENT_PROCESSING_FIXED) : 0;
+    return {
+      itemsTotal, currency, shippingCredit,
+      commission: this.round(platformFee), commissionRate: rate, commissionSource: source ?? null, processingFee,
+      share: this.round(itemsTotal - platformFee - processingFee + shippingCredit),
+    };
   }
 
   // ── Durable sale-credit outbox ───────────────────────────────────────────
@@ -2605,6 +2852,247 @@ export class FinanceService {
       else await this.alertCreditFailure(args.storeId, args.orderId, msg, false);
       return { creditStatus: 'pending', jobId: job ? String(job._id) : undefined, error: msg };
     }
+  }
+
+  // ── Gift card credit (paid store gift cards) ─────────────────────────────
+  // A store gift card bought on Edudeen's Stripe is money Edudeen holds. When the buyer spends it, the package's
+  // normal sale credit covers only what was paid by other means, so the gift card part is credited here, at the
+  // same moment as the sale (every recordSaleDurable call site), net of the same commission. Idempotent per
+  // (order, store) via metadata.giftCardCreditKey (unique index). See gift-card-credit.util.ts.
+
+  private convertAmount(amount: number, from: string, to: string, fxSnapshots?: any[]): number {
+    if (!(amount > 0) || from === to) return this.round(amount);
+    return this.round(this.requireFx().convertWithSnapshots(amount, from, to, (fxSnapshots as any) ?? []));
+  }
+
+  /** What crediting the gift card part of this package would do (no writes). `skip` explains why there is nothing. */
+  async giftCardCreditPlan(order: any, so: any): Promise<
+    | { skip: string }
+    | { key: string; storeId: string; sellerId: string; orderId: string; checkoutId: string | null; currency: string; giftCardId: string; gross: number; fee: number; net: number; feeRate: number; feeRateSource: string; clearingDays: number }
+  > {
+    const orderId = String(order?._id ?? '');
+    if (!order?.giftCardCode) return { skip: 'no gift card on this order' };
+    if (!so?.storeId || !so?.sellerId) return { skip: 'package has no store' };
+    if (so.status === 'cancelled' || so.status === 'refunded') return { skip: `package ${so.status}` };
+    const share = giftCardShareOfPackage(so);
+    if (!(share > 0)) return { skip: 'no gift card value on this package' };
+    const card: any = await this.db.repositories.giftCardModel
+      .findOne({ storeId: String(so.storeId), code: String(order.giftCardCode).toUpperCase() })
+      .select('issuedBy currency').lean();
+    if (!card) return { skip: 'gift card not found' };
+    if (card.issuedBy !== 'purchase') return { skip: 'seller-issued card (no money was paid for it)' };
+
+    const currency = so.settlementCurrency ?? order.currency ?? 'USD';
+    const fx = (order.fxSnapshots as any[]) ?? [];
+    const wanted = this.convertAmount(share, order.currency ?? currency, currency, fx);
+
+    // Never credit more than this checkout really took from the card at this store (minus restores and what other
+    // orders of the same checkout already hold) — a card can pay for a physical and a digital order at once.
+    const moves: any[] = order.checkoutId
+      ? await this.db.repositories.giftCardTransactionModel.find({ storeId: String(so.storeId), giftCardId: String(card._id), checkoutId: String(order.checkoutId) }).select('type amount').lean()
+      : [];
+    const redeemed = moves.filter((m) => m.type === 'redeem').reduce((s, m) => s - Number(m.amount ?? 0), 0);
+    const restored = moves.filter((m) => m.type === 'refund').reduce((s, m) => s + Number(m.amount ?? 0), 0);
+    const cardCur = card.currency ?? currency;
+    let creditedElsewhere = 0;
+    if (order.checkoutId) {
+      const others: any[] = await this.txModel
+        .find({ storeId: String(so.storeId), referenceType: GIFT_CARD_REF_TYPE, 'metadata.giftCard': true, 'metadata.checkoutId': String(order.checkoutId), referenceId: { $ne: orderId }, type: { $in: ['sale', 'refund'] } })
+        .select('type amount currency metadata').lean();
+      for (const t of others) {
+        const gross = t.type === 'sale' ? Number(t.amount ?? 0) : -Number(t.metadata?.grossReversed ?? 0);
+        creditedElsewhere += this.convertAmount(Math.abs(gross), t.currency ?? cardCur, cardCur, fx) * Math.sign(gross);
+      }
+    }
+    const capCard = moves.length ? creditableOnCard({ redeemed, restored, creditedElsewhere }) : wanted;
+    const cap = moves.length ? this.convertAmount(capCard, cardCur, currency, fx) : wanted;
+    const gross = this.round(Math.min(wanted, cap));
+    if (!(gross > 0)) return { skip: 'nothing left on the card for this order (restored to the buyer)' };
+
+    const base = packagePayoutBasis(so);
+    const feeItems = feeItemsFor(so);
+    const alone = (await this.platformCommission(String(so.storeId), base, currency, feeItems, fx)).platformFee;
+    const withGift = await this.platformCommission(String(so.storeId), this.round(base + gross), currency, feeItemsWithGiftCard(feeItems, so.items), fx);
+    const fee = giftCardFee(withGift.platformFee, alone, gross);
+    return {
+      key: giftCardCreditKey(orderId, String(so.storeId)),
+      storeId: String(so.storeId), sellerId: String(so.sellerId), orderId, checkoutId: order.checkoutId ? String(order.checkoutId) : null,
+      currency, giftCardId: String(card._id), gross, fee, net: this.round(gross - fee),
+      feeRate: gross > 0 ? this.round((fee / gross) * 10_000) / 10_000 : 0, feeRateSource: withGift.source,
+      clearingDays: clearingDaysForRail(order.paymentType ?? ''),
+    };
+  }
+
+  /**
+   * Credits the seller for the paid gift card part of a package. Called next to every sale credit (also for
+   * Connect-settled and fully gift-card-paid packages, which have no wallet sale credit of their own) and by the
+   * admin "Gift card settlements" screen for past orders. Never throws: a failure is logged and the package shows
+   * up on that screen, so it can be credited later with the same idempotent key.
+   */
+  async creditGiftCardForPackage(order: any, so: any, actor?: { id: string; role: string }): Promise<{ status: 'credited' | 'already' | 'skipped' | 'failed'; reason?: string; gross?: number; fee?: number; net?: number; currency?: string }> {
+    try {
+      const plan = await this.giftCardCreditPlan(order, so);
+      if ('skip' in plan) return { status: 'skipped', reason: plan.skip };
+      const done = await this.withTransaction(async (session) => {
+        if (await this.txModel.exists({ 'metadata.giftCardCreditKey': plan.key }).session(session)) return false;
+        const balance = await this.getOrCreateBalance(plan.storeId, plan.sellerId, plan.currency, session);
+        const balanceBefore = balance.availableBalance;
+        balance.pendingBalance = this.round(balance.pendingBalance + plan.net);
+        balance.totalRevenue = this.round(balance.totalRevenue + plan.gross);
+        balance.totalFees = this.round(balance.totalFees + plan.fee);
+        this.reevaluateDebtFlag(balance);
+        await balance.save({ session });
+        const common = { storeId: plan.storeId, sellerId: plan.sellerId, currency: plan.currency, referenceId: plan.orderId, referenceType: GIFT_CARD_REF_TYPE, balanceBefore, balanceAfter: balance.availableBalance };
+        await new this.txModel({
+          ...common, type: 'sale', amount: plan.gross, status: 'pending',
+          description: `Gift card payment — Order #${plan.orderId}`,
+          metadata: {
+            giftCard: true, giftCardCreditKey: plan.key, giftCardId: plan.giftCardId, checkoutId: plan.checkoutId,
+            platformFee: plan.fee, processingFee: 0, netAmount: plan.net, clearingDays: plan.clearingDays,
+            feeRate: plan.feeRate, feeRateSource: plan.feeRateSource, paymentMethodType: 'gift_card',
+          },
+        }).save({ session });
+        if (plan.fee > 0) {
+          await new this.txModel({
+            ...common, type: 'fee', amount: -plan.fee, status: 'completed',
+            description: `Platform Fee (${(plan.feeRate * 100).toFixed(1)}%) on gift card payment — Order #${plan.orderId}`,
+            metadata: { giftCard: true, giftCardCreditOf: plan.key, platformFee: plan.fee, processingFee: 0, feeRateSource: plan.feeRateSource, paymentMethodType: 'gift_card' },
+          }).save({ session });
+        }
+        return true;
+      });
+      if (!done) return { status: 'already' };
+      void this.activityLogService.log({
+        storeId: plan.storeId, category: 'finance', action: 'gift_card_credit',
+        description: `Gift card payment credited for order #${plan.orderId}: ${plan.currency} ${plan.gross} − fee ${plan.fee} = ${plan.net}`,
+        actorId: actor?.id ?? 'system', actorRole: actor?.role ?? 'system', targetId: plan.orderId, targetType: 'order',
+      })?.catch?.(() => undefined);
+      return { status: 'credited', gross: plan.gross, fee: plan.fee, net: plan.net, currency: plan.currency };
+    } catch (e: any) {
+      // A duplicate-key error means a concurrent call already credited it.
+      if (e?.code === 11000) return { status: 'already' };
+      const msg = e?.message ?? String(e);
+      this.logger.error(`Gift card credit failed for order ${order?._id} / store ${so?.storeId}: ${msg}`);
+      await this.activityLogService.log({
+        storeId: so?.storeId ?? 'platform', category: 'finance', action: 'gift_card_credit_failed',
+        description: `Gift card credit for order #${order?._id} failed and is listed under Accounting > Gift card settlements: ${msg}`,
+        actorId: 'system', actorRole: 'system', targetId: String(order?._id ?? ''), targetType: 'order', isSecurityAlert: true,
+      }).catch(() => undefined);
+      return { status: 'failed', reason: msg };
+    }
+  }
+
+  /**
+   * The buyer got `restored` (card currency) back on the card for this order after the seller was credited for it:
+   * take back the same share of the credit (gross minus the returned fee). Idempotent per refKey. Nothing to do when
+   * the gift card part was never credited (a later credit only counts what is still on the card's books).
+   */
+  async reverseGiftCardCredit(args: { storeId: string; orderId: string; restored: number; currency: string; refKey: string; fxSnapshots?: any[] }) {
+    const { storeId, orderId, refKey } = args;
+    const credit: any = await this.txModel.findOne({ storeId, referenceType: GIFT_CARD_REF_TYPE, referenceId: orderId, type: 'sale', 'metadata.giftCard': true }).lean();
+    if (!credit) return { reversed: 0 };
+    const restored = this.convertAmount(args.restored, args.currency || credit.currency, credit.currency, args.fxSnapshots);
+    const key = giftCardReversalKey(orderId, storeId, refKey);
+    try {
+      const out = await this.withTransaction(async (session) => {
+        if (await this.txModel.exists({ 'metadata.giftCardReversalKey': key }).session(session)) return null;
+        const prior: any[] = await this.txModel.find({ storeId, referenceType: GIFT_CARD_REF_TYPE, referenceId: orderId, type: 'refund', 'metadata.giftCard': true }, null, { session }).lean();
+        const already = prior.reduce((s, t) => s + Number(t.metadata?.grossReversed ?? 0), 0);
+        const part = reversalPortion({ gross: Number(credit.amount), fee: Number(credit.metadata?.platformFee ?? 0) }, already, restored);
+        if (!(part.gross > 0)) return null;
+        const balance = await this.getOrCreateBalance(storeId, credit.sellerId, credit.currency, session);
+        const balanceBefore = balance.availableBalance;
+        // Same order as recordRefund: available first, the rest from pending (may go negative = debt).
+        if (balance.availableBalance >= part.net) balance.availableBalance = this.round(balance.availableBalance - part.net);
+        else {
+          const fromAvailable = Math.max(0, balance.availableBalance);
+          balance.availableBalance = this.round(balance.availableBalance - fromAvailable);
+          balance.pendingBalance = this.round(balance.pendingBalance - (part.net - fromAvailable));
+        }
+        balance.totalRefunds = this.round(balance.totalRefunds + part.gross);
+        balance.totalFees = this.round(balance.totalFees - part.fee);
+        this.reevaluateDebtFlag(balance, `Gift card refund on order #${orderId} exceeded the seller's held balance`);
+        await balance.save({ session });
+        await new this.txModel({
+          storeId, sellerId: credit.sellerId, currency: credit.currency, type: 'refund', amount: -part.net,
+          balanceBefore, balanceAfter: balance.availableBalance, status: 'completed',
+          description: `Gift card part refunded to the buyer's card — Order #${orderId}${part.fee > 0 ? ` (fee ${part.fee} returned)` : ''}`,
+          referenceId: orderId, referenceType: GIFT_CARD_REF_TYPE,
+          metadata: { giftCard: true, giftCardReversalKey: key, grossReversed: part.gross, feeReturned: part.fee, feeRateSource: credit.metadata?.feeRateSource ?? null, refKey, checkoutId: credit.metadata?.checkoutId ?? null },
+        }).save({ session });
+        return part;
+      });
+      return { reversed: out?.net ?? 0 };
+    } catch (e: any) {
+      if (e?.code === 11000) return { reversed: 0 };
+      throw e;
+    }
+  }
+
+  /**
+   * Admin "Gift card settlements": completed packages paid partly or fully with a PAID gift card whose gift card part
+   * was never credited (orders from before automatic crediting, or a credit that failed). Read-only.
+   */
+  async giftCardSettlementCandidates(opts: { since: Date; limit?: number }) {
+    const limit = clampInt(opts.limit, 2000, 1, 5000);
+    const orders: any[] = await this.db.repositories.orderModel
+      .find({ giftCardCode: { $ne: null }, giftCardDiscountTotal: { $gt: 0 }, createdAt: { $gte: opts.since }, isDelete: { $ne: true } })
+      .select('orderNumber checkoutId currency fxSnapshots paymentType giftCardCode sellerOrders createdAt')
+      .sort({ createdAt: 1 }).limit(limit + 1).lean();
+    const truncated = orders.length > limit;
+    const rows: any[] = [];
+    const credited = new Set(
+      ((await this.txModel.find({ referenceType: GIFT_CARD_REF_TYPE, type: 'sale', 'metadata.giftCard': true, referenceId: { $in: orders.map((o) => String(o._id)) } }).select('metadata.giftCardCreditKey').lean()) as any[])
+        .map((t) => t.metadata?.giftCardCreditKey),
+    );
+    for (const o of orders.slice(0, limit)) {
+      for (const so of o.sellerOrders ?? []) {
+        if (so.status !== 'completed') continue; // credited when the package completes, like the sale itself
+        if (!(giftCardShareOfPackage(so) > 0)) continue;
+        if (credited.has(giftCardCreditKey(String(o._id), String(so.storeId)))) continue;
+        let plan: any;
+        try { plan = await this.giftCardCreditPlan(o, so); } catch (e: any) { plan = { skip: `cannot compute: ${e?.message ?? e}` }; }
+        if ('skip' in plan) continue;
+        rows.push({ orderId: String(o._id), orderNumber: o.orderNumber ?? null, storeId: plan.storeId, currency: plan.currency, gross: plan.gross, fee: plan.fee, net: plan.net, completedAt: so.deliveredAt ?? so.paidAt ?? o.createdAt });
+      }
+    }
+    const storeIds = [...new Set(rows.map((r) => r.storeId))];
+    const stores: any[] = storeIds.length ? await this.storeModel.find({ _id: { $in: storeIds } }).select('name').lean() : [];
+    const names = new Map(stores.map((s) => [String(s._id), s.name ?? null]));
+    const byStore = new Map<string, any>();
+    for (const r of rows) {
+      const k = `${r.storeId}:${r.currency}`;
+      const g = byStore.get(k) ?? { storeId: r.storeId, storeName: names.get(r.storeId) ?? null, currency: r.currency, packages: 0, gross: 0, fee: 0, net: 0 };
+      g.packages += 1; g.gross = this.round(g.gross + r.gross); g.fee = this.round(g.fee + r.fee); g.net = this.round(g.net + r.net);
+      byStore.set(k, g);
+      r.storeName = names.get(r.storeId) ?? null;
+    }
+    return { stores: [...byStore.values()].sort((a, b) => b.net - a.net), packages: rows, truncated };
+  }
+
+  /** Credits the listed past packages (all candidates, or only `storeIds`). Same idempotent credit as the automatic one. */
+  async applyGiftCardSettlements(opts: { since: Date; storeIds?: string[] | null; actorId: string; ip?: string; userAgent?: string }) {
+    const want = opts.storeIds?.length ? new Set(opts.storeIds.map(String)) : null;
+    const { packages } = await this.giftCardSettlementCandidates({ since: opts.since });
+    const orderIds = [...new Set(packages.filter((p) => !want || want.has(p.storeId)).map((p) => p.orderId))];
+    const orders: any[] = orderIds.length ? await this.db.repositories.orderModel.find({ _id: { $in: orderIds } }).lean() : [];
+    const byId = new Map(orders.map((o) => [String(o._id), o]));
+    const result = { credited: 0, already: 0, skipped: 0, failed: 0, byCurrency: {} as Record<string, number> };
+    for (const p of packages) {
+      if (want && !want.has(p.storeId)) continue;
+      const o = byId.get(p.orderId);
+      const so = o?.sellerOrders?.find((x: any) => String(x.storeId) === p.storeId);
+      if (!o || !so) { result.skipped++; continue; }
+      const r = await this.creditGiftCardForPackage(o, so, { id: opts.actorId, role: 'admin' });
+      if (r.status === 'credited') { result.credited++; result.byCurrency[r.currency!] = this.round((result.byCurrency[r.currency!] ?? 0) + (r.net ?? 0)); }
+      else result[r.status]++;
+    }
+    await this.activityLogService.log({
+      storeId: 'platform', category: 'accounting', action: 'gift_card_settlements_applied',
+      description: `Gift card settlements: ${result.credited} package(s) credited${want ? ` for ${want.size} store(s)` : ''} (${Object.entries(result.byCurrency).map(([c, n]) => `${c} ${n}`).join(', ') || 'nothing'}); ${result.already} already credited, ${result.skipped} skipped, ${result.failed} failed`,
+      actorId: opts.actorId, actorRole: 'admin', ip: opts.ip, userAgent: opts.userAgent,
+    }).catch(() => undefined);
+    return result;
   }
 
   private async alertCreditFailure(storeId: string, orderId: string, error: string, final: boolean) {

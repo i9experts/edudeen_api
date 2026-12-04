@@ -106,4 +106,9 @@ export class AdminPremiumController {
   @RequireReauth() @Patch('payments/:id/approve') approve(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return this.premium.adminApprove(req.user.userId, id); }
   @UsePipes(PIPE) @Patch('payments/:id/reject')
   reject(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: RejectPremiumPaymentDto) { return this.premium.adminReject(req.user.userId, id, dto.reason); }
+  /** A payment the receipt check accepted automatically: the money is in the account. */
+  @Patch('payments/:id/confirm') confirm(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) { return this.premium.adminConfirm(req.user.userId, id); }
+  /** The money never arrived: reverse the payment and take back the period it bought. */
+  @UsePipes(PIPE) @Patch('payments/:id/reverse')
+  reverse(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: RejectPremiumPaymentDto) { return this.premium.adminReverse(req.user.userId, id, dto.reason); }
 }

@@ -8,7 +8,7 @@ export class DeviceToken {
   @Prop({ required: true })
   userId: string;
 
-  @Prop({ required: true, enum: ['user', 'seller'] })
+  @Prop({ required: true, enum: ['user', 'seller', 'admin'] })
   role: string;
 
   @Prop({ required: true, unique: true })

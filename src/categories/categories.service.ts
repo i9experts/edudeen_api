@@ -16,12 +16,18 @@ import { ReorderCategoriesDto } from './dto/reorder-categories.dto';
 import { generateUniqueSlug } from 'src/common/slug.util';
 import { ActivityLogService } from 'src/activity-log/activity-log.service';
 import {
-  MAX_CATEGORY_DEPTH,
+  MAX_CREATE_DEPTH,
   getAncestorChain,
   getDescendantIds,
   invalidateCategoryTreeCache,
   nestCategories,
 } from './category-tree.util';
+
+import { TtlCache } from '../common/ttl-cache.util';
+import { cleanCategorySettings } from './category-settings.util';
+import {
+  AUDIENCES, AUDIENCE_LABELS, PRODUCT_LANGUAGES, PRODUCT_LANGUAGE_LABELS, curriculaByRegion,
+} from '../common/edu-filters.const';
 
 export interface AdminAuditMeta { adminId: string; ip?: string; userAgent?: string }
 
@@ -32,7 +38,10 @@ export class CategoriesService {
     private readonly activityLogService: ActivityLogService,
   ) {}
 
+  private readonly treeCache = new TtlCache<any>(60_000, 5);
+
   private audit(action: string, description: string, meta: AdminAuditMeta, targetId?: string, metadata?: object) {
+    this.treeCache.clear(); // every admin category write is audited here, so the cached public tree never outlives an edit on this instance
     void this.activityLogService.log({
       storeId: 'platform',
       category: 'settings',
@@ -72,6 +81,7 @@ export class CategoriesService {
     if (dto.image !== undefined) set.image = dto.image;
     if (dto.sortOrder !== undefined) set.sortOrder = dto.sortOrder;
     if (dto.isActive !== undefined) set.status = dto.isActive ? 'active' : 'inactive';
+    Object.assign(set, cleanCategorySettings(dto));
     if (Object.keys(set).length === 0) throw new BadRequestException('Nothing to update');
 
     const updated = await categoryModel.findByIdAndUpdate(id, { $set: set }, { returnDocument: 'after' });
@@ -114,7 +124,9 @@ export class CategoriesService {
 
     const isRoot = !category.parentId;
     const productFilter = isRoot ? { categoryId: id } : { subCategoryId: { $in: subtree } };
-    const storeFilter = { categoryId: id, isDelete: false };
+    // $or matches a store whether it's migrated to `categoryIds` or (not yet re-saved since the array
+    // field shipped) still only carries the legacy scalar `categoryId`.
+    const storeFilter = { $or: [{ categoryIds: id }, { categoryId: id }], isDelete: false };
     const [productCount, storeCount] = await Promise.all([
       repos.productModel.countDocuments({ ...productFilter, isDelete: false }),
       isRoot ? repos.storeModel.countDocuments(storeFilter) : Promise.resolve(0),
@@ -151,10 +163,24 @@ export class CategoriesService {
         productSet = { subCategoryId: target.parentId ? reassignTo : null };
       }
       const p = await repos.productModel.updateMany({ ...productFilter, isDelete: false }, { $set: productSet });
-      const st = isRoot
-        ? await repos.storeModel.updateMany(storeFilter, { $set: { categoryId: reassignTo } })
-        : { modifiedCount: 0 };
-      reassigned = { products: p.modifiedCount, stores: st.modifiedCount };
+      if (isRoot) {
+        // Replace `id` with `reassignTo` WITHIN each matching store's `categoryIds` — never a blind
+        // overwrite, which would wipe out its other (up to MAX_STORE_CATEGORIES - 1) categories.
+        await repos.storeModel.updateMany(
+          { categoryIds: id, isDelete: false },
+          { $set: { 'categoryIds.$[elem]': reassignTo } },
+          { arrayFilters: [{ elem: id }] },
+        );
+        // A store that predates the array field (only the legacy scalar is set) is migrated here too.
+        await repos.storeModel.updateMany(
+          { categoryId: id, isDelete: false, $or: [{ categoryIds: { $exists: false } }, { categoryIds: { $size: 0 } }] },
+          { $set: { categoryIds: [reassignTo] } },
+        );
+        // Legacy scalar: kept in sync as `categoryIds[0]` for every store just touched above.
+        await repos.storeModel.updateMany({ categoryId: id, isDelete: false }, { $set: { categoryId: reassignTo } });
+      }
+      // `storeCount` (computed above, before any of this) already counted every store this touches.
+      reassigned = { products: p.modifiedCount, stores: isRoot ? storeCount : 0 };
     }
 
     if (descendantCount > 0) {
@@ -222,11 +248,16 @@ export class CategoriesService {
       const categoryModel = this.databaseService.repositories.categoryModel;
 
       // 🔒 Permission model:
-      // - Main categories (no parentId) → admin only. This is the curated
-      //   top-level taxonomy sellers pick from when creating a store.
-      // - Subcategories (parentId set) → admin OR seller, nested under any
-      //   active category as long as the whole chain stays within
-      //   MAX_CATEGORY_DEPTH levels (main > sub > sub-sub > sub-sub-sub).
+      // - The whole tree is admin-curated. Sellers ask for a new subcategory through a category request
+      //   (POST /api/categories/requests/...); approving it creates the subcategory (createApprovedSubcategory).
+      // - New categories can be nested at most MAX_CREATE_DEPTH levels (main > sub > sub-sub). Older, deeper
+      //   nodes still load and browse (MAX_CATEGORY_DEPTH), they just cannot get new children.
+      if (role !== 'admin') {
+        throw new ForbiddenException(
+          'Categories are managed by Edudeen. Send a subcategory request from your store\'s Categories page instead.',
+        );
+      }
+      const settings = cleanCategorySettings(createCategoryDto);
       let parent: any = null;
       if (!parentId) {
         if (role !== 'admin') {
@@ -246,13 +277,13 @@ export class CategoriesService {
         // Depth of the parent = number of nodes from it up to its root.
         let depth = 1;
         let cursor: any = parent;
-        while (cursor?.parentId && depth <= MAX_CATEGORY_DEPTH) {
+        while (cursor?.parentId && depth <= MAX_CREATE_DEPTH) {
           cursor = await categoryModel.findOne({ _id: cursor.parentId, isDelete: false });
           depth++;
         }
-        if (depth + 1 > MAX_CATEGORY_DEPTH) {
+        if (depth + 1 > MAX_CREATE_DEPTH) {
           throw new BadRequestException(
-            `Categories can be nested at most ${MAX_CATEGORY_DEPTH} levels deep — "${parent.name}" is already at level ${depth}, so it cannot have subcategories`,
+            `Categories can be nested at most ${MAX_CREATE_DEPTH} levels deep — "${parent.name}" is already at level ${depth}, so it cannot have subcategories`,
           );
         }
       }
@@ -281,10 +312,12 @@ export class CategoriesService {
         image: image,
         description: description,
         sortOrder: sortOrder || 0,
+        ...settings,
         createdBy: userId,
         createdByRole: role,
       });
       invalidateCategoryTreeCache();
+      this.treeCache.clear();
 
       return {
         success: true,
@@ -305,9 +338,41 @@ export class CategoriesService {
     }
   }
 
+  /**
+   * Creates the subcategory a seller asked for once an admin approves the request. Idempotent: an active
+   * category with the same name (case-insensitive) under the same parent is reused, never duplicated.
+   */
+  async createApprovedSubcategory(adminId: string, parentId: string, name: string): Promise<{ id: string; created: boolean }> {
+    if (!isValidObjectId(parentId)) throw new BadRequestException('The store has no valid main category to add this under');
+    const categoryModel = this.databaseService.repositories.categoryModel;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const existing: any = await categoryModel.findOne({ parentId, isDelete: false, name: { $regex: `^${escaped}$`, $options: 'i' } }).select('_id').lean();
+    if (existing) return { id: String(existing._id), created: false };
+    const res: any = await this.addCategory(adminId, 'admin', { name, parentId } as CreateCategoryDto);
+    return { id: String(res.data._id), created: true };
+  }
+
+  /** Public: the buyer filters that sit beside the category tree (audience, curriculum by region, language). */
+  getFilterOptions() {
+    return {
+      success: true,
+      data: {
+        audiences: AUDIENCES.map((key) => ({ key, label: AUDIENCE_LABELS[key] })),
+        curricula: curriculaByRegion(),
+        languages: PRODUCT_LANGUAGES.map((key) => ({ key, label: PRODUCT_LANGUAGE_LABELS[key] })),
+      },
+    };
+  }
+
   /** Public tree: every ACTIVE category nested to any depth. One query (not one per node), so it stays fast
    *  however many categories exist. A node under an inactive/deleted parent is hidden with it. */
+  /** The full public tree is the same for everyone and costs a product-count aggregation: served from a 60 s cache (admin category edits clear it). */
   async getCategoryTreeNested(categoryId?: string) {
+    if (categoryId) return this.buildCategoryTreeNested(categoryId);
+    return this.treeCache.get('all', () => this.buildCategoryTreeNested());
+  }
+
+  private async buildCategoryTreeNested(categoryId?: string) {
     const categoryModel = this.databaseService.repositories.categoryModel;
 
     // A non-ObjectId string (e.g. a category name leaking in from stale data) would otherwise throw an

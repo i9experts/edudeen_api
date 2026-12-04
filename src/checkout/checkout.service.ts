@@ -24,6 +24,8 @@ import { GiftCardsService } from 'src/gift-cards/gift-cards.service';
 import { DiscountsService } from 'src/discounts/discounts.service';
 import { configuredHostedProviderIds } from 'src/payment/providers/hosted-providers.registry';
 import { evaluateCod } from 'src/payment/cod-rules.util';
+import { TrustService } from '../trust/trust.service';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { DEFAULT_PK_ZONES, missingDefaultZones } from './default-pk-zones';
 import { sanitizeGiftOptions } from './gift-options.util';
 import { quoteRate, routeClass } from './shipping-rate.util';
@@ -60,6 +62,8 @@ export class CheckoutService {
     @Optional() private readonly premium?: PremiumEntitlementsService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
+    @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {}
 
   private round(n: number) {
@@ -92,12 +96,17 @@ export class CheckoutService {
    *  numbers are read straight off `item.totalPrice`, which already has
    *  subscriber/campaign/coupon discounts baked in, so this stays correct
    *  after `applyCoupon`/`removeCoupon` mutate `items` in place. */
-  private splitSubtotalsByType(items: any[]) {
+  private splitSubtotalsByType(items: any[], checkoutCurrency?: string, fxSnapshots?: FxSnapshot[]) {
+    // Each line's totalPrice is in its OWN seller currency: convert into the checkout currency first (when known).
+    const line = (i: any) =>
+      checkoutCurrency
+        ? this.exchangeRateService.convertWithSnapshots(i.totalPrice, i.currency ?? checkoutCurrency, checkoutCurrency, fxSnapshots ?? [])
+        : i.totalPrice;
     const digitalSubtotal = this.round(
-      items.filter((i) => i.type === 'digital').reduce((s, i) => s + i.totalPrice, 0),
+      items.filter((i) => i.type === 'digital').reduce((s, i) => s + line(i), 0),
     );
     const physicalSubtotal = this.round(
-      items.filter((i) => i.type === 'physical').reduce((s, i) => s + i.totalPrice, 0),
+      items.filter((i) => i.type === 'physical').reduce((s, i) => s + line(i), 0),
     );
     return { digitalSubtotal, physicalSubtotal };
   }
@@ -163,7 +172,24 @@ export class CheckoutService {
    * and turns data problems in a cart (bad ids, a value that fails validation) into a 400 with a message.
    * Genuine server faults (database down, ...) are logged and still 500.
    */
+  // Identical create-checkout requests from the same buyer that overlap in time (a double-fired effect, a double tap,
+  // two tabs) share ONE run, so only one checkout document is made. Per process; later requests start a fresh run.
+  private readonly createCheckoutInFlight = new Map<string, Promise<any>>();
+
   async createCheckout(userId: string, body: any = {}) {
+    let key: string | null = null;
+    try { key = `${userId}|${JSON.stringify(body ?? {})}`; } catch { /* unserialisable body: no sharing */ }
+    if (key) {
+      const running = this.createCheckoutInFlight.get(key);
+      if (running) return running;
+      const run = this.createCheckoutGuarded(userId, body).finally(() => this.createCheckoutInFlight.delete(key!));
+      this.createCheckoutInFlight.set(key, run);
+      return run;
+    }
+    return this.createCheckoutGuarded(userId, body);
+  }
+
+  private async createCheckoutGuarded(userId: string, body: any = {}) {
     try {
       return await this.createCheckoutInner(userId, body);
     } catch (err: any) {
@@ -807,7 +833,17 @@ export class CheckoutService {
           codFeeStoreIds,
         )
       : null;
-    const codOffered = codEligible && (codInfo?.available ?? true);
+    let codOffered = codEligible && (codInfo?.available ?? true);
+    // Trust & Safety: blocked buyers and stores' own COD rules hide COD; risky orders ask for a phone code first.
+    let trust: Awaited<ReturnType<TrustService['assessCheckout']>> = null;
+    if (this.trust && hasPhysical && codOffered) {
+      trust = await this.trust
+        .assessCheckout(userId, { _id: checkout._id, addressId: (checkout as any).addressId, items: checkoutItems, currency: checkoutCurrency, fxSnapshots, shippingByStore: shippingLinesForCod, shippingFee })
+        .catch(() => null);
+      if (trust && !trust.codAllowed) codOffered = false;
+    }
+    // Phase 2: what advance this COD order will ask for after it is placed (shown before the buyer commits).
+    const codAdvance = trust?.advance && this.trustAdvance ? await this.trustAdvance.quote(trust, checkoutCurrency).catch(() => null) : null;
 
     return {
       success: true,
@@ -817,8 +853,13 @@ export class CheckoutService {
         ...(codInfo
           ? {
               cod: {
-                available: codEligible && codInfo.available,
-                reason: !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason,
+                available: codOffered,
+                reason: !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason ?? (trust && !trust.codAllowed ? trust.reason : null),
+                // Risky COD: the buyer confirms the delivery phone with a code before placing the order.
+                otpRequired: !!trust?.otpRequired,
+                otpPhone: trust?.otpRequired ? trust.phoneMasked : null,
+                // { amount, currency, payWithinHours } when the buyer pays part online after placing; null otherwise.
+                advance: codAdvance,
                 maxPerPackage: codInfo.maxPerPackage,
                 feePerPackage: codInfo.feePerPackage,
                 packageCount: codInfo.packageCount,
@@ -852,7 +893,7 @@ export class CheckoutService {
           campaignDiscountUSD: campaignSavingsUSD,
           autoDiscountUSD: autoDiscountSavingsUSD,
           ...(isPremiumBuyer ? { premiumDiscountUSD: premiumSavingsUSD, premiumPlatformDiscountUSD: premiumPlatformSavingsUSD } : {}),
-          ...this.splitSubtotalsByType(checkoutItems),
+          ...this.splitSubtotalsByType(checkoutItems, checkoutCurrency, fxSnapshots as any),
         },
         appliedCampaigns,
         // Lines skipped because their store is not active (unified checkout only); still in the cart.
@@ -947,7 +988,7 @@ export class CheckoutService {
         shippingEstimate,
         subtotal: checkout.subtotal,
         totalAmount,
-        ...this.splitSubtotalsByType(checkout.items as any[]),
+        ...this.splitSubtotalsByType(checkout.items as any[], checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }
@@ -1532,7 +1573,7 @@ export class CheckoutService {
         subtotal: newSubtotal,
         shippingFee: checkout.shippingFee || 0,
         totalAmount: newTotal,
-        ...this.splitSubtotalsByType(items),
+        ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }
@@ -1598,7 +1639,7 @@ export class CheckoutService {
         subtotal: newSubtotal,
         shippingFee: checkout.shippingFee || 0,
         totalAmount: newTotal,
-        ...this.splitSubtotalsByType(items),
+        ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }
@@ -1682,7 +1723,7 @@ export class CheckoutService {
         subtotal: newSubtotal,
         shippingFee: checkout.shippingFee || 0,
         totalAmount: newTotal,
-        ...this.splitSubtotalsByType(items),
+        ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }
@@ -1727,7 +1768,7 @@ export class CheckoutService {
         subtotal: newSubtotal,
         shippingFee: checkout.shippingFee || 0,
         totalAmount: newTotal,
-        ...this.splitSubtotalsByType(items),
+        ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }
@@ -1835,7 +1876,7 @@ export class CheckoutService {
           subtotal: newSubtotal,
           shippingFee: checkout.shippingFee || 0,
           totalAmount: newTotal,
-          ...this.splitSubtotalsByType(items),
+          ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
         },
       };
     }
@@ -1882,7 +1923,7 @@ export class CheckoutService {
         subtotal: newSubtotal,
         shippingFee: checkout.shippingFee || 0,
         totalAmount: newTotal,
-        ...this.splitSubtotalsByType(items),
+        ...this.splitSubtotalsByType(items, checkout.currency, checkout.fxSnapshots as any),
       },
     };
   }

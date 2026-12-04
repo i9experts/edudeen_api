@@ -1,9 +1,13 @@
-﻿import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+﻿import { isOnHold } from '../orders/order-hold.util';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { actingStaffId } from '../common/acting-staff.context';
 import { courierDeliveryEnabled, DEFAULT_COURIER_SETTINGS, DELIVERY_COURIER_IDS } from 'src/checkout/courier-settings.util';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { timingSafeEqual } from 'crypto';
 import { DatabaseService } from 'src/database/databaseservice';
 import { OrdersService } from 'src/orders/orders.service';
+import { TrustService } from '../trust/trust.service';
+import { cashAfterAdvance } from '../trust/trust.util';
 import { parseWeightKg } from 'src/products/price-rules.util';
 import { buildCouriers } from './courier.adapters';
 import type { CourierAdapter, CourierId, ShipmentInput } from './courier.types';
@@ -22,6 +26,7 @@ export class CouriersService {
     private readonly db: DatabaseService,
     private readonly ordersService: OrdersService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   /** Delivery methods a seller may choose, each with a reason when it is not selectable. */
@@ -106,6 +111,7 @@ export class CouriersService {
     if (so.fulfillmentType === 'digital') throw new BadRequestException('Digital orders are not shipped');
     if (!['pending', 'processing'].includes(so.status)) throw new BadRequestException(`This order is already ${so.status}`);
     if (so.shipment?.trackingNumber) throw new BadRequestException('A shipment is already booked for this order');
+    if (isOnHold(order)) throw new BadRequestException("This order is on hold by the Edudeen team — don't book a courier yet");
     const a = order.shippingAddress;
     if (!a?.addressLine1 || !a?.city || !a?.phoneNumber) throw new BadRequestException('The delivery address is incomplete');
 
@@ -114,8 +120,9 @@ export class CouriersService {
     if (isCod && order.currency !== 'PKR') throw new BadRequestException('Cash on delivery bookings need a PKR order');
     // One seller on the order: the buyer pays the whole total (incl. shipping) at the door; otherwise only this store's items.
     // A multi-seller order stores each package's amount (items + its own shipping); older orders fall back to the subtotal.
+    // Less any advance the buyer paid online (Trust & Safety).
     const codAmount = isCod
-      ? Math.round(order.sellerOrders.length === 1 ? order.totalAmount : (so.codAmount > 0 ? so.codAmount : so.subtotal))
+      ? cashAfterAdvance(Math.round(order.sellerOrders.length === 1 ? order.totalAmount : (so.codAmount > 0 ? so.codAmount : so.subtotal)), so.advancePaid)
       : 0;
     let weight = Number(body.weightKg);
     if (!(Number.isFinite(weight) && weight > 0 && weight <= 100)) {
@@ -155,7 +162,10 @@ export class CouriersService {
           [`sellerOrders.${idx}.shipment`]: { courier: adapter.id, trackingNumber: res.trackingNumber, labelUrl: res.labelUrl ?? null, bookedAt: new Date() },
           [`sellerOrders.${idx}.tracking`]: { carrier: adapter.label, trackingNumber: res.trackingNumber, trackingUrl },
         },
-        $push: { [`sellerOrders.${idx}.trackingEvents`]: { status: 'booked', description: `Booked with ${adapter.label}`, location: null, at: new Date(), source: 'seller' } },
+        $push: {
+          [`sellerOrders.${idx}.trackingEvents`]: { status: 'booked', description: `Booked with ${adapter.label}`, location: null, at: new Date(), source: 'seller' },
+          ...(actingStaffId() ? { [`sellerOrders.${idx}.staffActions`]: { action: 'courier_booked', staffId: actingStaffId(), at: new Date() } } : {}),
+        },
       },
     );
     return { success: true, data: { courier: adapter.id, carrier: adapter.label, trackingNumber: res.trackingNumber, trackingUrl, labelUrl: res.labelUrl ?? null, codAmount } };
@@ -189,6 +199,11 @@ export class CouriersService {
         { $push: { [`sellerOrders.${idx}.trackingEvents`]: { status: ev.status, description: ev.description, location: ev.location, at: ev.at, source: adapter.id } } },
       );
       applied++;
+
+      // Trust & Safety learns from refused / returned / undelivered COD parcels.
+      if (ev.status === 'failed' || ev.status === 'returned') {
+        void this.trust?.recordDeliveryOutcome(String(order._id), String(so._id), /refus/i.test(ev.description ?? '') ? 'refused' : ev.status === 'returned' ? 'returned' : 'failed', `courier:${adapter.id}`, ev.description ?? '');
+      }
 
       // Move the order forward through the normal path (notifications, activity log, ledger rules).
       try {

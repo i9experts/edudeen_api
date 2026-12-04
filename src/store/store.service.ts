@@ -18,7 +18,7 @@ import {
 import { promises as dns } from 'dns';
 import { DatabaseService } from 'src/database/databaseservice';
 import { cleanStorePremiumDiscount } from 'src/premium/premium.util';
-import { SellerType, resolveTools, SELECTABLE_STORE_PRODUCT_TYPES, STORE_ANNOUNCEMENT_TYPES } from './schemas/store.schema';
+import { SellerType, resolveTools, SELECTABLE_STORE_PRODUCT_TYPES, STORE_ANNOUNCEMENT_TYPES, MAX_STORE_CATEGORIES, MAX_STORES_PER_SELLER } from './schemas/store.schema';
 import { UploadedAssetsService } from 'src/upload/uploaded-assets.service';
 import { UploadService } from 'src/upload/upload.service';
 import { SUPPORTED_CURRENCIES } from 'src/exchange-rate/schemas/exchange-rate.schema';
@@ -38,7 +38,7 @@ import { CollectionsService } from '../collections/collections.service';
 import { featuredStoreFilter, featuredScore, selectFeatured } from './featured-stores.util';
 import { publicTrust, TRUST_MIN_SAMPLES } from '../messaging/response-stats.util';
 import { parseCatalogParams, classFacetCounts } from './store-catalog-query.util';
-import { cleanFaqs, cleanShippingNote } from './store-policies.util';
+import { cleanFaqs, cleanProductSeries, cleanShippingNote } from './store-policies.util';
 import { cleanHolidayInput, holidayActive, holidayDateLabel, publicHoliday } from './store-holiday.util';
 import { RealtimeService } from 'src/realtime/realtime.service';
 import { cleanEducatorProfile, cleanStoreContactEmail, cleanStoreContactPhone, cleanStoreProfileText } from './store-page.util';
@@ -47,7 +47,7 @@ import { cleanEducatorProfile, cleanStoreContactEmail, cleanStoreContactPhone, c
 // frontend's top-level static route segments (router/index.tsx), reserved so
 // a store can never claim a URL that collides with a real app page.
 const RESERVED_STORE_SLUGS = new Set([
-  'pricing', 'sellers', 'faq', 'privacy-policy', 'terms-of-service', 'seller-terms', 'content-policy', 'report-violation', 'cookie-policy',
+  'pricing', 'sellers', 'faq', 'privacy-policy', 'terms-of-service', 'seller-terms', 'store-invite', 'content-policy', 'report-violation', 'cookie-policy',
   'contact-us', 'account', 'marketplace', 'cart', 'checkout', 'order-success',
   'educationmarketplace', 'education', 'product', 'maintenance', 'login', 'register', 'onboard',
   'forgot-password', 'verify-otp', 'new-password', 'seller', 'admin', 'store',
@@ -102,8 +102,28 @@ export class StoreService {
     if (category.parentId) throw new BadRequestException('Store category must be a main category, not a subcategory');
   }
 
+  /** `store.categoryIds`, falling back to the legacy scalar `categoryId` for a store that predates the
+   *  array field (its own write path syncs `categoryId` from `categoryIds[0]`, so this only matters for
+   *  a row nothing has re-saved since — see migrate-backfill-store-category-ids.ts). */
+  private effectiveCategoryIds(store: { categoryIds?: string[] | null; categoryId?: string | null }): string[] {
+    return store.categoryIds?.length ? store.categoryIds : (store.categoryId ? [store.categoryId] : []);
+  }
+
+  /** Up to MAX_STORE_CATEGORIES main categories, each validated like assertValidRootCategory, no duplicates. */
+  private async assertValidRootCategories(categoryIds: string[]) {
+    if (!categoryIds.length) throw new BadRequestException('Select at least one category');
+    if (categoryIds.length > MAX_STORE_CATEGORIES) throw new BadRequestException(`You can pick up to ${MAX_STORE_CATEGORIES} categories`);
+    if (new Set(categoryIds).size !== categoryIds.length) throw new BadRequestException('Categories must be different from each other');
+    await Promise.all(categoryIds.map((id) => this.assertValidRootCategory(id)));
+  }
+
   async createStore(sellerId: string, body: any) {
-    const { name, logo, categoryId, description, sellerType, productTypes, baseCurrency } = body;
+    const { name, logo, description, sellerType, productTypes, baseCurrency } = body;
+    // `categoryIds` (up to MAX_STORE_CATEGORIES) is the source of truth; a lone `categoryId` (older
+    // caller) is still accepted and normalised into a one-item array.
+    const categoryIds: string[] = Array.isArray(body.categoryIds)
+      ? body.categoryIds
+      : body.categoryId ? [body.categoryId] : [];
 
     if (!name) throw new BadRequestException('Store name is required');
 
@@ -123,7 +143,7 @@ export class StoreService {
       );
     }
 
-    if (categoryId) await this.assertValidRootCategory(categoryId);
+    if (categoryIds.length) await this.assertValidRootCategories(categoryIds);
 
     if (sellerType && !Object.values(SellerType).includes(sellerType)) {
       throw new BadRequestException('Invalid sellerType');
@@ -139,10 +159,9 @@ export class StoreService {
       }
     }
 
-    // One seller = one store. A second store is refused — the seller manages
-    // everything from that single store's workspace.
-    const existingStore = await this.databaseService.repositories.storeModel.exists({ sellerId, isDelete: false });
-    if (existingStore) throw new ConflictException('You already have a store — each seller account can run one store');
+    // Up to MAX_STORES_PER_SELLER stores per seller — each one its own independent workspace.
+    const storeCount = await this.databaseService.repositories.storeModel.countDocuments({ sellerId, isDelete: false });
+    if (storeCount >= MAX_STORES_PER_SELLER) throw new ConflictException(`You already have ${MAX_STORES_PER_SELLER} stores — that's the most one seller account can run`);
 
     const baseSlug = this.generateSlug(name);
     let slug = baseSlug;
@@ -174,13 +193,16 @@ export class StoreService {
     // restore the previous "card on file ⇒ live immediately" behaviour.
     // Business verification was removed (15 Oct): every new store is live immediately. Admin suspension / rejection still applies.
     const selfServeActivation = true;
+    // A seller whose KYC is already approved gets the Verified badge on every new store too (KycService keeps it in sync after).
+    const kycOwner: any = await this.databaseService.repositories.sellerModel.findOne({ _id: sellerId }).select('kycStatus').lean();
 
     const store = await this.databaseService.repositories.storeModel.create({
       sellerId,
       name,
       slug,
       logo: logo ?? null,
-      categoryId: categoryId ?? null,
+      categoryId: categoryIds[0] ?? null,
+      categoryIds,
       description: description ?? null,
       sellerType: sellerType ?? null,
       productTypes: finalProductTypes,
@@ -188,6 +210,7 @@ export class StoreService {
       baseCurrency,
       status: selfServeActivation ? 'active' : 'pending',
       ...(selfServeActivation ? { reviewedAt: new Date() } : {}),
+      ...(kycOwner?.kycStatus === 'approved' ? { badges: ['verified'] } : {}),
     });
 
     // Post-insert setup. If any step fails, roll the store back (soft
@@ -714,7 +737,7 @@ export class StoreService {
     if (contactPhone !== undefined) updateData.contactPhone = cleaned.contactPhone;
     if (sellerType !== undefined) updateData.sellerType = sellerType;
     if (codEnabled !== undefined) updateData.codEnabled = cleanCodEnabled(codEnabled);
-    // Seller-funded Edudeen Premium member price { enabled, percent 1-50 }; null clears it.
+    // Seller-funded Edudeen Premium member price { enabled, percent 1-70 }; null clears it.
     {
       const pd = cleanStorePremiumDiscount(body.premiumDiscount);
       if (pd !== undefined) updateData.premiumDiscount = pd;
@@ -744,6 +767,7 @@ export class StoreService {
     // Seller shipping note + FAQ for the public store page (plain text; platform rules are unaffected).
     if (body.shippingNote !== undefined) updateData.shippingNote = cleanShippingNote(body.shippingNote);
     if (body.faqs !== undefined) updateData.faqs = cleanFaqs(body.faqs);
+    if (body.productSeries !== undefined) updateData.productSeries = cleanProductSeries(body.productSeries);
 
     // Seller-stated return policy (advisory; shown on product pages).
     if (body.returnPolicy !== undefined) {
@@ -833,16 +857,30 @@ export class StoreService {
       updateData.enabledTools = resolveTools(cleanProductTypes as any);
     }
 
-    if (body.categoryId !== undefined && body.categoryId !== store.categoryId) {
-      if (typeof body.categoryId !== 'string' && body.categoryId !== null) throw new BadRequestException('categoryId must be a category id');
-      if (body.categoryId) await this.assertValidRootCategory(body.categoryId);
-      // Every product's categoryId is the store's root category (denormalised at creation). Changing the
-      // store's category under existing products would leave them listed in the OLD category.
-      const hasProducts = await this.databaseService.repositories.productModel.exists({ storeId, isDelete: false });
-      if (hasProducts) {
-        throw new BadRequestException('The store category cannot be changed once the store has products');
+    // `categoryIds` (up to MAX_STORE_CATEGORIES) is the field to send; a lone `categoryId` is still
+    // accepted from an older caller and normalised into a one-item array.
+    const nextCategoryIds: string[] | undefined = body.categoryIds !== undefined
+      ? body.categoryIds
+      : body.categoryId !== undefined ? (body.categoryId ? [body.categoryId] : []) : undefined;
+    if (nextCategoryIds !== undefined) {
+      const currentCategoryIds = this.effectiveCategoryIds(store);
+      const unchanged = nextCategoryIds.length === currentCategoryIds.length
+        && nextCategoryIds.every((id) => currentCategoryIds.includes(id));
+      if (!unchanged) {
+        if (!Array.isArray(nextCategoryIds) || nextCategoryIds.some((id) => typeof id !== 'string')) {
+          throw new BadRequestException('categoryIds must be a list of category ids');
+        }
+        if (nextCategoryIds.length) await this.assertValidRootCategories(nextCategoryIds);
+        // A product's default categoryId comes from the store's category at the moment it was added
+        // (see ProductsService.resolveRootCategoryId) — changing the store's categories under existing
+        // products would leave them pointing at a set the store no longer advertises.
+        const hasProducts = await this.databaseService.repositories.productModel.exists({ storeId, isDelete: false });
+        if (hasProducts) {
+          throw new BadRequestException('The store\'s categories cannot be changed once the store has products');
+        }
+        updateData.categoryIds = nextCategoryIds;
+        updateData.categoryId = nextCategoryIds[0] ?? null;
       }
-      updateData.categoryId = body.categoryId;
     }
 
     const updated = await this.databaseService.repositories.storeModel.findByIdAndUpdate(
@@ -988,7 +1026,9 @@ export class StoreService {
         tagline: store.tagline ?? null,
         contactEmail: store.contactEmail ?? null,
         // contactPhone is private (owner settings + the buyer's own order invoice only): never in the public storefront shape.
+        // Deprecated — always categoryIds[0], kept for an older frontend build.
         categoryId: store.categoryId ?? null,
+        categoryIds: this.effectiveCategoryIds(store),
         // false = no live product yet: the storefront page sets noindex (the store is also left out of marketplace store search + sitemap).
         hasActiveProducts,
         followersCount: store.followersCount ?? 0,
@@ -1002,6 +1042,8 @@ export class StoreService {
         baseCurrency: store.baseCurrency ?? 'PKR',
         sellerType: store.sellerType ?? null,
         badges: store.badges ?? [],
+        // Set by KycService when the owner's identity verification is approved.
+        sellerVerified: (store.badges ?? []).includes('verified'),
         educatorProfile: store.educatorProfile ?? null,
         gradesServed: store.gradesServed ?? [],
         subjects: store.subjects ?? [],
@@ -1044,6 +1086,7 @@ export class StoreService {
       coverImage: store.coverImage ?? null,
       description: store.description ?? null,
       categoryId: store.categoryId ?? null,
+      categoryIds: this.effectiveCategoryIds(store),
       followersCount: store.followersCount ?? 0,
       averageRating: store.averageRating ?? 0,
       reviewCount: store.reviewCount ?? 0,
@@ -1074,7 +1117,11 @@ export class StoreService {
     const filter: any = { status: 'active', isDelete: false };
     // A store with no live product is 'Not visible yet': it stays out of marketplace store search.
     filter._id = { $in: await productModel.distinct('storeId', { isDelete: false, status: 'active', isTest: { $ne: true } }) };
-    if (query.categoryId && query.categoryId !== 'all') filter.categoryId = query.categoryId;
+    // $or matches a migrated store (categoryIds contains it) and a not-yet-migrated one (only the legacy
+    // scalar field is set) — see migrate-backfill-store-category-ids.ts.
+    if (query.categoryId && query.categoryId !== 'all') {
+      filter.$or = [{ categoryIds: query.categoryId }, { categoryId: query.categoryId }];
+    }
 
     const term = (query.q || '').trim();
     if (term) {
@@ -1133,7 +1180,7 @@ export class StoreService {
     const storeIds = stores.map((r) => r.storeId);
     const campaignsByStore = await this.marketingService.getActiveCampaignsForStores(storeIds);
 
-    const catIds = [...new Set(stores.map((r) => r.categoryId).filter((c): c is string => !!c))];
+    const catIds = [...new Set(stores.flatMap((r) => r.categoryIds ?? []))];
     const cats = catIds.length ? await categoryModel.find({ _id: { $in: catIds } }).select('name').lean() : [];
     const catName = new Map<string, string>(cats.map((c: any) => [String(c._id), c.name]));
 
@@ -1141,7 +1188,9 @@ export class StoreService {
       ...this.shapeStoreListItem(r.store, r.publishedProducts, pickPrimaryCampaignForBadge(campaignsByStore.get(r.storeId) ?? [])),
       topProducts: r.topProducts,
       soldCount: r.soldCount,
-      categoryName: r.categoryId ? catName.get(r.categoryId) ?? null : null,
+      // Deprecated — the first category's name, kept for an older frontend build.
+      categoryName: r.categoryIds[0] ? catName.get(r.categoryIds[0]) ?? null : null,
+      categoryNames: r.categoryIds.map((id: string) => catName.get(id)).filter(Boolean),
       featuredRank: r.featuredRank ?? null,
     }));
     await this.redisService.set(cacheKey, JSON.stringify(shaped), 600);
@@ -1163,7 +1212,7 @@ export class StoreService {
               count: { $sum: 1 },
               sold: { $sum: { $ifNull: ['$purchaseCount', 0] } },
               last: { $max: '$createdAt' },
-              tops: { $push: { $cond: [{ $gt: [{ $size: { $ifNull: ['$images', []] } }, 0] }, { id: { $toString: '$_id' }, name: '$name', image: { $arrayElemAt: ['$images', 0] }, coverStyle: '$coverStyle' }, '$$REMOVE'] } },
+              tops: { $push: { $cond: [{ $gt: [{ $size: { $ifNull: ['$images', []] } }, 0] }, { id: { $toString: '$_id' }, name: '$name', image: { $arrayElemAt: ['$images', 0] }, coverStyle: '$coverStyle', imageFit: '$imageFit' }, '$$REMOVE'] } },
             },
           },
           { $project: { count: 1, sold: 1, last: 1, tops: { $slice: ['$tops', 3] } } },
@@ -1175,14 +1224,14 @@ export class StoreService {
       const r = byStore.get(storeId);
       const signals = {
         averageRating: s.averageRating, reviewCount: s.reviewCount, followersCount: s.followersCount,
-        logo: s.logo, coverImage: s.coverImage, description: s.description, categoryId: s.categoryId ? String(s.categoryId) : null,
+        logo: s.logo, coverImage: s.coverImage, description: s.description, categoryIds: this.effectiveCategoryIds(s).map(String),
         featuredRank: typeof s.featuredRank === 'number' ? s.featuredRank : null,
         publishedProducts: r?.count ?? 0, soldCount: r?.sold ?? 0,
         lastActivityAt: r?.last ? new Date(r.last).getTime() : null,
       };
       return {
         ...signals, store: s, storeId, score: featuredScore(signals),
-        topProducts: (r?.tops ?? []) as Array<{ id: string; name: string; image: string; coverStyle: string | null }>,
+        topProducts: (r?.tops ?? []) as Array<{ id: string; name: string; image: string; coverStyle: string | null; imageFit?: string | null }>,
       };
     });
   }
@@ -1257,20 +1306,20 @@ export class StoreService {
     if (qKind === 'physical') filter.type = 'physical';
     else if (qKind === 'digital') { filter.type = 'digital'; filter.deliveryFormat = { $ne: 'course' }; }
     else if (qKind === 'course') filter.deliveryFormat = 'course';
-    // `Product.categoryId` is the store's single fixed root category — every
-    // product in a store shares the exact same value there, so filtering on
-    // it within one store's own listing is meaningless (matches either
-    // everything or nothing). The only real per-product distinction inside
-    // one store is `subCategoryId` — this param is still named `categoryId`
-    // everywhere it's set (section settings, nav links, this query string)
-    // since a seller only ever picks from their store's subcategories, but
-    // it must be matched against `subCategoryId` here to actually filter
-    // anything (a real, previously-silent no-op bug, not a new behavior).
+    // A store can sell across more than one main category (up to MAX_STORE_CATEGORIES), so a product's
+    // `categoryId` is no longer always the same single value across the whole store — matching only
+    // `subCategoryId` would silently miss anything filed directly at a root level. This param is still
+    // named `categoryId` everywhere it's set (section settings, nav links, this query string) since a
+    // seller only ever picks from the store's own categories/subcategories, but it must match a
+    // product's OWN categoryId OR subCategoryId to catch both cases.
     if (qCategory && qCategory !== 'all') {
-      // A category chip also covers everything filed under its deeper sub-categories.
-      filter.subCategoryId = isValidObjectId(qCategory)
-        ? { $in: await getDescendantIds(this.databaseService.repositories.categoryModel, qCategory) }
-        : qCategory;
+      if (isValidObjectId(qCategory)) {
+        // A category chip also covers everything filed under its deeper sub-categories.
+        const ids = await getDescendantIds(this.databaseService.repositories.categoryModel, qCategory);
+        filter.$or = [{ categoryId: { $in: ids } }, { subCategoryId: { $in: ids } }];
+      } else {
+        filter.subCategoryId = qCategory;
+      }
     }
     if (qTag && qTag !== 'all') filter.tags = qTag;
     // In-store search (`q`, or the older `search`): escaped, case-insensitive, any script (Urdu titles included).
@@ -1349,21 +1398,33 @@ export class StoreService {
         // A price range only narrows the set; ordering/paging stay on the plain path below.
         filter._id = { $in: list.length ? list.map((r) => r._id) : ['__none__'] };
         const sort = qSort === 'best_rated' ? { averageRating: -1, createdAt: -1 } : { createdAt: -1 };
-        total    = await productModel.countDocuments(filter);
-        products = await productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean();
+        [total, products] = await Promise.all([
+          productModel.countDocuments(filter),
+          productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean(),
+        ]);
       }
     } else {
       const sort = qSort === 'best_rated' ? { averageRating: -1, createdAt: -1 } : { createdAt: -1 };
-      total    = await productModel.countDocuments(filter);
-      products = await productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean();
+      [total, products] = await Promise.all([
+        productModel.countDocuments(filter),
+        productModel.find(filter).sort(sort as any).skip(skip).limit(limit).lean(),
+      ]);
     }
 
     // Cheapest active variant per product — powers the card price and, when
     // the buyer has an active subscription to this store, the member price.
+    // Variants, the seller badge and the store's running campaigns are independent: fetched together (one round trip).
     const productIds = products.map((p: any) => p._id.toString());
-    const variants = await this.databaseService.repositories.productVariantModel.find({
-      productId: { $in: productIds }, status: 'active', isDelete: false,
-    }).sort({ price: 1 }).lean();
+    const [variants, seller, storeCampaigns] = await Promise.all([
+      this.databaseService.repositories.productVariantModel.find({
+        productId: { $in: productIds }, status: 'active', isDelete: false,
+      }).sort({ price: 1 }).lean(),
+      // Every product on this page belongs to the same store/seller — one lookup, not per-product. Same
+      // `sellerName`/`sellerVerified` fields the generic `ProductCard` (app) reads on every other listing endpoint.
+      this.databaseService.repositories.sellerModel.findById(store.sellerId).select('name isVerified').lean(),
+      // Same active-campaign resolution checkout pricing uses, once for the page.
+      this.marketingService.getActiveCampaignsForStore(storeId),
+    ]);
     const cheapestByProduct = new Map<string, any>();
     // Every active variant per product — the shared `variants[]` shape every
     // other listing endpoint returns (getProductsByCategoryId, search,
@@ -1378,18 +1439,6 @@ export class StoreService {
       variantsByProduct.get(v.productId)!.push(v);
     }
 
-    // Every product on this page belongs to the same store/seller — one
-    // lookup, not per-product. Same `sellerName`/`sellerVerified` fields the
-    // generic `ProductCard` (app) reads on every other listing endpoint.
-    const seller = await this.databaseService.repositories.sellerModel
-      .findById(store.sellerId)
-      .select('name isVerified')
-      .lean();
-
-    // Every product on this page belongs to the same store, so this is one
-    // lookup for the whole page, not per-product — same active-campaign
-    // resolution checkout pricing uses.
-    const storeCampaigns = await this.marketingService.getActiveCampaignsForStore(storeId);
     // Strict per-product participation (marketing/campaign-eligibility.util.ts): only products ticked for the campaign
     // carry it, priced from the LIST price (owner rule R1) per variant.
     const enrichedProducts = products.map((p: any) => {

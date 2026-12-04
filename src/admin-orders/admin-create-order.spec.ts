@@ -63,7 +63,7 @@ describe('AdminCreateOrderService.create', () => {
       buyNow: { productId: 'p-physical', variantId: 'v-1', quantity: 1 },
       addressId: 'addr-1',
     }));
-    expect(paymentService.codPayment).toHaveBeenCalledWith('buyer-1', { checkoutId: 'checkout-1' });
+    expect(paymentService.codPayment).toHaveBeenCalledWith('buyer-1', { checkoutId: 'checkout-1' }, { byAdmin: true });
     expect(paymentService.freeCheckout).not.toHaveBeenCalled();
     expect(activityLogService.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'manual_order_created', actorId: 'admin-1', targetId: 'order-1' }));
     expect(res.data).toEqual({ orderId: 'order-1', orderNumber: 'ED-9001' });

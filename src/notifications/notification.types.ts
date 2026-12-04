@@ -6,6 +6,7 @@ export const NOTIFICATION_TYPES = {
   ORDER_SHIPPED: 'order_shipped',
   ORDER_DELIVERED: 'order_delivered',
   ORDER_CANCELLED: 'order_cancelled',
+  ORDER_UPDATED: 'order_updated',
   RETURN_REQUESTED: 'return_requested',
   PAYMENT_SUCCESS: 'payment_success',
   PAYMENT_FAILED: 'payment_failed',
@@ -63,12 +64,32 @@ export const NOTIFICATION_TYPES = {
   // Not in NOTIFICATION_CATEGORY on purpose: these are transactional, so muting "promotions" must not hide them.
   PRODUCT_SCHEDULED: 'product_scheduled',
   PRODUCT_PUBLISHED: 'product_published',
+  // Seller: "N buyers who searched for something like this were e-mailed about your new listing" (src/email-alerts).
+  LISTING_REACH: 'listing_reach',
   LISTING_IN_REVIEW: 'listing_in_review',
   LISTING_FIX_REQUESTED: 'listing_fix_requested',
   STORE_DELETED: 'store_deleted',
   STORE_HOLIDAY_ENDED: 'store_holiday_ended',
   CATEGORY_REQUEST_APPROVED: 'category_request_approved',
   CATEGORY_REQUEST_REJECTED: 'category_request_rejected',
+  STORE_MEMBER_JOINED: 'store_member_joined',
+  STORE_MEMBER_REMOVED: 'store_member_removed',
+  KYC_APPROVED: 'kyc_approved',
+  KYC_REJECTED: 'kyc_rejected',
+  MOU_EXPIRING: 'mou_expiring',
+  MOU_EXPIRED: 'mou_expired',
+  // Dispatch alarm and team alerts: transactional, deliberately not in NOTIFICATION_CATEGORY (never muted).
+  DISPATCH_NEW_ORDER: 'dispatch_new_order',
+  DISPATCH_ALERT: 'dispatch_alert',
+  RIDER_JOB: 'rider_job',
+  // AR Studio: quotes, payments, review and go-live (transactional, never muted).
+  AR_UPDATE: 'ar_update',
+  // Growth Intelligence: platform health alerts for the Edudeen team (transactional, never muted).
+  GROWTH_ALERT: 'growth_alert',
+  TRUST_ALERT: 'trust_alert',
+  COD_ADVANCE: 'cod_advance',
+  // Paying Edudeen by bank transfer (plans, AI credits): receipt checked, active, renewal reminders (transactional).
+  BANK_PAYMENT: 'bank_payment',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];
@@ -79,6 +100,7 @@ export const NOTIFICATION_CATEGORY: Record<string, 'orders' | 'messages' | 'prom
   [NOTIFICATION_TYPES.ORDER_SHIPPED]: 'orders',
   [NOTIFICATION_TYPES.ORDER_DELIVERED]: 'orders',
   [NOTIFICATION_TYPES.ORDER_CANCELLED]: 'orders',
+  [NOTIFICATION_TYPES.ORDER_UPDATED]: 'orders',
   [NOTIFICATION_TYPES.RETURN_REQUESTED]: 'orders',
   [NOTIFICATION_TYPES.PAYMENT_SUCCESS]: 'orders',
   [NOTIFICATION_TYPES.PAYMENT_FAILED]: 'orders',
@@ -114,6 +136,7 @@ export const NOTIFICATION_CATEGORY: Record<string, 'orders' | 'messages' | 'prom
   [NOTIFICATION_TYPES.CART_REMINDER]: 'promotions',
   [NOTIFICATION_TYPES.WISHLIST_BACK_IN_STOCK]: 'promotions',
   [NOTIFICATION_TYPES.WISHLIST_PRICE_DROP]: 'promotions',
+  [NOTIFICATION_TYPES.LISTING_REACH]: 'promotions',
   [NOTIFICATION_TYPES.REFERRAL_REWARD]: 'loyalty',
   [NOTIFICATION_TYPES.DOWNLOAD_LINK_RESENT]: 'orders',
   [NOTIFICATION_TYPES.PREMIUM_PAYMENT_SUBMITTED]: 'subscriptions',

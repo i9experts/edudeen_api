@@ -652,7 +652,7 @@ export class AnalyticsService {
   async getProductTable(sellerId: string, storeId: string, query: any) {
     const t = await this.buildProductTable(sellerId, storeId, query);
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = clampInt(query.limit, 20, 1, 50);
+    const limit = clampInt(query.limit, 20, 1, 100);
     const total = t.products.length;
     return {
       success: true,

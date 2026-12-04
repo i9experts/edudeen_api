@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { parseDispatchDays } from '../common/dispatch.util';
 import { cleanClassRange } from './class-levels';
 import { cleanDimensions, ParcelType, PARCEL_TYPES } from '../checkout/shipping-rate.util';
+import { AUDIENCES, PRODUCT_LANGUAGES, type Audience, type ProductLanguage } from '../common/edu-filters.const';
 import { CURRICULA, DELIVERY_FORMATS, DeliveryFormat, DownloadLimit, LicenseType, LICENSE_OPTION_LABEL, LICENSE_OPTION_NAME } from './schemas/product.schema';
 
 /** 'single_classroom' etc. for a variant that carries a "License" option. */
@@ -36,7 +37,7 @@ export function cleanParcelMeta(body: Record<string, unknown>, forCreate: boolea
 
 /** Board/syllabus list and age range shared by every product type. Only keys
  *  present in the request are returned, so an edit leaves the rest alone. */
-export const PRODUCT_LANGUAGES = ['ur', 'en', 'ar', 'mixed'] as const;
+export { PRODUCT_LANGUAGES } from '../common/edu-filters.const';
 
 /** Optional book details shown in Details / the facts row. Max lengths of the saved text. */
 export const BOOK_DETAIL_LIMITS = { author: 120, publisher: 120, edition: 60 } as const;
@@ -52,21 +53,73 @@ export function cleanShortText(v: unknown, field: string, max: number): string |
   return clean === '' ? null : clean;
 }
 
+export const BOOK_BINDINGS = ['paperback', 'hardcover', 'spiral'] as const;
+// No practical page limit (only a safe-integer ceiling).
+export const BOOK_PAGES_MAX = Number.MAX_SAFE_INTEGER;
+
+/** ISBN-10 / ISBN-13 checksum. Takes digits (last char of an ISBN-10 may be X). */
+export function isValidIsbn(digits: string): boolean {
+  if (/^\d{13}$/.test(digits)) {
+    const sum = [...digits].reduce((s, c, i) => s + Number(c) * (i % 2 === 0 ? 1 : 3), 0);
+    return sum % 10 === 0;
+  }
+  if (/^\d{9}[\dX]$/.test(digits)) {
+    const sum = [...digits].reduce((s, c, i) => s + (c === 'X' ? 10 : Number(c)) * (10 - i), 0);
+    return sum % 11 === 0;
+  }
+  return false;
+}
+
+/** Optional ISBN: undefined = not sent, ''/null = clear, else hyphens/spaces dropped, checksum-validated, stored as digits. */
+export function cleanIsbn(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== 'string') throw new BadRequestException('isbn must be text');
+  const digits = v.replace(/[\s-]/g, '').toUpperCase();
+  if (digits === '') return null;
+  if (!isValidIsbn(digits)) throw new BadRequestException('isbn must be a valid 10 or 13 digit ISBN');
+  return digits;
+}
+
 export interface LearningMeta {
   curricula?: string[]; ageMin?: number | null; ageMax?: number | null; classFrom?: string | null; classTo?: string | null;
-  coverStyle?: 'book' | 'flat' | null; language?: 'ur' | 'en' | 'ar' | 'mixed' | null;
+  coverStyle?: 'book' | 'flat' | null; language?: ProductLanguage | null; audiences?: Audience[];
   author?: string | null; publisher?: string | null; edition?: string | null;
+  pages?: number | null; isbn?: string | null; binding?: (typeof BOOK_BINDINGS)[number] | null;
+  series?: string | null; seriesOrder?: number | null;
+  imageFit?: 'cover' | 'contain';
 }
 
 export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
   const out: LearningMeta = {};
+  if (body.pages !== undefined) {
+    const p = body.pages;
+    if (p === null || p === '') out.pages = null;
+    else if (typeof p === 'number' && Number.isInteger(p) && p >= 1 && p <= BOOK_PAGES_MAX) out.pages = p;
+    else throw new BadRequestException('pages must be a whole number, 1 or more');
+  }
+  const isbn = cleanIsbn(body.isbn);
+  if (isbn !== undefined) out.isbn = isbn;
+  if (body.binding !== undefined) {
+    if (body.binding === null || body.binding === '') out.binding = null;
+    else if ((BOOK_BINDINGS as readonly unknown[]).includes(body.binding)) out.binding = body.binding as (typeof BOOK_BINDINGS)[number];
+    else throw new BadRequestException(`binding must be one of: ${BOOK_BINDINGS.join(', ')}`);
+  }
   for (const k of ['author', 'publisher', 'edition'] as const) {
     const v = cleanShortText(body[k], k, BOOK_DETAIL_LIMITS[k]);
     if (v !== undefined) out[k] = v;
   }
+  const series = cleanShortText(body.series, 'series', 80);
+  if (series !== undefined) out.series = series;
+  if (body.seriesOrder !== undefined) {
+    const o = body.seriesOrder;
+    if (o === null || o === '') out.seriesOrder = null;
+    else if (typeof o === 'number' && Number.isInteger(o) && o >= 1 && o <= 999) out.seriesOrder = o;
+    else throw new BadRequestException('seriesOrder must be a whole number from 1 to 999');
+  }
   if (body.language !== undefined) {
     if (body.language === null || body.language === '') out.language = null;
-    else if ((PRODUCT_LANGUAGES as readonly unknown[]).includes(body.language)) out.language = body.language as 'ur' | 'en' | 'ar' | 'mixed';
+    else if ((PRODUCT_LANGUAGES as readonly unknown[]).includes(body.language)) out.language = body.language as ProductLanguage;
     else throw new BadRequestException(`language must be one of: ${PRODUCT_LANGUAGES.join(', ')}`);
   }
   if (body.curricula !== undefined) {
@@ -79,6 +132,22 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
       }
     }
     out.curricula = [...new Set(body.curricula as string[])];
+  }
+  if (body.audiences !== undefined) {
+    if (body.audiences === null) out.audiences = [];
+    else {
+      if (!Array.isArray(body.audiences) || body.audiences.length > AUDIENCES.length) {
+        throw new BadRequestException('audiences must be a list');
+      }
+      for (const a of body.audiences) {
+        if (!(AUDIENCES as readonly unknown[]).includes(a)) {
+          throw new BadRequestException(`audiences items must be one of: ${AUDIENCES.join(', ')}`);
+        }
+      }
+      // Stored in the canonical order so equal sets compare equal (edit review, duplicates).
+      const picked = new Set(body.audiences as string[]);
+      out.audiences = AUDIENCES.filter((a) => picked.has(a));
+    }
   }
   const age = (v: unknown, field: string) => {
     if (v === null || v === '') return null;
@@ -103,6 +172,12 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
       throw new BadRequestException('coverStyle must be "book" or "flat"');
     }
     out.coverStyle = body.coverStyle as 'book' | 'flat' | null;
+  }
+  if (body.imageFit !== undefined) {
+    if (body.imageFit !== null && body.imageFit !== 'cover' && body.imageFit !== 'contain') {
+      throw new BadRequestException('imageFit must be "cover" or "contain"');
+    }
+    out.imageFit = body.imageFit === 'contain' ? 'contain' : 'cover';
   }
   return out;
 }
@@ -167,10 +242,14 @@ export function resolveSellerPublishStatus(
   current?: { status?: string | null; approvedAt?: Date | null } | null,
   /** The store is on a paid platform plan: its listings go live without admin review (see sellerSkipsListingReview). */
   paidPlan = false,
+  /** The product's category requires review (Category.requiresListingReview): beats the paid plan and the global switch. */
+  categoryRequiresReview = false,
 ): string {
   const wantsLive = requested === 'active' || requested === 'scheduled';
-  if (!wantsLive || !listingApprovalRequired() || paidPlan) return requested;
+  if (!wantsLive) return requested;
   const approved = !!current?.approvedAt || current?.status === 'active' || current?.status === 'scheduled';
+  if (categoryRequiresReview) return approved ? requested : 'pending_review';
+  if (!listingApprovalRequired() || paidPlan) return requested;
   return approved ? requested : 'pending_review';
 }
 

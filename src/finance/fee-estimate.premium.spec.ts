@@ -77,9 +77,9 @@ describe('fee-estimate at the Premium member price', () => {
     expect(optOut.premium).toBeNull();
   });
 
-  it('validation: percent 1-50, a real product of this store', async () => {
+  it('validation: percent 1-70, a real product of this store', async () => {
     const { svc } = build();
-    for (const bad of ['0', '51', 'abc', -5]) {
+    for (const bad of ['0', '71', 'abc', -5]) {
       await expect(svc.estimatePlatformFee(SELLER, STORE, { price: 100, type: 'digital', premiumPercent: bad })).rejects.toBeInstanceOf(BadRequestException);
     }
     await expect(svc.estimatePlatformFee(SELLER, STORE, { price: 100, type: 'digital', productId: 'nope' })).rejects.toBeInstanceOf(BadRequestException);

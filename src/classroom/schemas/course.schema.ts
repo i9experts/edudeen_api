@@ -8,7 +8,7 @@ export type CourseProgressDocument = CourseProgress & Document;
 export const LESSON_TYPES = ['video', 'audio', 'pdf', 'text', 'quiz'] as const;
 export type LessonType = (typeof LESSON_TYPES)[number];
 /** Subtitles on a video / voice lesson: Urdu and/or English. `timed` = WebVTT cues, `text` = a plain transcript. */
-export const SUBTITLE_LANGS = ['ur', 'en'] as const;
+export const SUBTITLE_LANGS = ['ur', 'en', 'roman_ur'] as const;
 export type SubtitleLang = (typeof SUBTITLE_LANGS)[number];
 export interface LessonSubtitle { lang: SubtitleLang; kind: 'timed' | 'text'; content: string }
 /** Caps keep one course document well under Mongo's 16 MB limit (a 1.5 h lecture's captions are ~80 KB). */
@@ -111,6 +111,10 @@ export class CourseProgress {
 
   @Prop({ type: Object, default: {} })
   quizScores: Record<string, number>;
+
+  // Optional: audio/video time the SERVER credited per lesson (see CoursesService.recordPlayed). Old progress has none.
+  @Prop({ type: Object, default: {} })
+  lessonPlayed?: Record<string, { seconds: number; durationSeconds: number | null; lastAt: Date }>;
 
   @Prop({ type: String, default: null })
   lastLessonId: string | null;

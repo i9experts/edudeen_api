@@ -757,6 +757,163 @@ export class SellerPlatformSubscriptionsService {
   }
 
   // ═══════════════════════════════════════════════════════════════════════
+  // Bank-transfer payments (see src/bank-payments): quote, activate, reverse, lapse
+  // ═══════════════════════════════════════════════════════════════════════
+
+  /**
+   * What a bank transfer for this plan costs in USD. Same plan + interval = a renewal at full price (the paid
+   * period is extended). A different plan = the same prorated amount a card change would charge. Never throws
+   * for a renewal of the current plan (unlike changePlan).
+   */
+  async bankPlanQuote(sellerId: string, storeId: string, planId: string, interval: 'monthly' | 'yearly') {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    let sub: any = await this.subModel.findOne({ storeId, isDelete: false });
+    if (!sub) sub = await this.ensureDefaultSubscription(storeId, sellerId);
+    if (!sub) throw new BadRequestException('No platform plans have been configured yet — contact support');
+    const [oldPlan, plan]: any[] = await Promise.all([
+      this.planModel.findById(sub.platformPlanId).lean(),
+      this.planModel.findOne({ _id: planId, isDelete: false, status: 'active' }).lean(),
+    ]);
+    if (!plan) throw new NotFoundException('That plan is not available');
+    if (plan.isCustomPricing) throw new BadRequestException('This plan has custom pricing — please contact Edudeen sales');
+    if (plan.isFree) throw new BadRequestException('The free plan needs no payment');
+    const renewal = String(sub.platformPlanId) === String(plan._id) && sub.billingInterval === interval && sub.status !== 'trialing' && sub.status !== 'expired';
+    const proration = this.computeProration(sub, plan, interval);
+    const amountUSD = renewal ? this.round(proration.newAmountUSD) : this.round(Math.max(0, proration.netDue));
+    if (amountUSD <= 0) throw new BadRequestException('Nothing to pay — your account credit covers this change. Use "Change plan" instead.');
+    return { plan, amountUSD, renewal, fromPlanName: oldPlan?.name ?? null, sellerId: String(sub.sellerId ?? sellerId) };
+  }
+
+  /**
+   * Gives the store the paid plan after a matching bank transfer. A renewal extends from the current period end;
+   * a change starts a fresh period now. Cancels any Stripe subscription (the store now pays by bank) and books
+   * a paid invoice (paymentMethodType bank_transfer → the accounting runner posts it to the bank account).
+   */
+  async activateBankPaidPlan(input: {
+    storeId: string; sellerId: string; planId: string; interval: 'monthly' | 'yearly'; amountUSD: number; amountPKR: number; bankPaymentId: string; reference?: string | null;
+  }): Promise<{ invoiceId: string; invoiceNumber: string; periodEnd: Date; renewal: boolean }> {
+    const plan: any = await this.planModel.findOne({ _id: input.planId, isDelete: false }).lean();
+    if (!plan) throw new NotFoundException('Plan not found');
+    let sub: any = await this.subModel.findOne({ storeId: input.storeId, isDelete: false });
+    if (!sub) sub = await this.ensureDefaultSubscription(input.storeId, input.sellerId);
+    if (!sub) throw new BadRequestException('This store has no platform subscription record');
+    // A retried activation for the same transfer must not extend twice.
+    const existing: any = await this.invoiceModel.findOne({ storeId: input.storeId, providerChargeId: `bank:${input.bankPaymentId}` }).lean();
+    if (existing) return { invoiceId: String(existing._id), invoiceNumber: existing.invoiceNumber, periodEnd: sub.currentPeriodEnd, renewal: false };
+
+    const now = new Date();
+    const live = ['active', 'past_due'].includes(sub.status) && sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > now;
+    const renewal = live && String(sub.platformPlanId) === String(plan._id) && sub.billingInterval === input.interval;
+    const oldPlan: any = await this.planModel.findById(sub.platformPlanId).select('name').lean();
+
+    if (sub.providerSubscriptionId) {
+      // Unlink first: Stripe's "subscription deleted" webhook must not find this store and move it to the free plan.
+      const stripeId = sub.providerSubscriptionId;
+      await this.subModel.updateOne({ _id: sub._id }, { $set: { providerSubscriptionId: null } });
+      sub.providerSubscriptionId = null;
+      await this.gateway.cancelProviderSubscription(stripeId).catch((err: any) => this.logger.warn(`Stripe cancel on bank switch failed for ${input.storeId}: ${err?.message}`));
+    }
+    const invoice: any = await this.invoiceModel.create({
+      storeId: input.storeId, sellerId: input.sellerId, platformPlanId: String(plan._id),
+      invoiceNumber: await this.generateInvoiceNumber(), type: renewal ? 'recurring' : 'initial',
+      amountUSD: this.round(input.amountUSD), status: 'paid', paidAt: now,
+      providerChargeId: `bank:${input.bankPaymentId}`, paymentMethodType: 'bank_transfer',
+    });
+    const start = renewal ? new Date(sub.currentPeriodEnd) : now;
+    if (!renewal) {
+      sub.planHistory = [...(sub.planHistory ?? []), {
+        fromPlanId: String(sub.platformPlanId), fromPlanName: oldPlan?.name ?? 'Unknown', toPlanId: String(plan._id), toPlanName: plan.name,
+        proratedAmountUSD: this.round(input.amountUSD), changedAt: now,
+      }];
+      sub.currentPeriodStart = now;
+      sub.creditBalanceUSD = 0;
+    }
+    sub.platformPlanId = String(plan._id);
+    sub.billingInterval = input.interval;
+    sub.amountUSD = this.round(plan.isFree ? 0 : (input.interval === 'yearly' ? (plan.yearlyPriceUSD ?? (plan.monthlyPriceUSD ?? 0) * 12) : (plan.monthlyPriceUSD ?? 0)));
+    sub.currentPeriodEnd = this.addPeriod(start, input.interval);
+    sub.nextBillingDate = sub.currentPeriodEnd;
+    sub.paymentProvider = 'bank';
+    sub.pendingPlanChange = null;
+    sub.status = 'active';
+    sub.trialEndsAt = null;
+    sub.complimentary = null;
+    sub.failedPaymentAttempts = 0;
+    sub.cancelAtPeriodEnd = false;
+    sub.canceledAt = null;
+    sub.cancelReason = null;
+    sub.totalPaidUSD = this.round((sub.totalPaidUSD ?? 0) + input.amountUSD);
+    await sub.save();
+    await this.syncFeaturedBadge(input.storeId, plan);
+    this.activityLogService.log({
+      storeId: input.storeId, category: 'platform_plans', action: renewal ? 'plan_renewed_bank' : 'plan_changed_bank',
+      description: `${renewal ? 'Renewed' : 'Moved to'} "${plan.name}" (${input.interval}) by bank transfer — PKR ${Math.round(input.amountPKR).toLocaleString()} ($${input.amountUSD.toFixed(2)})`,
+      actorRole: 'system', targetId: String(sub._id), targetType: 'seller_platform_subscription',
+      metadata: { bankPaymentId: input.bankPaymentId, invoiceId: String(invoice._id), reference: input.reference ?? null },
+    });
+    const { sellerName, sellerEmail, storeName } = await this.getSellerAndStoreNames(input.sellerId, input.storeId);
+    if (sellerEmail && !renewal) {
+      await this.notifications.sendPlanUpgraded(sellerEmail, { sellerName, storeName, fromPlanName: oldPlan?.name ?? 'your previous plan', toPlanName: plan.name, amountUSD: input.amountUSD }).catch(() => undefined);
+    }
+    return { invoiceId: String(invoice._id), invoiceNumber: invoice.invoiceNumber, periodEnd: sub.currentPeriodEnd, renewal };
+  }
+
+  /**
+   * Undoes a bank-paid plan the team found was never received: the invoice is marked refunded (the accounting
+   * runner reverses the income) and, when it is still the plan that payment bought, the store returns to the free plan.
+   */
+  async reverseBankPaidPlan(invoiceId: string): Promise<{ downgraded: boolean }> {
+    const before: any = await this.invoiceModel.findOne({ _id: invoiceId, status: 'paid' }).lean();
+    if (!before) return { downgraded: false };
+    const inv: any = await this.invoiceModel.findOneAndUpdate(
+      { _id: invoiceId, status: 'paid' },
+      { $set: { status: 'refunded', refundedAmountUSD: before.amountUSD, refundedAt: new Date() } },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!inv) return { downgraded: false };
+    const sub: any = await this.subModel.findOne({ storeId: inv.storeId, isDelete: false });
+    if (!sub || sub.paymentProvider !== 'bank' || String(sub.platformPlanId) !== String(inv.platformPlanId)) return { downgraded: false };
+    sub.totalPaidUSD = this.round(Math.max(0, (sub.totalPaidUSD ?? 0) - inv.amountUSD));
+    // A renewal stacked on an earlier paid period: take back only this payment's period, when time is still left after it.
+    if (inv.type === 'recurring' && sub.currentPeriodEnd) {
+      const back = new Date(sub.currentPeriodEnd);
+      if (sub.billingInterval === 'yearly') back.setFullYear(back.getFullYear() - 1); else back.setMonth(back.getMonth() - 1);
+      if (back > new Date()) {
+        sub.currentPeriodEnd = back; sub.nextBillingDate = back;
+        await sub.save();
+        return { downgraded: false };
+      }
+    }
+    const free = await this.downgradeToFree(sub);
+    if (!free) return { downgraded: false };
+    await sub.save();
+    await this.emailPlanEnded(sub, 'subscription_ended');
+    return { downgraded: true };
+  }
+
+  /** Bank-paid stores whose period ended more than `graceDays` ago move to the free plan. */
+  async expireLapsedBankPlans(graceDays: number, now = new Date()): Promise<{ expired: number; storeIds: string[] }> {
+    const cutoff = new Date(now.getTime() - graceDays * 86_400_000);
+    const due: any[] = await this.subModel.find({
+      paymentProvider: 'bank', status: { $in: ['active', 'past_due'] }, amountUSD: { $gt: 0 }, currentPeriodEnd: { $lte: cutoff }, isDelete: false,
+    }).limit(200);
+    const storeIds: string[] = [];
+    for (const sub of due) {
+      const free = await this.downgradeToFree(sub);
+      if (!free) continue;
+      await sub.save();
+      storeIds.push(String(sub.storeId));
+      await this.emailPlanEnded(sub, 'subscription_ended');
+      this.activityLogService.log({
+        storeId: sub.storeId, category: 'platform_plans', action: 'plan_lapsed_bank',
+        description: `Bank-paid plan was not renewed within ${graceDays} days of its end — store moved to the ${free.name} plan`,
+        actorRole: 'system', targetId: String(sub._id), targetType: 'seller_platform_subscription',
+      });
+    }
+    return { expired: storeIds.length, storeIds };
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════
   // Billing automation (renewals)
   // ═══════════════════════════════════════════════════════════════════════
 
@@ -846,6 +1003,9 @@ export class SellerPlatformSubscriptionsService {
     if (!sub) throw new BadRequestException('This store has no platform subscription record yet');
     if (sub.providerSubscriptionId) {
       throw new BadRequestException('This store has a live paid subscription. Ask the seller to cancel it first, or wait until it ends.');
+    }
+    if (sub.paymentProvider === 'bank' && (sub.amountUSD ?? 0) > 0 && sub.currentPeriodEnd && new Date(sub.currentPeriodEnd) > new Date()) {
+      throw new BadRequestException(`This store paid for its plan by bank transfer until ${new Date(sub.currentPeriodEnd).toDateString()}. Reverse that payment first, or wait until it ends.`);
     }
 
     const now = new Date();

@@ -29,6 +29,12 @@ export class AdminOrdersService {
     if (query.paymentStatus) filter.paymentStatus = query.paymentStatus;
     if (query.paymentType) filter.paymentType = query.paymentType;
     if (query.storeId) filter['sellerOrders.storeId'] = query.storeId;
+    // Console views (combined with the search box below through $and, since both use $or).
+    const and: Record<string, any>[] = [];
+    if (query.view === 'on_hold') filter['adminHold.onHold'] = true;
+    if (query.view === 'flagged') filter['adminFlags.0'] = { $exists: true };
+    if (query.view === 'delivery_issue') filter['sellerOrders.deliveryIssues.0'] = { $exists: true };
+    if (query.view === 'refunded') and.push({ $or: [{ paymentStatus: 'refunded' }, { 'sellerOrders.items.refundedAmount': { $gt: 0 } }] });
     if (query.from || query.to) {
       filter.createdAt = {};
       if (query.from) filter.createdAt.$gte = new Date(query.from);
@@ -42,12 +48,15 @@ export class AdminOrdersService {
       const buyers = await this.r.userModel
         .find({ $or: [{ email: rx }, { name: rx }, { phone: rx }] })
         .select('_id').limit(200).lean();
-      filter.$or = [
+      and.push({ $or: [
         { orderNumber: rx },
         ...(isValidObjectId(q) ? [{ _id: q }] : []),
         ...(buyers.length ? [{ userId: { $in: buyers.map((b: any) => String(b._id)) } }] : []),
-      ];
+      ] });
     }
+    // A single $or clause stays top-level; two (search + refunded view) are combined with $and.
+    if (and.length === 1) filter.$or = and[0].$or;
+    else if (and.length > 1) filter.$and = and;
 
     const [orders, total, totals] = await Promise.all([
       this.r.orderModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -89,6 +98,10 @@ export class AdminOrdersService {
         paymentStatus: o.paymentStatus,
         orderStatus: o.orderStatus,
         fulfillment: [...new Set((o.sellerOrders ?? []).map((s: any) => s.fulfillmentType))],
+        onHold: o.adminHold?.onHold === true,
+        flags: (o.adminFlags ?? []).map((f: any) => f.kind),
+        deliveryIssue: (o.sellerOrders ?? []).some((s: any) => (s.deliveryIssues ?? []).length > 0),
+        refunded: o.paymentStatus === 'refunded' || (o.sellerOrders ?? []).some((s: any) => (s.items ?? []).some((i: any) => (i.refundedAmount ?? 0) > 0)),
       };
     });
 

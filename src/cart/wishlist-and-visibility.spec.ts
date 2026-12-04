@@ -178,7 +178,12 @@ describe('cart add', () => {
           }),
         },
         storeModel: {
-          exists: jest.fn().mockResolvedValue(over.storeLive ?? true),
+          // the cart looks the store up (live, and its holiday) in one query
+          findOne: jest.fn(() => ({
+            select: () => ({
+              lean: async () => ((over.storeLive ?? true) ? { _id: SID, holiday: null } : null),
+            }),
+          })),
         },
         cartModel: { findOne: jest.fn() },
       };

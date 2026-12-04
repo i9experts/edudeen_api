@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { randomBytes } from 'crypto';
@@ -10,6 +10,8 @@ import { StaffNote, StaffNoteDocument, StaffApproval, StaffApprovalDocument, Sta
 import { APPROVAL_ROUTES, APPROVAL_TTL_MS, REQUIRED_APPROVAL_KEYS, approvalRouteFor, isBelowThreshold } from './approvals';
 import { newTotpSecret, otpauthUrl, verifyTotp } from './totp.util';
 import { openSecret, seal } from './staff.service';
+import { effectivePermissions } from './permissions';
+import { TrustService } from '../trust/trust.service';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 type Me = { id: string; name: string; isOwner: boolean; permissions: string[] };
@@ -27,6 +29,7 @@ export class StaffExtrasService {
     @InjectModel(StaffSettings.name) private readonly settingsModel: Model<StaffSettingsDocument>,
     @InjectModel(Payout.name) private readonly payoutModel: Model<PayoutDocument>,
     @InjectModel(ManualPaymentProof.name) private readonly proofModel: Model<ManualPaymentProofDocument>,
+    @Optional() private readonly trust?: TrustService,
   ) {}
 
   // ── Notes ───────────────────────────────────────────────────────────────────
@@ -81,9 +84,46 @@ export class StaffExtrasService {
     const route = approvalRouteFor(method, path);
     if (!route) return 'proceed';
     const s = await this.getSettings();
-    if (!s.approvalsEnabled || !s.approvalKinds.includes(route.key)) return 'proceed';
-    // Small amounts the owner chose not to hold (never refunds: their amount isn't known until approved).
-    if (await this.underLimit(route.key, path, s)) return 'proceed';
+    // Trust & Safety's rule (every payout; refunds from its PKR limit) applies whatever the team's own settings say.
+    const trustRule = this.trust ? await this.trust.approvalRule(route.key, path).catch(() => null) : null;
+    if (!trustRule?.enforce) {
+      if (!s.approvalsEnabled || !s.approvalKinds.includes(route.key)) return 'proceed';
+      // Small amounts the owner chose not to hold (never refunds: their amount isn't known until approved).
+      if (await this.underLimit(route.key, path, s)) return 'proceed';
+    }
+    return this.holdForApproval(adminId, name, method, path, route.key, route.label);
+  }
+
+  /**
+   * Owners skip the staff rules, but Trust & Safety's "two people for money" rule covers them too when it says so,
+   * and only when someone else could approve (another owner, or active staff allowed to decide approvals).
+   */
+  async ownerApprovalGate(adminId: string, name: string, method: string, path: string): Promise<'proceed' | { requestId: string; label: string; created: boolean }> {
+    const route = approvalRouteFor(method, path);
+    if (!route || !this.trust) return 'proceed';
+    const rule = await this.trust.approvalRule(route.key, path).catch(() => null);
+    if (!rule?.enforce || !rule.ownersToo) return 'proceed';
+    if (!(await this.hasOtherApprover(adminId))) return 'proceed';
+    return this.holdForApproval(adminId, name, method, path, route.key, route.label);
+  }
+
+  /** Someone other than this admin who may approve: another owner, or active staff with approvals.decide. */
+  async hasOtherApprover(adminId: string): Promise<boolean> {
+    const others: any[] = await this.adminModel
+      .find({ _id: { $ne: adminId }, isDelete: { $ne: true }, status: { $ne: 'suspended' } })
+      .select('isStaff staffStatus staffRoleId permissionsAdd permissionsRemove').lean();
+    if (others.some((a) => !a.isStaff)) return true;
+    const staff = others.filter((a) => !a.staffStatus || a.staffStatus === 'active');
+    if (!staff.length) return false;
+    const roleModel: any = (this.adminModel.db as any).models?.StaffRole;
+    const roleIds = [...new Set(staff.map((a) => a.staffRoleId).filter(Boolean))];
+    const roles: any[] = roleModel && roleIds.length ? await roleModel.find({ _id: { $in: roleIds } }).select('permissions').lean() : [];
+    const perms = new Map(roles.map((r) => [String(r._id), r.permissions ?? []]));
+    return staff.some((a) => effectivePermissions(perms.get(String(a.staffRoleId)) ?? [], a.permissionsAdd, a.permissionsRemove).includes('approvals.decide'));
+  }
+
+  private async holdForApproval(adminId: string, name: string, method: string, path: string, kind: string, label: string): Promise<'proceed' | { requestId: string; label: string; created: boolean }> {
+    const route = { key: kind, label };
     const now = new Date();
     // A granted approval for exactly this action is consumed once.
     const granted = await this.approvalModel.findOneAndUpdate(

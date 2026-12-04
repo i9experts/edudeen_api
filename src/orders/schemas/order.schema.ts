@@ -151,6 +151,11 @@ export class OrderItem {
   @Prop({ default: 0 })
   refundedAmount: number;
 
+  // Units of this line refunded so far (admin partial-quantity refunds). 0 on older orders; a line refunded in full
+  // has status 'refunded' whatever this says.
+  @Prop({ type: Number, default: 0 })
+  refundedQuantity: number;
+
   @Prop({ default: 0 })
   downloadCount!: number;
 
@@ -312,6 +317,10 @@ export class SellerOrder {
   @Prop({ type: Number, default: 0 })
   codAmount: number;
 
+  // Trust & Safety advance paid online on this package (order currency): the rider/courier collects the rest only.
+  @Prop({ type: Number, default: 0 })
+  advancePaid: number;
+
   @Prop({ type: [OrderItemSchema], required: true })
   items: OrderItem[];
 
@@ -384,6 +393,11 @@ export class SellerOrder {
   @Prop({ type: Date, default: null })
   shippedAt: Date | null;
 
+  // What Edudeen team members did on this package in manage-as-seller sessions (status changes, courier booking).
+  // Internal: never sent to buyers/sellers (select: false); team KPI reports select it explicitly.
+  @Prop({ type: [Object], default: [], select: false })
+  staffActions: { action: string; staffId: string; at: Date }[];
+
   @Prop({ type: Date, default: null })
   deliveredAt: Date | null;
 
@@ -399,6 +413,13 @@ export class SellerOrder {
 
   @Prop({ type: String, default: null })
   cancelReason: string | null;
+
+  // Delivery problems the Edudeen team recorded on this package (failed attempt, rescheduled, returned to sender).
+  @Prop({ type: [Object], default: [] })
+  deliveryIssues: { kind: 'failed_attempt' | 'rescheduled' | 'returned_to_sender'; reason: string | null; note: string | null; rescheduledFor: Date | null; by: string; at: Date }[];
+
+  @Prop({ type: Number, default: 0 })
+  deliveryAttempts: number;
 
   @Prop({
     type: String,
@@ -439,6 +460,11 @@ export class OrderShippingAddress {
 
   @Prop({ type: String, required: true })
   zipCode: string;
+
+  // ISO-3166 alpha-2 country of the buyer's address (Address.country), snapshotted at checkout. null on older
+  // orders and on addresses saved without a country. Lets admin operations tell domestic from cross-border parcels.
+  @Prop({ type: String, default: null })
+  country: string | null;
 }
 
 export const OrderShippingAddressSchema =
@@ -620,6 +646,26 @@ export class Order {
   })
   attributionSource: string;
 
+  // Admin hold: sellers see "On hold — don't ship" and can't move the order to shipped while it is set.
+  @Prop({ type: Object, default: null })
+  adminHold: { onHold: boolean; reason: string; sellerNote: string | null; heldBy: string; heldAt: Date; releasedBy?: string | null; releasedAt?: Date | null } | null;
+
+  // Internal risk flags (never shown to the buyer or seller).
+  @Prop({ type: [Object], default: [] })
+  adminFlags: { kind: 'suspicious' | 'fraud' | 'cod_risk' | 'other'; note: string | null; by: string; at: Date }[];
+
+  // Trust & Safety advance on a risky cash-on-delivery order (summary; the full record is trust_advances).
+  @Prop({ type: Object, default: null })
+  codAdvance: { advanceId: string; status: string; amount: number; currency: string; dueBy: Date; paidAt: Date | null } | null;
+
+  // Trust & Safety score taken when the COD order was placed (sellers see the level and reasons, never other stores).
+  @Prop({ type: Object, default: null })
+  trustRisk: { score: number; level: string; reasons: { code: string; points: number; text: string }[]; phoneVerified: boolean; assessedAt: Date } | null;
+
+  // Phone confirmation attempts for cash-on-delivery orders.
+  @Prop({ type: [Object], default: [] })
+  codConfirmations: { outcome: 'confirmed' | 'no_answer' | 'refused' | 'wrong_number'; note: string | null; by: string; at: Date }[];
+
   @Prop({ default: false })
   isDelete: boolean;
 
@@ -634,12 +680,32 @@ OrderSchema.index({ attributionSource: 1 });
 OrderSchema.index({ checkoutId: 1 });
 OrderSchema.index({ 'sellerOrders.sellerId': 1, 'sellerOrders.status': 1 });
 OrderSchema.index({ 'sellerOrders.storeId': 1 });
+// Courier webhooks and COD remittance matching look packages up by tracking number.
+OrderSchema.index(
+  { 'sellerOrders.shipment.trackingNumber': 1 },
+  {
+    partialFilterExpression: {
+      'sellerOrders.shipment.trackingNumber': { $type: 'string' },
+    },
+  },
+);
+OrderSchema.index(
+  { 'sellerOrders.tracking.trackingNumber': 1 },
+  {
+    partialFilterExpression: {
+      'sellerOrders.tracking.trackingNumber': { $type: 'string' },
+    },
+  },
+);
+// Team performance: package steps done by Edudeen team members in manage-as-seller sessions, by time.
+OrderSchema.index({ 'sellerOrders.staffActions.at': -1 });
 // Dashboard to-ship / overdue counts and the Needs-action tab: bound the scan to a store's WAITING packages (elemMatch on both fields).
 OrderSchema.index({ 'sellerOrders.storeId': 1, 'sellerOrders.status': 1 });
 OrderSchema.index({ 'sellerOrders.items.status': 1 });
 // Seller sidebar "returns pending" count ($match on returnStatus 'requested') used to scan the collection.
 OrderSchema.index({ 'sellerOrders.items.returnStatus': 1 });
 OrderSchema.index({ paymentStatus: 1 });
+OrderSchema.index({ 'adminHold.onHold': 1 }, { partialFilterExpression: { 'adminHold.onHold': true } });
 OrderSchema.index({ createdAt: -1 });
 // perf: compound indexes for hot query paths (additive)
 OrderSchema.index({ 'sellerOrders.storeId': 1, createdAt: -1 });

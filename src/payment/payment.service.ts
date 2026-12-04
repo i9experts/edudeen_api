@@ -1,3 +1,4 @@
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { resolvePackageDispatchDays } from 'src/common/dispatch.util';
 import { STORE_SHIPPING_SELECT, isStoreShippingConfigured } from 'src/store/store-shipping.util';
 import {
@@ -24,6 +25,8 @@ import Stripe from 'stripe';
 import { orderPlacedEmail } from 'src/notifications/templates/notification-email.template';
 import { getHostedProvider } from './providers/hosted-providers.registry';
 import { evaluateCod, withCodFee } from './cod-rules.util';
+import { TrustService } from '../trust/trust.service';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { ShippingQuoteService } from 'src/checkout/shipping-quote.service';
 import type { CodCollector } from 'src/checkout/courier-settings.util';
@@ -62,6 +65,9 @@ export class PaymentService {
     private readonly commissionRulesService: CommissionRulesService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
+    @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -71,6 +77,11 @@ export class PaymentService {
       this.stripe = new Stripe(secretKey, {
         apiVersion: '2025-04-30.basil' as any,
       });
+      if (!(this.configService.get<string>('STRIPE_PUBLISHABLE_KEY') ?? '').trim()) {
+        console.warn(
+          '[PaymentService] STRIPE_PUBLISHABLE_KEY not set — card is reported as UNAVAILABLE to the web/admin until it is set (use the same pk_ key as VITE_STRIPE_PUBLISHABLE_KEY).',
+        );
+      }
     } else {
       // Matches the pattern in subscriptions/payment-gateway — degrade
       // gracefully rather than crash the whole app when the key hasn't
@@ -112,6 +123,19 @@ export class PaymentService {
       .select('lowStockThreshold')
       .lean();
     const thresholdOf = new Map(prodRows.map((p) => [String(p._id), p.lowStockThreshold]));
+    // When the WHOLE product is now empty the stock-visibility sync hides it and sends its own "out of stock" notice + e-mail
+    // (inventory/stock-visibility.service), so the per-variant notice below is skipped for that case (no double message).
+    const siblings: any[] = await this.databaseService.repositories.productVariantModel
+      .find({ productId: { $in: [...new Set(variants.map((v) => String(v.productId)))] }, isDelete: false })
+      .select('productId stock unlimitedStock')
+      .lean();
+    const productTotal = new Map<string, number>();
+    const productUnlimited = new Set<string>();
+    for (const s of siblings) {
+      const k = String(s.productId);
+      if (s.unlimitedStock) productUnlimited.add(k);
+      productTotal.set(k, (productTotal.get(k) ?? 0) + Number(s.stock ?? 0));
+    }
     const done = new Set<string>();
     for (const l of lines) {
       const v = byId.get(l.variantId);
@@ -119,7 +143,9 @@ export class PaymentService {
       const now = Number(v.stock ?? 0);
       const before = now + l.qty;
       const limit = thresholdOf.get(String(v.productId));
+      const wholeProductEmpty = !productUnlimited.has(String(v.productId)) && (productTotal.get(String(v.productId)) ?? 0) <= 0;
       const out = now <= 0 && before > 0;
+      if (out && wholeProductEmpty) continue;
       const low = !out && isLowStock(now, limit) && !isLowStock(before, limit) && before > 0;
       if (!out && !low) continue;
       done.add(l.variantId);
@@ -312,6 +338,11 @@ export class PaymentService {
       }
       // Admin's per-package COD limit (the fee is added later, when the orders are created).
       await this.prepareCodCheckout({ ...checkout.toObject?.() ?? checkout }, true);
+      if (this.trust) {
+        const physicalOnly = { ...(checkout.toObject?.() ?? checkout), items: physicalItems };
+        const t = await this.trust.enforceCod(userId, physicalOnly);
+        await this.databaseService.repositories.checkoutModel.updateOne({ _id: checkout._id }, { $set: { trustAssessment: t } });
+      }
     }
     // digitalItems[].totalPrice is each item's OWN native seller currency
     // (never converted at checkout-item level — only checkout.totalAmount
@@ -535,6 +566,9 @@ export class PaymentService {
         // finalizePaymentIntent, which only knows about checkout orders.
         if (paymentIntent.metadata?.purpose === 'gift_card_purchase') {
           await this.giftCardsService.finalizeGiftCardPurchase(paymentIntent);
+        } else if (paymentIntent.metadata?.purpose === 'cod_advance') {
+          // Trust & Safety advance on a placed COD order: recorded by TrustAdvanceService (no checkout to finalize).
+          await this.trustAdvance?.onStripePaid(paymentIntent);
         } else {
           await this.finalizePaymentIntent(paymentIntent);
         }
@@ -986,11 +1020,17 @@ export class PaymentService {
     providerId: string,
     payload: Record<string, any>,
     env: Record<string, string | undefined> = process.env,
-  ): Promise<{ outcome: 'success' | 'failed' | 'invalid'; checkoutId: string | null }> {
+  ): Promise<{ outcome: 'success' | 'failed' | 'invalid'; checkoutId: string | null; advanceOrderId?: string | null }> {
     const provider = getHostedProvider(providerId, env);
     if (!provider || !provider.isConfigured()) return { outcome: 'invalid', checkoutId: null };
     const verified: VerifiedCallback = await provider.verifyCallback(payload);
     if (!verified.valid || !verified.txnRef) return { outcome: 'invalid', checkoutId: null };
+    // ADV… references are Trust & Safety advances on placed COD orders, not checkouts.
+    if (verified.txnRef.startsWith('ADV')) {
+      if (!this.trustAdvance) return { outcome: 'invalid', checkoutId: null };
+      const r = await this.trustAdvance.handleHostedCallback(provider.id, verified);
+      return { outcome: r.outcome, checkoutId: null, advanceOrderId: r.orderId };
+    }
 
     const { paymentTransactionModel } = this.databaseService.repositories;
     const tx: any = await paymentTransactionModel.findOne({ providerTxnRef: verified.txnRef, paymentType: provider.id, isDelete: false }).lean();
@@ -1204,7 +1244,41 @@ export class PaymentService {
       // Item discounts are stored in the ORDER currency; the card is in its store's currency.
       const cardCurrency = sellerOrder.settlementCurrency ?? order.currency;
       const amount = this.exchangeRateService.convertWithSnapshots(share, order.currency, cardCurrency, (order.fxSnapshots as any) ?? []);
-      await this.giftCardsService.restoreBalance(sellerOrder.storeId, order.giftCardCode, amount, order.checkoutId, String(order._id), refKey);
+      const res = await this.giftCardsService.restoreBalance(
+        sellerOrder.storeId,
+        order.giftCardCode,
+        amount,
+        order.checkoutId,
+        String(order._id),
+        refKey,
+      );
+      // The seller may already have been credited for this gift card part: take the same share back.
+      if (res?.restored > 0 && typeof this.financeService?.reverseGiftCardCredit === 'function') {
+        await this.financeService
+          .reverseGiftCardCredit({
+            storeId: String(sellerOrder.storeId),
+            orderId: String(order._id),
+            restored: res.restored,
+            currency: cardCurrency,
+            refKey,
+            fxSnapshots: (order.fxSnapshots as any) ?? [],
+          })
+          .catch((e: any) =>
+            this.activityLogService
+              .log({
+                storeId: sellerOrder.storeId,
+                category: 'finance',
+                action: 'gift_card_credit_reversal_failed',
+                description: `Could not take back the seller's gift card credit for order ${order._id} (${refKey}): ${e?.message}`,
+                actorId: 'system',
+                actorRole: 'system',
+                isSecurityAlert: true,
+                targetId: String(order._id),
+                targetType: 'order',
+              })
+              .catch(() => undefined),
+          );
+      }
     } catch (err: any) {
       await this.activityLogService
         .log({
@@ -1413,7 +1487,44 @@ export class PaymentService {
    * bookkeeping as every other path runs: coupon / voucher usage, gift-card redemption, stock, cart cleanup.
    * Guarded by an atomic per-checkout claim (a replay or double-tap places one order set) and a per-user daily cap.
    */
+  // Free orders of ONE buyer run one after another (per process), so two parallel requests - a double click, two tabs,
+  // two checkouts for the same product - cannot both pass the "already owned" check below before either order exists.
+  private readonly freeCheckoutTails = new Map<string, Promise<unknown>>();
+
   async freeCheckout(userId: string, body: any) {
+    const prev = this.freeCheckoutTails.get(userId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.freeCheckoutInner(userId, body));
+    const tail = run.catch(() => undefined);
+    this.freeCheckoutTails.set(userId, tail);
+    void tail.then(() => { if (this.freeCheckoutTails.get(userId) === tail) this.freeCheckoutTails.delete(userId); });
+    return run;
+  }
+
+  /** A free order may not hand a buyer something they already have, or their own listing. Digital/course lines only
+   *  (a physical item can be bought again). Cancelled orders do not count. */
+  private async assertFreeLinesAllowed(userId: string, checkout: any) {
+    const digital = (checkout.items as any[]).filter((i: any) => i.type === 'digital');
+    if (!digital.length) return;
+    if (digital.some((i: any) => i.sellerId && String(i.sellerId) === String(userId))) {
+      throw new BadRequestException('This is your own product - you cannot order it.');
+    }
+    const ids = [...new Set(digital.map((i: any) => String(i.productId)))];
+    const owned: any[] = await this.databaseService.repositories.orderModel
+      .find({
+        userId, isDelete: false,
+        orderStatus: { $nin: ['cancelled', 'canceled'] },
+        $or: [{ isPaid: true }, { isFreeClaim: true }],
+        'sellerOrders.items.productId': { $in: ids },
+      })
+      .select('sellerOrders.items.productId')
+      .lean();
+    const have = new Set<string>();
+    for (const o of owned) for (const so of o.sellerOrders ?? []) for (const it of so.items ?? []) have.add(String(it.productId));
+    const dup = digital.find((i: any) => have.has(String(i.productId)));
+    if (dup) throw new BadRequestException(`You already have "${dup.name}" - find it in your Library.`);
+  }
+
+  private async freeCheckoutInner(userId: string, body: any) {
     const { checkoutId } = body ?? {};
     if (!checkoutId) throw new BadRequestException('checkoutId is required');
 
@@ -1436,6 +1547,7 @@ export class PaymentService {
     }
 
     await this.assertStoresStillActive(checkout);
+    await this.assertFreeLinesAllowed(userId, checkout);
 
     // Re-price against the live catalogue: a seller who raised a price after this checkout was created
     // must not hand the buyer the item at the old (free) price.
@@ -1520,7 +1632,7 @@ export class PaymentService {
     return docs.filter((s) => !isStoreShippingConfigured(s));
   }
 
-  async codPayment(userId: string, body: any) {
+  async codPayment(userId: string, body: any, opts: { byAdmin?: boolean } = {}) {
     const { checkoutId } = body;
     if (!checkoutId) throw new BadRequestException('checkoutId is required');
 
@@ -1589,6 +1701,9 @@ export class PaymentService {
     }
 
     await this.assertGiftCardStillCovers(checkout);
+    // Trust & Safety: blocked buyers, store COD rules and the phone code for risky orders. The result rides on the
+    // checkout (in memory) so createOrderInner can store the score and hold the order when needed.
+    if (this.trust) (checkout as any).trustAssessment = await this.trust.enforceCod(userId, checkout, { byAdmin: opts.byAdmin === true });
     // Admin's COD limit (per package) is enforced here, server-side; the fee is folded into each package's
     // shipping line IN MEMORY and saved together with the completed checkout (so a failed attempt leaves no fee).
     const codPatch = await this.prepareCodCheckout(checkout);
@@ -1979,6 +2094,7 @@ export class PaymentService {
           city: address.city,
           state: address.state,
           zipCode: address.zipCode,
+          country: typeof address.country === 'string' && /^[A-Za-z]{2}$/.test(address.country) ? address.country.toUpperCase() : null,
         };
       }
     }
@@ -2359,6 +2475,11 @@ export class PaymentService {
       );
     }
 
+    // Trust & Safety: store the COD score on the order(s) and hold a risky one before sellers start packing.
+    if (this.trust && (checkout as any).trustAssessment) {
+      await this.trust.recordOrders(createdOrders, (checkout as any).trustAssessment).catch(() => undefined);
+    }
+
     const notifiedSellers = new Set<string>();
     for (const createdOrder of createdOrders) {
       for (const so of createdOrder.sellerOrders) {
@@ -2377,19 +2498,24 @@ export class PaymentService {
       }
     }
 
+    // Dispatch: the seller's ringing "new order" alert and accept step (DispatchService listens; never blocks the order).
+    try { this.events?.emit('orders.created', { orderIds: createdOrders.map((o: any) => String(o._id)) }); } catch { /* best effort */ }
+
     // Low / out-of-stock alerts: only when THIS order pushes a variant across the line (no repeat alerts per sale).
     void this.notifyStockCrossings(createdOrders).catch(() => {});
 
     // Buyer confirmation + emailed receipt, one per order (a mixed cart
     // becomes a physical and a digital order).
     for (const createdOrder of createdOrders) {
+      // A free digital claim is "availed" (it goes straight to My Library), not a paid/placed order.
+      const freeClaim = createdOrder.paymentType === 'free' && (createdOrder.sellerOrders ?? []).every((so: any) => (so.items ?? []).every((i: any) => i.type === 'digital'));
       this.notificationsService
         .notify({
           recipientId: userId,
           recipientRole: 'user',
           type: NOTIFICATION_TYPES.ORDER_PLACED,
-          title: 'Order confirmed',
-          body: `Your order #${createdOrder.orderNumber} has been placed.`,
+          title: freeClaim ? 'Availed' : 'Order confirmed',
+          body: freeClaim ? `Your free resource (order #${createdOrder.orderNumber}) is now in My Library.` : `Your order #${createdOrder.orderNumber} has been placed.`,
           data: { orderId: createdOrder._id.toString(), link: `/account/orders/${createdOrder._id.toString()}` },
           email: orderPlacedEmail(createdOrder),
           channelEvent: {

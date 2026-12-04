@@ -4,12 +4,17 @@ import { AdminConfigService } from './admin-config/admin-config.service';
 import { StaffService } from './staff/staff.service';
 import { StaffExtrasService } from './staff/staff-extras.service';
 import { createStaffAccessMiddleware } from './staff/staff-access.middleware';
+import { createActAsMiddleware } from './admin-stores/act-as.util';
+import { createMemberAccessMiddleware } from './store-team/member-access.middleware';
+import { StoreTeamService } from './store-team/store-team.service';
+import { ActivityLogService } from './activity-log/activity-log.service';
 import { normalizeRequestPath } from './common/request-path.util';
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { UnhandledExceptionFilter } from './common/unhandled-exception.filter';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation.config';
 import { requestAuditMiddleware } from './common/request-audit.context';
 
@@ -68,6 +73,18 @@ async function bootstrap() {
     next();
   });
   app.use(requestAuditMiddleware); // ip + user-agent for audit entries (ActivityLogService fills them in when a caller omits them)
+  // Slow requests are logged (path without the query string, status, duration) so a slow page can be traced in the
+  // deploy logs. Long-lived streams (live updates) are skipped.
+  const slowLog = new Logger('SlowRequest');
+  app.use((req: any, res: any, next: any) => {
+    const t0 = performance.now();
+    res.on('finish', () => {
+      const ms = Math.round(performance.now() - t0);
+      if (ms < 1500 || String(req.headers?.accept ?? '').includes('text/event-stream')) return;
+      slowLog.warn(`${req.method} ${String(req.originalUrl ?? req.url ?? '').split('?')[0]} ${res.statusCode} ${ms}ms`);
+    });
+    next();
+  });
 
   // Baseline security headers (no helmet dependency). The API serves JSON plus the bot prerender HTML, so these are safe
   // everywhere: no sniffing, no referrer leak (framing left open: course/preview PDFs may be embedded from the web app), HSTS only in production (https).
@@ -86,6 +103,8 @@ async function bootstrap() {
   // services let a client write fields it was never meant to (ownership ids, status, flags). Parameters typed `any`
   // (no DTO class) are not touched by the pipe and must pick their fields explicitly. See validation.config.ts.
   app.useGlobalPipes(new ValidationPipe(GLOBAL_VALIDATION_OPTIONS));
+  // Unexpected errors get an error id in the logs (and the message for admin accounts) — see the filter.
+  app.useGlobalFilters(new UnhandledExceptionFilter(app.get(HttpAdapterHost).httpAdapter));
 
   const config = new DocumentBuilder()
     .setTitle('Edudeen API')
@@ -163,6 +182,14 @@ async function bootstrap() {
   // Maintenance mode: block only the area an admin marked as down (see admin-config/maintenance.util.ts).
   // Staff permissions: every request made with a STAFF token is checked against their role (owner accounts pass).
   app.use(createStaffAccessMiddleware(app.get(StaffService), app.get(StaffExtrasService)));
+  // Admin "manage as seller" tokens: one store only, no money-out / account routes, every write audited first.
+  app.use(createActAsMiddleware({ verify: (t: string) => app.get(StaffService).verifyToken(t), log: (e: any) => app.get(ActivityLogService).log(e) }));
+  // Store team members: live access check, owner-only areas refused, writes need a permission and are audited first.
+  app.use(createMemberAccessMiddleware({
+    verify: (t: string) => app.get(StaffService).verifyToken(t),
+    access: (memberId: string, storeId: string, sellerId: string) => app.get(StoreTeamService).accessFor(memberId, storeId, sellerId),
+    log: (e: any) => app.get(ActivityLogService).log(e),
+  }));
 
   const adminConfig = app.get(AdminConfigService);
   app.use(async (req: any, res: any, next: any) => {

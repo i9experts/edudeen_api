@@ -50,7 +50,7 @@ export class SellerPlatformSubscription {
     proratedAmountUSD: number; changedAt: Date;
   }>;
 
-  @Prop({ type: String, enum: ['manual', 'stripe'], default: 'manual' }) paymentProvider: string;
+  @Prop({ type: String, enum: ['manual', 'stripe', 'bank'], default: 'manual' }) paymentProvider: string;
   @Prop({ type: String, default: null }) providerSubscriptionId: string | null;
   // A paid-plan purchase that is waiting for Stripe to confirm payment. Entitlements keep
   // following `platformPlanId` (the CURRENT plan) until the invoice is actually paid —
@@ -65,6 +65,9 @@ export class SellerPlatformSubscription {
   @Prop({ type: Object, default: null }) complimentary: {
     until: Date; grantedBy: string; reason: string | null; grantedAt: Date; days: number;
   } | null;
+
+  /** Bank-paid plans: renewal messages already sent, as `<period end yyyy-mm-dd>:<d7|d2|ended>`. */
+  @Prop({ type: [String], default: [] }) bankRemindersSent: string[];
 
   @Prop({ default: false }) isDelete: boolean;
 }

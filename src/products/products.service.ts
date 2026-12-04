@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { MAX_CATEGORY_DEPTH, getDescendantIds } from 'src/categories/category-tree.util';
+import { MAX_CATEGORY_DEPTH, getAncestorChain, getDescendantIds } from 'src/categories/category-tree.util';
+import { assertKindAllowed, effectiveCategoryRules, productKind } from 'src/categories/category-settings.util';
 import { isBadgeLive, couponScope, lineMatchesCoupon } from 'src/marketing/coupon-rules.util';
 import {
   Injectable,
@@ -26,7 +27,7 @@ import { UploadService } from 'src/upload/upload.service';
 import { UploadedAssetsService } from 'src/upload/uploaded-assets.service';
 import { fetchPdfPageCount, isPdfName } from './pdf-page-count.util';
 import { sanitizeDigitalForPublicView } from './product-public-view.util';
-import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE } from './home-rail.util';
+import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE, RAIL_HIDDEN_EXCLUDE, notHiddenFromRecommendations, demoteLowQuality } from './home-rail.util';
 import { publishedHighlights } from 'src/store-theme/featured-products.util';
 import { verifyStoreOwnershipStrict } from 'src/common/store-ownership.util';
 import { classFilter, classIndex } from './class-levels';
@@ -36,6 +37,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { notifyPublishRequest, pktLabel } from './product-schedule-notify.util';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { cleanProductVideo } from './product-video.util';
+import { BESTSELLER_MIN_SOLD, isBestsellerBadge, pickSeriesRows } from './bestseller.util';
 import { assertSellerStatus, parseScheduledAt, assertStringArray, assertText, cleanDigitalSettings, resolveSellerPublishStatus, sellerSkipsListingReview, cleanLearningMeta, cleanParcelMeta, cleanLicenseTiers, cleanDeliveryFormat } from './product-input.util';
 import { allocateSkus, cleanSku } from './sku.util';
 import { generateProductSlug, nextPreviousSlugs } from 'src/common/slug.util';
@@ -43,6 +45,7 @@ import { assertClassRangeRule, assertTitleRule, normalizeTitle, productWarnings,
 import { titleKey, titlesSimilar, samePrice } from './listing-duplicate.util';
 import { CONTACT_FLAG, scanImagesForContactInfo, scanListingText } from './contact-info.util';
 import { RedisService } from 'src/redis/redis.service';
+import { TtlCache } from '../common/ttl-cache.util';
 import { aggregateProductSales } from 'src/analytics/utils/order-aggregation.util';
 import {
   PREVIEW_RATE_LIMIT_MAX,
@@ -76,6 +79,9 @@ function assertValidPrice(value: unknown, field: string, { nullable = false } = 
 
 @Injectable()
 export class ProductsService {
+  /** Ids of live stores, shared by every public listing on this instance (see restrictToActiveStores). */
+  private readonly activeStoreIds = new TtlCache<string[]>(30_000, 1);
+
   constructor(
     private databaseService: DatabaseService,
     private activityLogService: ActivityLogService,
@@ -107,15 +113,12 @@ export class ProductsService {
   private async attachCampaignBadges<T extends { storeId?: string }>(
     products: T[],
     customerId?: string | null,
+    prefetched?: Map<string, any[]>,
   ): Promise<T[]> {
     const storeIds = [
       ...new Set(products.map((p) => p.storeId).filter(Boolean)),
     ] as string[];
-    // Premium early access: an active member also sees a campaign starting within their earlyAccessHours.
-    const ent = customerId && this.premiumService ? await this.premiumService.getEntitlements(customerId) : null;
-    const campaignsByStore = storeIds.length
-      ? await this.marketingService.getActiveCampaignsForStores(storeIds, ent?.isPremium ? { earlyAccessHours: ent.earlyAccessHours } : {})
-      : new Map();
+    const campaignsByStore = prefetched ?? (await this.loadCampaignsForStores(storeIds, customerId));
 
     // Per-product participation (marketing/campaign-eligibility.util.ts): a product only carries the sale when it is
     // in the campaign. Two batched queries for the page, none when no store is in a campaign.
@@ -162,9 +165,58 @@ export class ProductsService {
     });
   }
 
+  /** Active campaigns per store for a page of products (one query). Premium early access: an active member also sees
+   *  a campaign starting within their earlyAccessHours. */
+  private async loadCampaignsForStores(storeIds: string[], customerId?: string | null): Promise<Map<string, any[]>> {
+    if (!storeIds.length) return new Map();
+    const ent = customerId && this.premiumService ? await this.premiumService.getEntitlements(customerId) : null;
+    return this.marketingService.getActiveCampaignsForStores(storeIds, ent?.isPremium ? { earlyAccessHours: ent.earlyAccessHours } : {});
+  }
+
   /** Edudeen Premium decoration (no-op when the premium module is absent). See PremiumEntitlementsService.decorateProducts. */
-  private async withPremium<T extends Record<string, any>>(products: T[], customerId?: string | null): Promise<T[]> {
-    return this.premiumService ? this.premiumService.decorateProducts(products, customerId ?? null) : products;
+  private async withPremium<T extends Record<string, any>>(products: T[], customerId?: string | null, storeSettings?: Map<string, any>): Promise<T[]> {
+    return this.premiumService ? this.premiumService.decorateProducts(products, customerId ?? null, storeSettings ? { storeSettings } : {}) : products;
+  }
+
+  /**
+   * Everything a product card needs on top of the product document (variants, store name and holiday, seller badge,
+   * course summary, running sale, Premium price), for a whole page at once. All lookups run in PARALLEL: they only
+   * depend on the page's ids, so a page costs one database round trip of latency here instead of seven in a row.
+   */
+  private async decorateForListing(products: any[], customerId?: string | null): Promise<any[]> {
+    if (!products.length) return [];
+    const { productVariantModel, sellerModel, storeModel } = this.databaseService.repositories;
+    const productIds = products.map((p) => p._id.toString());
+    const storeIds = [...new Set(products.map((p) => p.storeId).filter(Boolean).map(String))];
+    const sellerIds = [...new Set(products.map((p) => p.sellerId).filter(Boolean))];
+    const [variants, sellers, storeNameMap, holidayMap, withSummary, campaignsByStore, premiumSettings] = await Promise.all([
+      productVariantModel.find({ productId: { $in: productIds }, status: 'active', isDelete: false }).lean(),
+      sellerModel.find({ _id: { $in: sellerIds } }).select('name isVerified').lean(),
+      resolveStoreNames(storeModel, storeIds),
+      resolveStoreHolidays(storeModel, storeIds),
+      this.attachCourseSummary(products),
+      this.loadCampaignsForStores(storeIds, customerId),
+      // Optional: on failure decorateProducts loads (and guards) it itself.
+      this.premiumService ? this.premiumService.loadStoreSettings(storeIds).catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+
+    const variantMap: Record<string, any[]> = {};
+    for (const v of variants as any[]) (variantMap[v.productId] ??= []).push(v);
+    const sellerMap = new Map((sellers as any[]).map((s) => [s._id.toString(), s]));
+
+    const shaped = withSummary.map((p: any) => {
+      const seller = sellerMap.get(p.sellerId?.toString());
+      return this.sanitizeDigitalForPublicView({
+        ...p,
+        // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
+        sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
+        storeName: storeNameMap.get(String(p.storeId)) ?? null,
+        storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
+        sellerVerified: seller ? !!seller.isVerified : false,
+        variants: variantMap[p._id.toString()] || [],
+      });
+    });
+    return this.withPremium(await this.attachCampaignBadges(shaped, customerId, campaignsByStore), customerId, premiumSettings);
   }
 
   // Strips the private Cloudinary file manifest (publicId/name/size/mimeType)
@@ -212,6 +264,17 @@ export class ProductsService {
     }
     if (!node || !reachedRoot) throw new BadRequestException('subCategoryId must be an active subcategory of the selected category');
     return subCategoryId;
+  }
+
+  /** Admin category settings that apply to a product filed at `subCategoryId ?? categoryId` (see category-settings.util). */
+  private async categoryRulesFor(categoryId: string, subCategoryId: string | null) {
+    const categoryModel = this.databaseService.repositories.categoryModel;
+    const leaf = String(subCategoryId ?? categoryId);
+    let ids = await getAncestorChain(categoryModel as any, leaf);
+    if (!ids.length) ids = [leaf, String(categoryId)].filter((v, i, a) => a.indexOf(v) === i);
+    const rows: any[] = await categoryModel.find({ _id: { $in: ids } }).select('name allowedProductTypes requiresListingReview').lean();
+    const byId = new Map(rows.map((r) => [String(r._id), r]));
+    return effectiveCategoryRules(ids.map((id) => byId.get(id)).filter(Boolean));
   }
 
   /** Builds the digital config from untrusted input: every file must be one THIS seller uploaded (or already be
@@ -567,11 +630,13 @@ export class ProductsService {
    *  `storeId.$in` the query already has (e.g. a campaign's participating
    *  stores) instead of overwriting it. */
   private async restrictToActiveStores(query: any): Promise<void> {
-    const activeIds: string[] = (
+    // Every public listing needs this list; it changes only when a store is approved, suspended or deleted, so each
+    // API instance keeps it for 30 s instead of paying a database round trip per request. Copied: the query owns it.
+    const activeIds: string[] = [...(await this.activeStoreIds.get('active', async () => (
       await this.databaseService.repositories.storeModel
         .find({ status: 'active', isDelete: false }, { _id: 1 })
         .lean()
-    ).map((s: any) => s._id.toString());
+    ).map((s: any) => s._id.toString())))];
 
     if (query.storeId?.$in) {
       const existing = new Set(query.storeId.$in as string[]);
@@ -594,7 +659,7 @@ export class ProductsService {
     sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'popularity',
     attributesFilter?: Record<string, string[]>,
     search?: string,
-    learning?: { curriculum?: string; age?: number; featured?: boolean; classValue?: string; format?: string },
+    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classValue?: string; format?: string },
   ): Promise<any> {
     const productModel = this.databaseService.repositories.productModel;
     const productVariantModel =
@@ -612,6 +677,8 @@ export class ProductsService {
     // page can page and filter on the server (the plain search endpoint can't).
     // Exam board, and "suitable for age N" (an open end counts as a match).
     if (learning?.curriculum) query.curricula = learning.curriculum;
+    // Who it is for (kids / parents / teachers / schools ...): a filter beside the category tree.
+    if (learning?.audience) query.audiences = learning.audience;
     // Listings an admin has featured (Admin → Listings). This is the home "Featured by Edudeen" rail: a listing waiting
     // for a quality review stays out of it (it stays in normal browse and search).
     if (learning?.featured) { query.isFeatured = true; Object.assign(query, RAIL_QUERY_EXCLUDE); }
@@ -632,6 +699,7 @@ export class ProductsService {
     if (term) {
       // Every word must match (any order) in name/tags/description; each word also matches its Roman-Urdu/Urdu synonyms.
       query.$and = [...(query.$and ?? []), buildAllWordsFilter(term)];
+      Object.assign(query, RAIL_HIDDEN_EXCLUDE); // hidden from recommendations = hidden from search too
     }
 
     // Optional productType filter ('educational' is retired and counts as digital).
@@ -742,70 +810,54 @@ export class ProductsService {
     let products: any[];
 
     if (needsPriceAggregation) {
-      const priceRange: any = {};
-      if (minPrice !== undefined) priceRange.$gte = minPrice;
-      if (maxPrice !== undefined) priceRange.$lte = maxPrice;
+      // Price lives on the variants, so a price sort / filter needs every candidate's cheapest ACTIVE variant. The old
+      // per-product $lookup pipeline ran one sub-query per product (about 1.8 s for 3000 products); this reads the
+      // light candidate rows and ONE grouped variant pass, then sorts and pages in memory (same order and totals).
+      const cands: any[] = await productModel
+        .find(query)
+        .select('_id createdAt isFeatured averageRating purchaseCount')
+        .lean();
+      const candIds = cands.map((p) => String(p._id));
+      const minRows: any[] = candIds.length
+        ? await productVariantModel.aggregate([
+            { $match: { productId: { $in: candIds }, status: 'active', isDelete: false } },
+            { $group: { _id: '$productId', min: { $min: '$price' } } },
+          ])
+        : [];
+      const minById = new Map<string, number>(minRows.map((r) => [String(r._id), r.min]));
+      const priceOf = (p: any): number | null => (minById.has(String(p._id)) ? (minById.get(String(p._id)) as number) : null);
 
-      const pipeline: any[] = [
-        { $match: query },
-        {
-          // `ProductVariant.productId` is stored as a plain string (not an
-          // ObjectId ref), so the join needs `$toString` on the product side.
-          $lookup: {
-            from: productVariantModel.collection.name,
-            let: { pid: { $toString: '$_id' } },
-            pipeline: [
-              {
-                $match: {
-                  $expr: { $eq: ['$productId', '$$pid'] },
-                  status: 'active',
-                  isDelete: false,
-                },
-              },
-              { $project: { price: 1 } },
-            ],
-            as: '_variantsForFilter',
-          },
-        },
-        { $addFields: { _minVariantPrice: { $min: '$_variantsForFilter.price' } } },
-      ];
-
-      if (Object.keys(priceRange).length) {
-        // A product with no active variants has no price at all — exclude
-        // it whenever a price filter is actually active rather than letting
-        // it slip through as a false match.
-        pipeline.push({ $match: { _minVariantPrice: { $ne: null, ...priceRange } } });
+      // A product with no active variants has no price at all: excluded whenever a price filter is active.
+      let pool = cands;
+      if (minPrice !== undefined || maxPrice !== undefined) {
+        pool = cands.filter((p) => {
+          const pr = priceOf(p);
+          return pr !== null && (minPrice === undefined || pr >= minPrice) && (maxPrice === undefined || pr <= maxPrice);
+        });
       }
 
-      const sortStage =
-        sortBy === 'price_asc'
-          ? { _minVariantPrice: 1, _id: -1 }
-          : sortBy === 'price_desc'
-            ? { _minVariantPrice: -1, _id: -1 }
-            : sortBy === 'rating'
-              ? { averageRating: -1, _id: -1 }
-              : sortBy === 'popularity'
-                ? { purchaseCount: -1, _id: -1 }
-                : sortBy === 'newest'
-                  ? { createdAt: -1, _id: -1 }
-                  // Default order: Edudeen-featured listings first, then newest.
-                  : { isFeatured: -1, createdAt: -1, _id: -1 };
-
-      pipeline.push({
-        $facet: {
-          metadata: [{ $count: 'total' }],
-          data: [
-            { $sort: sortStage },
-            { $skip: skip },
-            { $limit: limit },
-            { $project: { _variantsForFilter: 0, _minVariantPrice: 0 } },
-          ],
-        },
-      });
-
-      const [result] = await productModel.aggregate(pipeline);
-      total = result?.metadata?.[0]?.total ?? 0;
-      products = result?.data ?? [];
+      // Mongo order rules kept: null sorts lowest (first ascending, last descending); ties fall back to _id descending.
+      const num = (v: any) => (typeof v === 'number' ? v : Number.NEGATIVE_INFINITY);
+      const bool = (v: any) => (v === true ? 2 : v === false ? 1 : 0);
+      const idDesc = (x: any, y: any) => (String(x._id) < String(y._id) ? 1 : String(x._id) > String(y._id) ? -1 : 0);
+      const cmp = (x: any, y: any): number => {
+        let d = 0;
+        if (sortBy === 'price_asc') d = num(priceOf(x)) - num(priceOf(y));
+        else if (sortBy === 'price_desc') d = num(priceOf(y)) - num(priceOf(x));
+        else if (sortBy === 'rating') d = num(y.averageRating) - num(x.averageRating);
+        else if (sortBy === 'popularity') d = num(y.purchaseCount) - num(x.purchaseCount);
+        else {
+          if (sortBy !== 'newest') d = bool(y.isFeatured) - bool(x.isFeatured);
+          if (d === 0) d = (new Date(y.createdAt).getTime() || 0) - (new Date(x.createdAt).getTime() || 0);
+        }
+        return Number.isNaN(d) || d === 0 ? idDesc(x, y) : d;
+      };
+      pool = pool.slice().sort(cmp);
+      total = pool.length;
+      const pageIds = pool.slice(skip, skip + limit).map((p) => String(p._id));
+      const docs: any[] = pageIds.length ? await productModel.find({ _id: { $in: pageIds } }).lean() : [];
+      const byId = new Map(docs.map((d: any) => [String(d._id), d]));
+      products = pageIds.map((id) => byId.get(id)).filter(Boolean);
     } else {
       const sortStage =
         sortBy === 'rating'
@@ -838,61 +890,7 @@ export class ProductsService {
       }
     }
 
-    const productIds = products.map((p) => p._id.toString());
-
-    // 2️⃣ Variants, seller + store names: independent
-    // batched lookups for the whole page, run in parallel (one round trip of latency, not four).
-    const storeIds = [
-      ...new Set(products.map((p) => p.storeId).filter(Boolean)),
-    ];
-    const sellerIds = [
-      ...new Set(products.map((p) => p.sellerId).filter(Boolean)),
-    ];
-    const [variants, sellers, storeNameMap, holidayMap] = await Promise.all([
-      productVariantModel
-        .find({
-          productId: { $in: productIds },
-          status: 'active',
-          isDelete: false,
-        })
-        .lean(),
-      sellerModel
-        .find({ _id: { $in: sellerIds } })
-        .select('name isVerified')
-        .lean(),
-      resolveStoreNames(
-        this.databaseService.repositories.storeModel,
-        storeIds as string[],
-      ),
-      resolveStoreHolidays(this.databaseService.repositories.storeModel, storeIds as string[]),
-    ]);
-
-    const variantMap: Record<string, any[]> = {};
-    for (const v of variants) {
-      if (!variantMap[v.productId]) {
-        variantMap[v.productId] = [];
-      }
-      variantMap[v.productId].push(v);
-    }
-    const sellerMap = new Map(
-      sellers.map((s) => [s._id.toString(), s]),
-    );
-
-    const productsWithVariants = await this.withPremium(await this.attachCampaignBadges(
-      (await this.attachCourseSummary(products)).map((p) => {
-        const seller = sellerMap.get(p.sellerId?.toString());
-        return this.sanitizeDigitalForPublicView({
-          ...p,
-          // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
-          sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
-          storeName: storeNameMap.get(String(p.storeId)) ?? null,
-          storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
-          sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
-        });
-      }),
-      customerId,
-    ), customerId);
+    const productsWithVariants = await this.decorateForListing(products, customerId);
 
     return {
       message: 'Products fetched successfully',
@@ -928,61 +926,7 @@ export class ProductsService {
     products: any[],
     customerId?: string | null,
   ) {
-    const productVariantModel =
-      this.databaseService.repositories.productVariantModel;
-    const sellerModel = this.databaseService.repositories.sellerModel;
-
-    const productIds = products.map((p) => p._id.toString());
-    const variants = await productVariantModel
-      .find({
-        productId: { $in: productIds },
-        status: 'active',
-        isDelete: false,
-      })
-      .lean();
-
-    const variantMap: Record<string, any[]> = {};
-    for (const v of variants) {
-      if (!variantMap[v.productId]) variantMap[v.productId] = [];
-      variantMap[v.productId].push(v);
-    }
-
-    const storeIds = [
-      ...new Set(products.map((p) => p.storeId).filter(Boolean)),
-    ];
-    // Batch-resolve seller name + verification badge across every distinct
-    // seller present in this batch — same one-query-instead-of-N pattern as
-    // getProductsByCategoryId, so search results and getShapedProductsByIds
-    // (recently-viewed, recent searches) carry the same badge.
-    const sellerIds = [
-      ...new Set(products.map((p) => p.sellerId).filter(Boolean)),
-    ];
-    const sellers = await sellerModel
-      .find({ _id: { $in: sellerIds } })
-      .select('name isVerified')
-      .lean();
-    const sellerMap = new Map(sellers.map((s) => [s._id.toString(), s]));
-    const storeNameMap = await resolveStoreNames(
-      this.databaseService.repositories.storeModel,
-      storeIds as string[],
-    );
-    const holidayMap = await resolveStoreHolidays(this.databaseService.repositories.storeModel, storeIds as string[]);
-
-    return this.withPremium(await this.attachCampaignBadges(
-      (await this.attachCourseSummary(products)).map((p) => {
-        const seller = sellerMap.get(p.sellerId?.toString());
-        return this.sanitizeDigitalForPublicView({
-          ...p,
-          // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
-          sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
-          storeName: storeNameMap.get(String(p.storeId)) ?? null,
-          storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
-          sellerVerified: seller ? !!seller.isVerified : false,
-          variants: variantMap[p._id.toString()] || [],
-        });
-      }),
-      customerId,
-    ), customerId);
+    return this.decorateForListing(products, customerId);
   }
 
   /** Matching product ids ordered by relevance tier, then featured, then newest (capped at 500 matches). */
@@ -1020,6 +964,7 @@ export class ProductsService {
     const query: any = {
       status: 'active',
       isDelete: false, isTest: { $ne: true },
+      ...RAIL_HIDDEN_EXCLUDE, // admin 'hide from recommendations': out of search, the direct URL still works
       $and: [buildAllWordsFilter(term)],
     };
 
@@ -1054,8 +999,8 @@ export class ProductsService {
    */
   async getAlsoBought(idOrSlug: string, limit = 8, customerId?: string | null) {
     const { productModel, orderModel } = this.databaseService.repositories;
-    let product: any = await productModel.findOne({ slug: idOrSlug, status: 'active', isDelete: false, isTest: { $ne: true } }).select('_id categoryId').lean();
-    if (!product && isValidObjectId(idOrSlug)) product = await productModel.findOne({ _id: idOrSlug, status: 'active', isDelete: false, isTest: { $ne: true } }).select('_id categoryId').lean();
+    let product: any = await productModel.findOne({ slug: idOrSlug, status: 'active', isDelete: false, isTest: { $ne: true } }).select('_id categoryId educationLevel').lean();
+    if (!product && isValidObjectId(idOrSlug)) product = await productModel.findOne({ _id: idOrSlug, status: 'active', isDelete: false, isTest: { $ne: true } }).select('_id categoryId educationLevel').lean();
     if (!product) throw new NotFoundException('Product not found');
     const pid = String(product._id);
     const max = Math.min(Math.max(limit, 1), 20);
@@ -1072,19 +1017,56 @@ export class ProductsService {
       { $limit: 40 },
     ]);
     const coIds = rows.map(r => r._id).filter(id => isValidObjectId(id));
-    let picked: any[] = (await this.getShapedProductsByIds(coIds, customerId)).slice(0, max);
-    let basis: 'bought_together' | 'similar' = picked.length ? 'bought_together' : 'similar';
+    // Hidden-from-recommendations listings never show; low-quality ones rank after the rest (no extra queries: the shaped docs carry the booleans).
+    let picked: any[] = demoteLowQuality(notHiddenFromRecommendations(await this.getShapedProductsByIds(coIds, customerId) as any[])).slice(0, max);
+    // The rail heading must match what is inside it:
+    //  bought_together = only real co-purchases (never topped up with unrelated items),
+    //  same_level      = same category AND same education level (product has a level),
+    //  similar         = same category only (product has no level).
+    let basis: 'bought_together' | 'same_level' | 'similar' = picked.length ? 'bought_together' : 'similar';
 
-    if (picked.length < max) {
-      const have = new Set([pid, ...picked.map(p => String(p._id))]);
-      const filter: any = { status: 'active', isDelete: false, isTest: { $ne: true }, _id: { $nin: [...have] } };
+    if (!picked.length) {
+      const filter: any = { status: 'active', isDelete: false, isTest: { $ne: true }, _id: { $ne: pid }, ...RAIL_HIDDEN_EXCLUDE };
       filter.categoryId = product.categoryId;
+      if (product.educationLevel) { filter.educationLevel = product.educationLevel; basis = 'same_level'; }
       await this.restrictToActiveStores(filter);
-      const extra = await productModel.find(filter).sort({ purchaseCount: -1, averageRating: -1 }).limit(max - picked.length).lean();
-      picked = [...picked, ...(await this.attachVariantsAndPricing(extra, customerId))];
-      if (!rows.length) basis = 'similar';
+      // Fetch a few extra so low-quality ones can drop to the end while the rail stays full.
+      const extra = await productModel.find(filter).sort({ purchaseCount: -1, averageRating: -1 }).limit(max * 2).lean();
+      picked = demoteLowQuality(await this.attachVariantsAndPricing(extra, customerId) as any[]).slice(0, max);
     }
     return { success: true, data: { basis, products: picked.map(p => this.sanitizeDigitalForPublicView(p)) } };
+  }
+
+  /**
+   * "Students also viewed": other products opened by the buyers who recently opened this one (from the per-user
+   * RecentlyViewed collection). Returns product ids only — never user ids. Needs >= 3 viewers and a product seen
+   * by >= 2 of them, otherwise the rail is empty. Candidate ids cached 10 min; products re-shaped per request.
+   */
+  async getAlsoViewed(idOrSlug: string, limit = 12, customerId?: string | null) {
+    const { productModel, recentlyViewedModel } = this.databaseService.repositories;
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true } };
+    let product: any = await productModel.findOne({ slug: idOrSlug, ...base }).select('_id').lean();
+    if (!product && isValidObjectId(idOrSlug)) product = await productModel.findOne({ _id: idOrSlug, ...base }).select('_id').lean();
+    if (!product) throw new NotFoundException('Product not found');
+    const pid = String(product._id);
+    const max = Math.min(Math.max(limit, 1), 20);
+
+    const ids = await this.cachedShelfIds(`product:also-viewed:v1:${pid}`, async () => {
+      const viewers = await recentlyViewedModel.find({ productId: pid }).sort({ updatedAt: -1 }).limit(200).select('userId').lean();
+      if (viewers.length < 3) return [];
+      const rows: { _id: string; n: number }[] = await recentlyViewedModel.aggregate([
+        { $match: { userId: { $in: viewers.map((v: any) => v.userId) }, productId: { $ne: pid } } },
+        { $group: { _id: '$productId', n: { $sum: 1 } } },
+        { $match: { n: { $gte: 2 } } },
+        { $sort: { n: -1 } },
+        { $limit: 40 },
+      ]);
+      return rows.map(r => r._id).filter(id => isValidObjectId(id));
+    });
+    if (!ids.length) return { success: true, data: { products: [] } };
+
+    const shaped = demoteLowQuality(notHiddenFromRecommendations(filterRailEligible(await this.getShapedProductsByIds(ids.slice(0, max * 3), customerId ?? null)) as any[]));
+    return { success: true, data: { products: shaped.slice(0, max).map(p => this.sanitizeDigitalForPublicView(p)) } };
   }
 
   // ── Typo tolerance: in-memory word index of product names/tags, rebuilt lazily every 10 minutes ──
@@ -1197,15 +1179,47 @@ export class ProductsService {
     return ids;
   }
 
-  /** Real best sellers: ordered by the number of units on paid orders (`purchaseCount`); products nobody has bought are left out. */
-  async getBestsellers(limit = 10, customerId?: string | null) {
-    const lim = Math.min(24, Math.max(1, Math.floor(limit) || 10));
-    const ids = await this.cachedShelfIds('home:bestsellers:v1', async () => {
+  /** Cached (10 min, read-only) ids of the top sellers - the same list the home Bestsellers shelf uses. */
+  private topSellerIds(): Promise<string[]> {
+    return this.cachedShelfIds('home:bestsellers:v1', async () => {
       const rows: any[] = await this.databaseService.repositories.productModel
         .find({ status: 'active', isDelete: false, isTest: { $ne: true }, purchaseCount: { $gte: 1 }, ...RAIL_QUERY_EXCLUDE })
         .sort({ purchaseCount: -1, averageRating: -1, _id: -1 }).limit(60).select('_id').lean();
       return rows.map((r) => String(r._id));
     });
+  }
+
+  /** Best-seller badge: top-seller list AND at least BESTSELLER_MIN_SOLD real sales. Never throws (badge is optional). */
+  private async isBestsellerProduct(productId: string, purchaseCount: number | null | undefined): Promise<boolean> {
+    if (Number(purchaseCount ?? 0) < BESTSELLER_MIN_SOLD) return false;
+    try { return isBestsellerBadge(productId, purchaseCount, await this.topSellerIds()); } catch { return false; }
+  }
+
+  /** Other books of the same series from the SAME store (max 8, shaped like listing cards so price/stock are current). */
+  async getSeries(idOrSlug: string, customerId?: string | null) {
+    const { productModel } = this.databaseService.repositories as any;
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true } };
+    let product: any = await productModel.findOne({ slug: idOrSlug, ...base }).select('_id storeId series').lean();
+    if (!product && isValidObjectId(idOrSlug)) product = await productModel.findOne({ _id: idOrSlug, ...base }).select('_id storeId series').lean();
+    if (!product) throw new NotFoundException('Product not found');
+    const series = typeof product.series === 'string' ? product.series.trim() : '';
+    if (!series) return { success: true, data: { series: null, products: [] as any[] } };
+    const escaped = series.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rows: any[] = await productModel
+      .find({ ...base, storeId: product.storeId, series: { $regex: `^${escaped}$`, $options: 'i' }, ...RAIL_QUERY_EXCLUDE })
+      .select('_id seriesOrder name').limit(40).lean();
+    const ids = pickSeriesRows(rows).map((r) => String(r._id));
+    if (ids.length < 2) return { success: true, data: { series, products: [] as any[] } }; // a series of one is not a series
+    const shaped: any[] = await this.getShapedProductsByIds(ids, customerId ?? null);
+    const order = new Map(ids.map((id, i) => [id, i]));
+    const products = shaped.sort((a, b) => (order.get(String(a._id)) ?? 0) - (order.get(String(b._id)) ?? 0)).map((p) => this.sanitizeDigitalForPublicView(p));
+    return { success: true, data: { series, products } };
+  }
+
+  /** Real best sellers: ordered by the number of units on paid orders (`purchaseCount`); products nobody has bought are left out. */
+  async getBestsellers(limit = 10, customerId?: string | null) {
+    const lim = Math.min(24, Math.max(1, Math.floor(limit) || 10));
+    const ids = await this.topSellerIds();
     // Over-ask: some candidates may belong to a store that has since gone offline.
     const products = filterRailEligible(await this.getShapedProductsByIds(ids.slice(0, lim * 3), customerId ?? null)).slice(0, lim);
     return { success: true, data: { products } };
@@ -1425,7 +1439,8 @@ export class ProductsService {
       viaPreviousSlug = !!product;
     }
 
-    if (!product || !(await this.isStoreLive(product.storeId))) {
+    // The store's status is checked with the store lookup below (one round trip, not a separate one first).
+    if (!product || typeof product.storeId !== 'string' || !isValidObjectId(product.storeId)) {
       return {
         message: 'Product not found',
         success: false,
@@ -1467,6 +1482,29 @@ export class ProductsService {
 
     const pricedVariants = rawVariants;
 
+    // Everything else the page needs depends only on the product and its store, so it is fetched together: one
+    // round trip of latency instead of one per lookup.
+    const storeIds = [String(product.storeId)];
+    const [campaignsByStore, courseSummary, isBestseller, publicCoupon, premiumSettings, [canReview, hasReviewed]] = await Promise.all([
+      this.loadCampaignsForStores(storeIds, customerId),
+      (product as any).deliveryFormat === 'course'
+        ? this.attachCourseSummary([product as any]).then(([w]) => (w as any).courseSummary)
+        : Promise.resolve(undefined),
+      this.isBestsellerProduct(String(product._id), (product as any).purchaseCount),
+      this.findPublicCouponBadge(product as any),
+      this.premiumService ? this.premiumService.loadStoreSettings(storeIds).catch(() => undefined) : Promise.resolve(undefined),
+      // Only for a logged-in caller: may THIS buyer review the product? Same rule as RatingService.addReview.
+      // `hasReviewed` uses the same filter addReview uses to detect an existing review.
+      customerId
+        ? Promise.all([
+            checkVerifiedPurchase(this.databaseService.repositories.orderModel, customerId, product._id.toString(), null),
+            this.databaseService.repositories.ratingModel
+              .exists({ userId: customerId, productId: product._id.toString(), isDelete: false })
+              .then((hit: unknown) => !!hit),
+          ])
+        : Promise.resolve([undefined, undefined] as [undefined, undefined]),
+    ]);
+
     // The campaign price is computed per variant (same helper as the listings), so the variants go through the
     // badge step with the product. While a campaign's sale runs on a variant the seller's own markdown is hidden.
     const [withCampaign] = await this.attachCampaignBadges([
@@ -1483,21 +1521,19 @@ export class ProductsService {
         // Only the 4 public holiday fields, and only while a holiday is in force.
         storeHoliday: publicHoliday(store),
       }),
-    ], customerId);
+    ], customerId, campaignsByStore);
     const { variants: campaignVariants, ...productWithSeller } = withCampaign as any;
     let variants: any[] = campaignVariants ?? pricedVariants;
     // Canonical URL slug; slugRedirect = the request used an OLD slug, so the web should replace the URL.
-    if ((product as any).deliveryFormat === 'course') {
-      const [withSummary] = await this.attachCourseSummary([productWithSeller as any]);
-      (productWithSeller as any).courseSummary = (withSummary as any).courseSummary;
-    }
+    if ((product as any).deliveryFormat === 'course') (productWithSeller as any).courseSummary = courseSummary;
     (productWithSeller as any).canonicalSlug = product.slug;
     (productWithSeller as any).slugRedirect = viaPreviousSlug;
-    (productWithSeller as any).publicCoupon = await this.findPublicCouponBadge(product as any);
+    (productWithSeller as any).isBestseller = isBestseller;
+    (productWithSeller as any).publicCoupon = publicCoupon;
 
     // Edudeen Premium: teaser percent for everyone, member price on the variants for active members.
     {
-      const [decorated] = await this.withPremium([{ ...(productWithSeller as any), variants }], customerId);
+      const [decorated] = await this.withPremium([{ ...(productWithSeller as any), variants }], customerId, premiumSettings);
       if (decorated) {
         if (decorated.premiumPercent) {
           (productWithSeller as any).premiumPercent = decorated.premiumPercent;
@@ -1517,18 +1553,6 @@ export class ProductsService {
             variants[0],
           )
         : null;
-
-    // Only for a logged-in caller: may THIS buyer review the product? Same rule as RatingService.addReview.
-    // One indexed-by-user query on the single-product endpoint — never on list endpoints.
-    // `hasReviewed` (same filter addReview uses to detect an existing review) is one more query, run alongside.
-    const [canReview, hasReviewed] = customerId
-      ? await Promise.all([
-          checkVerifiedPurchase(this.databaseService.repositories.orderModel, customerId, product._id.toString(), null),
-          this.databaseService.repositories.ratingModel
-            .exists({ userId: customerId, productId: product._id.toString(), isDelete: false })
-            .then((hit: unknown) => !!hit),
-        ])
-      : [undefined, undefined];
 
     return {
       message: 'Product fetched successfully',
@@ -1701,6 +1725,9 @@ export class ProductsService {
     const cleanImages = images === undefined ? [] : assertStringArray(images, 'images', { maxItems: 20, maxLength: 2048 });
 
     const categoryId = await this.resolveRootCategoryId(store.categoryId, body.categoryId);
+    const physicalSubCategoryId = await this.resolveSubCategoryId(categoryId, subCategoryId);
+    const catRules = await this.categoryRulesFor(categoryId, physicalSubCategoryId);
+    assertKindAllowed(catRules, 'physical');
 
     // Owner rule R3: the normal sale must stay below the Premium discount by the admin's minimum gap.
     await assertPremiumGap(this.premiumService, store as any, premiumFieldsFromBody(body).premiumDiscountPercent, variants.map((v: any) => ({ price: v.price, compareAtPrice: v.compareAtPrice ?? null })), premiumFieldsFromBody(body).premiumOptOut === true);
@@ -1713,7 +1740,7 @@ export class ProductsService {
     const dupPrice = (variants.find((v: any) => v.isDefault) ?? variants[0])?.price;
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, typeof dupPrice === 'number' ? dupPrice : Number(dupPrice));
     const quality = this.checkListing({ title, type: 'physical', description, classFrom: learnMeta.classFrom, classTo: learnMeta.classTo, coverStyle: learnMeta.coverStyle, requestedStatus: status, imageCount: cleanImages.length, duplicateOf });
-    const requestedStatus = status ? resolveSellerPublishStatus(status, null, await this.paidPlanSkipsReview(String(store._id))) : 'draft';
+    const requestedStatus = status ? resolveSellerPublishStatus(status, null, await this.paidPlanSkipsReview(String(store._id)), catRules.requiresListingReview) : 'draft';
     // Contact details in the text: saved, but held for admin review (never rejected, never published unseen).
     const finalStatus = quality.scan.flagged && requestedStatus !== 'draft' && requestedStatus !== 'inactive' ? 'pending_review' : requestedStatus;
 
@@ -1729,9 +1756,10 @@ export class ProductsService {
       productType: 'physical',
       type: 'physical',
       categoryId,
-      subCategoryId: await this.resolveSubCategoryId(categoryId, subCategoryId),
+      subCategoryId: physicalSubCategoryId,
       images: cleanImages,
       descriptionImages: body.descriptionImages === undefined ? [] : assertStringArray(body.descriptionImages, 'descriptionImages', { maxItems: 6, maxLength: 2048 }),
+      samplePages: body.samplePages === undefined ? [] : assertStringArray(body.samplePages, 'samplePages', { maxItems: 6, maxLength: 2048 }),
       video: cleanProductVideo(body.video) ?? null,
       tags: cleanTags,
       digital: null,
@@ -1864,8 +1892,10 @@ export class ProductsService {
     const validSubCategoryId = await this.resolveSubCategoryId(categoryId, subCategoryId);
     const digitalConfig = digital ? await this.buildDigitalConfig(sellerId, digital, null) : null;
     const delivery = cleanDeliveryFormat(body, null);
+    const catRules = await this.categoryRulesFor(categoryId, validSubCategoryId);
+    assertKindAllowed(catRules, productKind('digital', delivery.deliveryFormat));
     const paidPlan = await this.paidPlanSkipsReview(String(store._id));
-    await this.assertCourseReady(null, delivery.deliveryFormat, status ? resolveSellerPublishStatus(status, null, paidPlan) : 'draft');
+    await this.assertCourseReady(null, delivery.deliveryFormat, status ? resolveSellerPublishStatus(status, null, paidPlan, catRules.requiresListingReview) : 'draft');
 
     // Owner rule R3 (normal sale vs Premium discount), on the base price and every license tier.
     await assertPremiumGap(this.premiumService, store as any, premiumFieldsFromBody(body).premiumDiscountPercent, [
@@ -1880,7 +1910,7 @@ export class ProductsService {
     const learnMeta = cleanLearningMeta(body);
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, Number(price));
     const quality = this.checkListing({ title, type: 'digital', description, classFrom: learnMeta.classFrom, classTo: learnMeta.classTo, coverStyle: learnMeta.coverStyle, deliveryFormat: delivery.deliveryFormat ?? 'download', requestedStatus: status, imageCount: cleanImages.length, duplicateOf, hasSample: !!digitalConfig?.sampleFile?.url });
-    const requestedStatus = status ? resolveSellerPublishStatus(status, null, paidPlan) : 'draft';
+    const requestedStatus = status ? resolveSellerPublishStatus(status, null, paidPlan, catRules.requiresListingReview) : 'draft';
     // Contact details in the text: saved, but held for admin review (never rejected, never published unseen).
     const finalStatus = quality.scan.flagged && requestedStatus !== 'draft' && requestedStatus !== 'inactive' ? 'pending_review' : requestedStatus;
 
@@ -1899,6 +1929,7 @@ export class ProductsService {
       subCategoryId: validSubCategoryId,
       images: cleanImages,
       descriptionImages: body.descriptionImages === undefined ? [] : assertStringArray(body.descriptionImages, 'descriptionImages', { maxItems: 6, maxLength: 2048 }),
+      samplePages: body.samplePages === undefined ? [] : assertStringArray(body.samplePages, 'samplePages', { maxItems: 6, maxLength: 2048 }),
       video: cleanProductVideo(body.video) ?? null,
       tags: cleanTags,
       digital: digitalConfig,
@@ -2120,7 +2151,8 @@ export class ProductsService {
     };
   }
 
-  async editProduct(sellerId: string, body: any) {
+  /** `opts.quiet`: no per-product publish notification (bulk publish reports once instead of one notification per product). */
+  async editProduct(sellerId: string, body: any, opts: { quiet?: boolean } = {}) {
     const { productModel, productVariantModel, sellerModel } =
       this.databaseService.repositories;
 
@@ -2188,12 +2220,13 @@ export class ProductsService {
     if (images !== undefined) productUpdate.images = assertStringArray(images, 'images', { maxItems: 20, maxLength: 2048 });
     if (body.video !== undefined) productUpdate.video = cleanProductVideo(body.video);
     if (body.descriptionImages !== undefined) productUpdate.descriptionImages = assertStringArray(body.descriptionImages, 'descriptionImages', { maxItems: 6, maxLength: 2048 });
+    if (body.samplePages !== undefined) productUpdate.samplePages = assertStringArray(body.samplePages, 'samplePages', { maxItems: 6, maxLength: 2048 });
     if (tags !== undefined) productUpdate.tags = assertStringArray(tags, 'tags', { maxItems: 30, maxLength: 60 });
     if (isListedOnEdudeen !== undefined)
       productUpdate.isListedOnEdudeen = isListedOnEdudeen;
     if (body.campaignIds !== undefined)
       productUpdate.campaignIds = await this.marketingService.resolveProductCampaignIds(product.storeId, body.campaignIds);
-    Object.assign(productUpdate, premiumFieldsFromBody(body)); // seller-funded Premium member price override (1-50 or null) + opt-out
+    Object.assign(productUpdate, premiumFieldsFromBody(body)); // seller-funded Premium member price override (1-70 or null) + opt-out
     // Owner rule R3: platform sale XOR Premium offer (checked only when this request touches one of them).
     if (body.campaignIds !== undefined || body.premiumDiscountPercent !== undefined || body.premiumOptOut !== undefined) {
       const offerStore = await this.databaseService.repositories.storeModel.findById(product.storeId).select('premiumDiscount').lean();
@@ -2220,6 +2253,21 @@ export class ProductsService {
     if (product.type === 'digital') {
       Object.assign(productUpdate, cleanDeliveryFormat(body, product as any));
       await this.assertCourseReady(productId, productUpdate.deliveryFormat ?? (product as any).deliveryFormat, productUpdate.status ?? (productUpdate.deliveryFormat ? product.status : null));
+    }
+    // Admin category settings: what the category accepts, and whether a first publish there always needs review.
+    {
+      const categoryTouched = productUpdate.categoryId !== undefined || productUpdate.subCategoryId !== undefined;
+      const formatTouched = productUpdate.deliveryFormat !== undefined;
+      if (categoryTouched || formatTouched || status !== undefined) {
+        const effSub = productUpdate.subCategoryId !== undefined ? productUpdate.subCategoryId : (product as any).subCategoryId ?? null;
+        const rules = await this.categoryRulesFor(String(effectiveCategoryId), effSub ? String(effSub) : null);
+        if (categoryTouched || formatTouched) {
+          assertKindAllowed(rules, productKind(product.type, productUpdate.deliveryFormat ?? (product as any).deliveryFormat));
+        }
+        if (status !== undefined && rules.requiresListingReview) {
+          productUpdate.status = resolveSellerPublishStatus(status, product, false, true);
+        }
+      }
     }
     {
       const nextMin = productUpdate.ageMin !== undefined ? productUpdate.ageMin : product.ageMin;
@@ -2377,7 +2425,7 @@ export class ProductsService {
     if (updatedProduct && status !== undefined) {
       const nextStatus = (updatedProduct as any).status;
       const dateChanged = String((updatedProduct as any).scheduledAt ?? '') !== String((product as any).scheduledAt ?? '');
-      if (nextStatus !== (product as any).status || (nextStatus === 'scheduled' && dateChanged)) {
+      if (!opts.quiet && (nextStatus !== (product as any).status || (nextStatus === 'scheduled' && dateChanged))) {
         notifyPublishRequest(this.notifications, updatedProduct, status, nextStatus);
       }
     }

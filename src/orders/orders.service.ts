@@ -1,9 +1,14 @@
+import { holdBlockReason, sellerHoldView } from './order-hold.util';
+import { trustSellerView } from '../trust/trust.util';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
+import { actingStaffId } from '../common/acting-staff.context';
 import {
   Injectable,
   BadRequestException,
   NotFoundException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { Readable } from 'stream';
 import { isValidObjectId } from 'mongoose';
@@ -72,6 +77,7 @@ export class OrdersService {
     private readonly notificationsService: NotificationsService,
     private readonly paymentService: PaymentService,
     private readonly exchangeRateService: ExchangeRateService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {}
 
   private async awardLoyaltyPoints(
@@ -125,6 +131,8 @@ export class OrdersService {
       paymentType: order.paymentType,
       paymentStatus: order.paymentStatus,
       isPaid: order.isPaid,
+      // Trust & Safety advance (risky COD orders): status, amount and deadline for the "Pay the advance" prompt.
+      codAdvance: (order as any).codAdvance ?? null,
       isFreeClaim: !!order.isFreeClaim,
       subtotal: order.subtotal,
       shippingFee: order.shippingFee,
@@ -148,6 +156,7 @@ export class OrdersService {
           // setting existed carry none and were seller-fulfilled.
           fulfillmentMode: so.fulfillmentMode ?? 'seller',
           codCollector: so.codCollector ?? null,
+          advancePaid: so.advancePaid ?? 0,
           // This store's own shipping line, in the order's currency (0 on digital sub-orders).
           shippingFee: so.shippingFee ?? 0,
           status: so.status,
@@ -247,7 +256,7 @@ export class OrdersService {
           seen.set(it.productId, {
             orderId: String(o._id), orderNumber: o.orderNumber, itemId: String(it._id), productId: it.productId,
             name: it.name, image: it.image ?? null, licenseType: it.licenseType ?? null, storeId: so.storeId,
-            isPaid: !!o.isPaid, purchasedAt: o.createdAt, paidAt: o.paidAt ?? null, downloadCount: it.downloadCount ?? 0,
+            isPaid: !!o.isPaid, isFree: !!o.isFreeClaim || Number(it.totalPrice ?? 1) === 0, purchasedAt: o.createdAt, paidAt: o.paidAt ?? null, downloadCount: it.downloadCount ?? 0,
             reviewable: !!o.isPaid && (['delivered', 'completed'].includes(it.status) || ['delivered', 'completed'].includes(so.status) || o.orderStatus === 'completed'),
           });
         }
@@ -438,7 +447,7 @@ export class OrdersService {
     }
 
     const page = clampInt(query.page, 1, 1, 100000);
-    const limit = Math.min(50, clampInt(query.limit, 10, 1, 100));
+    const limit = clampInt(query.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const skip = (page - 1) * limit;
 
     // base filter â€” orders touching any of the scoped store(s)
@@ -643,11 +652,15 @@ export class OrdersService {
           // This seller's own package paid state wins on a multi-seller COD order.
           isPaid: order.isPaid || so.isPaid === true,
           codAmount: so.codAmount ?? 0,
+          // Part of the COD the buyer already paid online (Trust & Safety advance): not collected at the door.
+          advancePaid: so.advancePaid ?? 0,
           codCollector: so.codCollector ?? null,
           paymentType: order.paymentType,
           // Ship-by = payment time (COD: order creation) + DISPATCH_HOURS; null when nothing is waiting to ship.
           shipBy: sellerShipBy(order, so)?.toISOString() ?? null,
           possibleDuplicate: dupMap.get(String(order._id)) ?? null,
+          hold: sellerHoldView(order),
+          trust: trustSellerView(order),
         };
       }),
     );
@@ -752,8 +765,11 @@ export class OrdersService {
           address: needsAddress ? addressWarnings(order.shippingAddress, user?.phone) : [],
         },
         returnStatus: so.returnStatus ?? 'none',
+        hold: sellerHoldView(order),
+          trust: trustSellerView(order),
         isPaid: order.isPaid || so.isPaid === true,
         codAmount: so.codAmount ?? 0,
+        advancePaid: so.advancePaid ?? 0,
         codCollector: so.codCollector ?? null,
         paymentType: order.paymentType,
         customer: {
@@ -852,7 +868,7 @@ export class OrdersService {
         giftWrap: !!order.giftWrap,
         paymentType: order.paymentType,
         isPaid: order.isPaid || so.isPaid === true,
-        codAmount: isGift ? null : (so.codAmount ?? 0),
+        codAmount: isGift ? null : Math.max(0, (so.codAmount ?? 0) - (so.advancePaid ?? 0)),
         subtotal: isGift ? null : so.subtotal,
         shippingFee: isGift ? null : (so.shippingFee ?? 0),
         customer: { name: user?.name || 'Unknown', phone: user?.phone || null },
@@ -945,6 +961,8 @@ export class OrdersService {
     }
     // Completing credits the seller's ledger, so the buyer must have paid.
     // A COD order is completed via "Mark Paid" once the cash is collected.
+    const held = holdBlockReason(order as any, status);
+    if (held) throw new BadRequestException(held);
     if (status === 'completed' && !order.isPaid && (order.sellerOrders[sellerOrderIndex] as any).isPaid !== true) {
       throw new BadRequestException('Mark this order as paid before completing it');
     }
@@ -989,7 +1007,12 @@ export class OrdersService {
       updateData.orderStatus = 'processing';
     }
 
-    await orderModel.findByIdAndUpdate(orderId, { $set: updateData });
+    // Manage-as-seller session: remember which Edudeen team member moved this package (team KPIs).
+    const staffId = actingStaffId();
+    await orderModel.findByIdAndUpdate(orderId, {
+      $set: updateData,
+      ...(staffId ? { $push: { [`sellerOrders.${sellerOrderIndex}.staffActions`]: { action: `status:${status}`, staffId, at: new Date() } } } : {}),
+    });
 
     // Record sale in finance ledger when seller marks their order completed â€” only on the
     // transition into `completed`, never again if it was already completed (see guard above).
@@ -1022,6 +1045,10 @@ export class OrdersService {
           fxSnapshots: (order.fxSnapshots as any) ?? [],
         });
       }
+      // Paid gift card part of the package (also on Connect-settled / fully gift-card-paid packages). Never throws.
+      await this.financeService.creditGiftCardForPackage?.(order, so);
+      // Trust & Safety advance paid online on this package leaves Customer advances (once per package). Never throws.
+      await this.trustAdvance?.settle(orderId, [String((so as any)._id)]);
 
       this.awardLoyaltyPoints(
         so.storeId,
@@ -1167,6 +1194,8 @@ export class OrdersService {
     // comment in the status-transition branch above).
     let creditStatus: 'credited' | 'pending' = 'credited';
     for (const so of order.sellerOrders) {
+      // Paid gift card part of the package (also on Connect-settled packages). Never throws.
+      await this.financeService.creditGiftCardForPackage?.(order, so);
       if (so.settledViaConnect) continue;
       const platformSponsoredUSD = so.platformSponsoredDiscountUSD ?? 0;
       const sponsoredCampaignId =
@@ -1208,6 +1237,7 @@ export class OrdersService {
       })
       .catch(() => {});
 
+    await this.trustAdvance?.settle(orderId);
     return { success: true, message: 'Order marked as paid', creditStatus };
   }
 
@@ -1284,6 +1314,8 @@ export class OrdersService {
       });
       if (credit?.creditStatus === 'pending') creditStatus = 'pending';
     }
+    // Paid gift card part of the package (also on Connect-settled packages). Never throws.
+    await this.financeService.creditGiftCardForPackage?.(order, so);
     this.awardLoyaltyPoints(so.storeId, order.userId, orderId, so.subtotal).catch(() => {});
 
     // Roll the packages up into the order: paid once every live package is paid, otherwise partially paid.
@@ -1308,6 +1340,7 @@ export class OrdersService {
       })
       .catch(() => {});
 
+    await this.trustAdvance?.settle(orderId, [String(so._id)]);
     return { success: true, message: allPaid ? 'Order marked as paid' : 'Package marked as paid', creditStatus, orderPaid: allPaid };
   }
 
@@ -1527,7 +1560,15 @@ export class OrdersService {
       updateData.paymentStatus = 'refunded';
     }
 
-    await orderModel.findByIdAndUpdate(orderId, { $set: updateData });
+    // A team member cancelling as the seller (manage-as-seller session) is recorded on each package it touched.
+    const cancelStaffId = cancelledBy === 'seller' ? actingStaffId() : null;
+    const staffPush: Record<string, unknown> = {};
+    if (cancelStaffId) {
+      for (const soIndex of new Set(targetItems.map((t) => t.soIndex))) {
+        staffPush[`sellerOrders.${soIndex}.staffActions`] = { action: 'cancelled', staffId: cancelStaffId, at: now };
+      }
+    }
+    await orderModel.findByIdAndUpdate(orderId, { $set: updateData, ...(cancelStaffId ? { $push: staffPush } : {}) });
 
     // Items paid (partly) with a gift card: that part goes back on the card â€” the buyer's money refund
     // above only covers what they paid otherwise. Idempotent per cancel request.
@@ -1539,6 +1580,11 @@ export class OrdersService {
         targetItems.filter((t) => t.soIndex === soIndex).map((t) => t.item),
         cancelRefKey,
       );
+    }
+
+    // Trust & Safety advance: dropped if unpaid, refunded for packages now fully cancelled. Never throws.
+    if (this.trustAdvance) {
+      await this.trustAdvance.onCancelled(orderId, [...new Set(targetItems.map(({ soIndex }) => String((order.sellerOrders[soIndex] as any)._id)))]);
     }
 
     if (manualRefundNeeded) {
@@ -1780,7 +1826,7 @@ export class OrdersService {
     await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
 
     const page = Math.max(1, parseInt(query?.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(query?.limit) || 10));
+    const limit = clampInt(query?.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const cutoff = new Date(now.getTime() - 30 * 86_400_000);
 
     const [returnOrders, refundDocs, shippedAgg] = await Promise.all([

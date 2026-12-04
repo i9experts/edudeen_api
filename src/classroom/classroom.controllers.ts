@@ -147,6 +147,13 @@ export class CuratedCollectionsController {
     return this.collections.homeShelves(req.user?.userId ?? null);
   }
 
+  /** "Shop by collection" rows: live picks, then main categories, each with its first products. Public. */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Get('overview')
+  overview(@Req() req: any, @Query('perRow') perRow?: string) {
+    return this.collections.overview(req.user?.userId ?? null, perRow);
+  }
+
   @UseGuards(OptionalJwtAuthGuard)
   @Get(':slug')
   bySlug(@Req() req: any, @Param('slug') slug: string) {
@@ -241,6 +248,12 @@ export class CoursesController {
   @Post('learn/:idOrSlug/lessons/:lessonId/complete')
   complete(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string) {
     return this.courses.markComplete(req.user.userId, idOrSlug, lessonId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('learn/:idOrSlug/lessons/:lessonId/played')
+  played(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string, @Body() body: any) {
+    return this.courses.recordPlayed(req.user.userId, idOrSlug, lessonId, body);
   }
 
   @UseGuards(JwtAuthGuard)

@@ -7,6 +7,7 @@ import { RedisModule } from '../redis/redis.module';
 import { MongooseModule } from '@nestjs/mongoose';
 import { VisitDaily, VisitDailySchema } from '../analytics-visits/visit-daily.schema';
 import { StockHistory, StockHistorySchema } from './stock-history.schema';
+import { StockVisibilityService } from './stock-visibility.service';
 
 @Module({
   imports: [AuthModule, DatabaseModule, RedisModule, MongooseModule.forFeature([
@@ -14,6 +15,6 @@ import { StockHistory, StockHistorySchema } from './stock-history.schema';
     { name: StockHistory.name, schema: StockHistorySchema },
   ])],
   controllers: [InventoryController],
-  providers: [InventoryService],
+  providers: [InventoryService, StockVisibilityService],
 })
 export class InventoryModule {}

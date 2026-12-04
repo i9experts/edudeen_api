@@ -49,7 +49,7 @@ export function orderPlacedEmail(order: {
       ${order.shippingFee ? `<div class="row"><span class="label">Shipping</span><span class="value">${money(order.shippingFee, order.currency)}</span></div>` : ''}
       <div class="row"><span class="label"><strong>Total</strong></span><span class="value">${money(order.totalAmount, order.currency)}</span></div>
     </div>
-    ${hasDigital && order.isPaid ? '<p>Your digital downloads are ready in My Orders.</p>' : ''}`;
+    ${hasDigital && order.isPaid ? '<p>Your digital downloads are ready in My Library.</p>' : ''}`;
   return {
     subject: `Order confirmed — #${order.orderNumber}`,
     html: notificationEmailShell('Order confirmed', body, { label: 'View my orders', url: `${WEB_APP_URL}/account/orders` }),
@@ -94,6 +94,18 @@ export function orderStatusEmail(
       title,
       body,
       trackUrl ? { label: 'Track package', url: escapeHtml(trackUrl) } : { label: 'View my orders', url: `${WEB_APP_URL}/account/orders` },
+    ),
+  };
+}
+
+/** Seller e-mail: a live product ran out of stock and was hidden from the marketplace until it is restocked. */
+export function outOfStockEmail(productName: string, storeId: string): { subject: string; html: string } {
+  return {
+    subject: `Out of stock — ${productName}`,
+    html: notificationEmailShell(
+      'Product out of stock',
+      `<p><strong>${escapeHtml(productName)}</strong> has run out of stock, so it is hidden from the marketplace for now.</p><p>Add stock and it goes back live automatically. Nothing else about the listing changes.</p>`,
+      { label: 'Add stock', url: `${WEB_APP_URL}/store/${encodeURIComponent(storeId)}/products?status=out_of_stock` },
     ),
   };
 }

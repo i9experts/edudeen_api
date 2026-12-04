@@ -25,9 +25,14 @@ export class PlatformAddonPurchase {
   @Prop({ type: Date, default: null }) nextBillingDate: Date | null; // only for recurring add-ons
 
   @Prop({ type: String, default: null }) providerChargeId: string | null;
+  /** null / 'card' = charged on card; 'bank_transfer' = paid by bank transfer (booked by the bank-payments module). */
+  @Prop({ type: String, default: null }) paymentMethodType: string | null;
+  /** Bank-transfer payment this purchase came from (one purchase per payment). */
+  @Prop({ type: String, default: null }) bankPaymentId: string | null;
 }
 
 export const PlatformAddonPurchaseSchema = SchemaFactory.createForClass(PlatformAddonPurchase);
 PlatformAddonPurchaseSchema.index({ storeId: 1, addonType: 1 });
 PlatformAddonPurchaseSchema.index({ storeId: 1, status: 1 });
 PlatformAddonPurchaseSchema.index({ nextBillingDate: 1, status: 1 });
+PlatformAddonPurchaseSchema.index({ bankPaymentId: 1 }, { unique: true, partialFilterExpression: { bankPaymentId: { $type: 'string' } } });

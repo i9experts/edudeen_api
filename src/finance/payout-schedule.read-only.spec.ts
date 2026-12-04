@@ -25,7 +25,7 @@ function build(opts: { schedules?: any[]; balances?: any[]; baseCurrency?: strin
     payoutMethodModel: { find: jest.fn(() => chain([])), findById: jest.fn().mockResolvedValue({ _id: 'm1', status: 'active', currency: 'USD' }) },
     payoutModel: { find: jest.fn(() => chain([])), exists: jest.fn().mockResolvedValue(null) },
     transactionModel: { aggregate: jest.fn().mockResolvedValue([]), find: jest.fn(() => chain([])) },
-    storeModelLean: {}, sellerModel: { findOne: jest.fn(() => ({ select: () => ({ lean: () => Promise.resolve({ status: 'active' }) }) })) },
+    storeModelLean: {}, sellerModel: { findOne: jest.fn(() => ({ select: () => ({ lean: () => Promise.resolve({ status: 'active', kycStatus: 'approved' }) }) })) },
   } };
   db.repositories.storeModel.findOne = jest.fn(() => ({ select: () => ({ lean: () => Promise.resolve({ status: 'active', sellerId: SELLER }) }) }));
   const admin: any = { getPayoutFrequency: jest.fn().mockResolvedValue('monthly'), getPayoutMinimum: jest.fn().mockResolvedValue(5), getPlatformFees: jest.fn().mockResolvedValue(null) };

@@ -10,5 +10,7 @@ import { CouriersService } from './couriers.service';
   imports: [AuthModule, OrdersModule, RedisModule, CheckoutModule],
   controllers: [CouriersController],
   providers: [CouriersService],
+  // Dispatch books a courier from the board for Edudeen-shipped parcels.
+  exports: [CouriersService],
 })
 export class CouriersModule {}

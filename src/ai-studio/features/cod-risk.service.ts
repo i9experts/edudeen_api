@@ -50,6 +50,27 @@ export function computeCodRisk(s: CodSignals): CodRisk {
   return { score, level: score >= 55 ? 'high' : score >= 25 ? 'medium' : 'low', factors };
 }
 
+/** COD risk inputs for one order from the buyer's account and up to 100 past orders (shared by the seller tool and the admin order console). */
+export function codSignalsFor(order: any, user: { createdAt?: Date | string } | null, past: any[], now = Date.now()): CodSignals {
+  const items = (order.sellerOrders ?? []).flatMap((so: any) => so.items ?? []);
+  const addr = order.shippingAddress;
+  const dayAgo = now - 86_400_000;
+  return {
+    isCod: order.paymentType === 'cash_on_delivery',
+    accountAgeDays: user?.createdAt ? Math.floor((now - new Date(user.createdAt).getTime()) / 86_400_000) : null,
+    priorOrders: past.length,
+    priorCancelled: past.filter((o) => o.orderStatus === 'cancelled').length,
+    priorReturned: past.filter((o) => o.hasReturn).length,
+    orderTotal: order.totalAmount ?? 0,
+    avgOrderTotal: past.length ? past.reduce((n, o) => n + (o.totalAmount ?? 0), 0) / past.length : null,
+    hasPhone: !!addr?.phoneNumber,
+    addressComplete: !!(addr?.addressLine1 && addr?.city),
+    itemCount: items.length,
+    hasPhysicalItems: items.some((i: any) => (i.type ?? i.productType) === 'physical'),
+    ordersLast24h: past.filter((o) => new Date(o.createdAt).getTime() > dayAgo).length + 1,
+  };
+}
+
 @Injectable()
 export class CodRiskService {
   constructor(private readonly db: DatabaseService, private readonly ai: AiService) {}
@@ -61,24 +82,11 @@ export class CodRiskService {
     if (!order) throw new NotFoundException('Order not found');
     const user: any = await r.userModel.findById(order.userId).select('createdAt').lean().catch(() => null);
     const past: any[] = await r.orderModel.find({ userId: order.userId, _id: { $ne: order._id } }).select('totalAmount orderStatus paymentStatus isPaid hasReturn createdAt').limit(100).lean();
-    const items = (order.sellerOrders ?? []).flatMap((so: any) => so.items ?? []);
-    const addr = order.shippingAddress;
-    const dayAgo = Date.now() - 86_400_000;
-    const signals: CodSignals = {
-      isCod: order.paymentType === 'cash_on_delivery',
-      accountAgeDays: user?.createdAt ? Math.floor((Date.now() - new Date(user.createdAt).getTime()) / 86_400_000) : null,
-      priorOrders: past.length,
-      priorCancelled: past.filter((o) => o.orderStatus === 'cancelled').length,
-      priorReturned: past.filter((o) => o.hasReturn).length,
-      orderTotal: order.totalAmount ?? 0,
-      avgOrderTotal: past.length ? past.reduce((n, o) => n + (o.totalAmount ?? 0), 0) / past.length : null,
-      hasPhone: !!addr?.phoneNumber,
-      addressComplete: !!(addr?.addressLine1 && addr?.city),
-      itemCount: items.length,
-      hasPhysicalItems: items.some((i: any) => (i.type ?? i.productType) === 'physical'),
-      ordersLast24h: past.filter((o) => new Date(o.createdAt).getTime() > dayAgo).length + 1,
-    };
-    const risk = computeCodRisk(signals);
+    const signals = codSignalsFor(order, user, past);
+    // Trust & Safety's score from when the order was placed is the one Edudeen acts on; show the same to the seller.
+    const risk: CodRisk = order.trustRisk
+      ? { score: order.trustRisk.score, level: order.trustRisk.level === 'blocked' ? 'high' : order.trustRisk.level, factors: order.trustRisk.reasons ?? [] }
+      : computeCodRisk(signals);
 
     let explanation: string | null = null;
     if (explain && signals.isCod && this.ai.isAvailable() && (await this.ai.isFeatureOn('cod_risk', storeId))) {
