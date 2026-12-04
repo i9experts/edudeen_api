@@ -373,3 +373,27 @@ describe('Two-person rule for owners (StaffExtrasService.ownerApprovalGate)', ()
     expect(await svc.approvalGate('staff1', 'Ayesha', 'PATCH', PAYOUT)).toMatchObject({ requestId: 'req2' });
   });
 });
+
+describe('TrustService.backfillIncidents', () => {
+  it('imports past refusals from console issues, courier events and rider jobs, strongest outcome per package, with their dates', async () => {
+    const { svc } = makeService();
+    const orders = [
+      { _id: 'o1', sellerOrders: [
+        { _id: 'a', status: 'cancelled', deliveryIssues: [{ kind: 'failed_attempt', reason: 'Buyer not home', at: '2026-10-01' }, { kind: 'returned_to_sender', reason: 'Buyer refused the parcel', at: '2026-10-03' }], trackingEvents: [] },
+        { _id: 'b', status: 'delivered', deliveryIssues: [{ kind: 'failed_attempt', reason: 'Phone off', at: '2026-10-02' }], trackingEvents: [] },
+      ] },
+      { _id: 'o2', sellerOrders: [{ _id: 'c', status: 'shipped', deliveryIssues: [], trackingEvents: [{ status: 'returned', description: 'RTO', at: '2026-11-05' }] }] },
+    ];
+    (svc as any).db.repositories.orderModel.find = () => ({ select: () => ({ lean: () => ({ cursor: () => (async function* () { yield* orders; })() }) }) });
+    (svc as any).caseModel.db.models = { DispatchJob: { find: () => ({ select: () => ({ lean: async () => [{ orderId: 'o3', sellerOrderId: 'd', updatedAt: '2026-11-20' }] }) }) } };
+    (svc as any).incidentModel.estimatedDocumentCount = jest.fn().mockResolvedValueOnce(0).mockResolvedValueOnce(3);
+    (svc as any).buyerModel.countDocuments = jest.fn(async () => 0);
+    const spy = jest.spyOn(svc, 'recordDeliveryOutcome').mockResolvedValue(undefined);
+    const res = await svc.backfillIncidents({ id: 'admin1' });
+    expect(res).toMatchObject({ packagesFound: 3, added: 3 });
+    const calls = spy.mock.calls.map((c) => [c[0], c[1], c[2], (c[5] as Date).toISOString().slice(0, 10)]);
+    // the delivered package's failed attempt is not a refusal; the cancelled one is "refused" (strongest), dated when it came back
+    expect(calls).toEqual(expect.arrayContaining([['o1', 'a', 'refused', '2026-10-03'], ['o2', 'c', 'returned', '2026-11-05'], ['o3', 'd', 'returned', '2026-11-20']]));
+    expect(calls.find((c) => c[1] === 'b')).toBeUndefined();
+  });
+});

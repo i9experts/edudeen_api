@@ -384,7 +384,7 @@ export class TrustService {
    * Records a failed / refused / returned cash-on-delivery parcel against the buyer and their phone (once per package),
    * and blocks the buyer automatically after the configured number of refusals.
    */
-  async recordDeliveryOutcome(orderId: string, sellerOrderId: string, kind: 'refused' | 'failed' | 'returned', source: string, note = '') {
+  async recordDeliveryOutcome(orderId: string, sellerOrderId: string, kind: 'refused' | 'failed' | 'returned', source: string, note = '', at?: Date) {
     try {
       const order: any = await this.r.orderModel.findById(orderId).select('userId paymentType orderNumber currency shippingAddress sellerOrders._id sellerOrders.storeId sellerOrders.codAmount').lean();
       if (!order) return;
@@ -400,7 +400,7 @@ export class TrustService {
       } else {
         await this.incidentModel.create({
           key, userId: String(order.userId), phone, orderId: String(order._id), orderNumber: String(order.orderNumber ?? ''), storeId: String(so.storeId),
-          city: order.shippingAddress?.city ?? null, kind, source, note: str(note, 300), amountPKR,
+          city: order.shippingAddress?.city ?? null, kind, source, note: str(note, 300), amountPKR, ...(at ? { at } : {}),
         }).catch((err: any) => { if (err?.code !== 11000) throw err; });
       }
       const cfg = await this.getSettings();
@@ -420,6 +420,53 @@ export class TrustService {
     } catch (err: any) {
       this.logger.warn(`Delivery outcome not recorded for ${orderId}: ${err?.message}`);
     }
+  }
+
+  /**
+   * One-off import of refused / returned / failed cash-on-delivery parcels recorded before Trust & Safety existed:
+   * the order console's delivery issues, courier tracking events and Edudeen rider jobs. Safe to run again (once per package).
+   */
+  async backfillIncidents(me: Me) {
+    const before = await this.incidentModel.estimatedDocumentCount();
+    let packages = 0;
+    const found = new Map<string, { orderId: string; soId: string; kind: 'refused' | 'failed' | 'returned'; note: string; at: Date; source: string }>();
+    const rank = { failed: 0, returned: 1, refused: 2 } as const;
+    const keep = (orderId: string, soId: string, kind: 'refused' | 'failed' | 'returned', note: string, at: Date, source: string) => {
+      const key = `${orderId}:${soId}`;
+      const cur = found.get(key);
+      if (!cur || rank[kind] > rank[cur.kind]) found.set(key, { orderId, soId, kind, note, at, source });
+    };
+    const cursor = this.r.orderModel.find({
+      paymentType: 'cash_on_delivery',
+      $or: [{ 'sellerOrders.deliveryIssues.0': { $exists: true } }, { 'sellerOrders.trackingEvents.status': { $in: ['failed', 'returned'] } }],
+    }).select('_id sellerOrders._id sellerOrders.status sellerOrders.deliveryIssues sellerOrders.trackingEvents').lean().cursor();
+    for await (const o of cursor as any) {
+      for (const so of o.sellerOrders ?? []) {
+        const delivered = ['delivered', 'completed'].includes(so.status);
+        for (const d of so.deliveryIssues ?? []) {
+          const text = `${d.reason ?? ''} ${d.note ?? ''}`.trim();
+          if (d.kind === 'returned_to_sender') keep(String(o._id), String(so._id), /refus/i.test(text) ? 'refused' : 'returned', text, new Date(d.at), 'backfill:console');
+          else if (d.kind === 'failed_attempt' && !delivered) keep(String(o._id), String(so._id), /refus/i.test(text) ? 'refused' : 'failed', text, new Date(d.at), 'backfill:console');
+        }
+        for (const e of so.trackingEvents ?? []) {
+          if (e.status === 'returned') keep(String(o._id), String(so._id), 'returned', e.description ?? '', new Date(e.at), 'backfill:courier');
+          else if (e.status === 'failed' && !delivered) keep(String(o._id), String(so._id), /refus/i.test(e.description ?? '') ? 'refused' : 'failed', e.description ?? '', new Date(e.at), 'backfill:courier');
+        }
+      }
+    }
+    const jobs: any = (this.caseModel.db as any).models?.DispatchJob;
+    if (jobs) {
+      const returned: any[] = await jobs.find({ riderStatus: 'returned' }).select('orderId sellerOrderId updatedAt').lean();
+      for (const j of returned) keep(String(j.orderId), String(j.sellerOrderId), 'returned', 'Rider took the parcel back', new Date(j.updatedAt ?? Date.now()), 'backfill:rider');
+    }
+    for (const f of found.values()) {
+      packages++;
+      await this.recordDeliveryOutcome(f.orderId, f.soId, f.kind, f.source, f.note, f.at);
+    }
+    const added = (await this.incidentModel.estimatedDocumentCount()) - before;
+    const blocked = await this.buyerModel.countDocuments({ status: 'blocked', auto: true });
+    this.log('trust_backfill', `Imported ${added} past refused / returned / failed parcels (${packages} packages checked)`, me);
+    return { packagesFound: packages, added, autoBlockedBuyers: blocked };
   }
 
   // ── review queue ──────────────────────────────────────────────────────────

@@ -189,6 +189,11 @@ export class TrustAdminController {
     return { success: true, data: await this.advance.adminMarkRefunded(me(req), id, body) };
   }
 
+  @Post('backfill')
+  async backfill(@Req() req: any) {
+    return { success: true, data: await this.trust.backfillIncidents(me(req)) };
+  }
+
   @Get('settings')
   async settings() {
     return { success: true, data: await this.trust.getSettings() };
