@@ -25,6 +25,7 @@ import { DiscountsService } from 'src/discounts/discounts.service';
 import { configuredHostedProviderIds } from 'src/payment/providers/hosted-providers.registry';
 import { evaluateCod } from 'src/payment/cod-rules.util';
 import { TrustService } from '../trust/trust.service';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { DEFAULT_PK_ZONES, missingDefaultZones } from './default-pk-zones';
 import { sanitizeGiftOptions } from './gift-options.util';
 import { quoteRate, routeClass } from './shipping-rate.util';
@@ -62,6 +63,7 @@ export class CheckoutService {
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
     @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {}
 
   private round(n: number) {
@@ -840,6 +842,8 @@ export class CheckoutService {
         .catch(() => null);
       if (trust && !trust.codAllowed) codOffered = false;
     }
+    // Phase 2: what advance this COD order will ask for after it is placed (shown before the buyer commits).
+    const codAdvance = trust?.advance && this.trustAdvance ? await this.trustAdvance.quote(trust, checkoutCurrency).catch(() => null) : null;
 
     return {
       success: true,
@@ -854,6 +858,8 @@ export class CheckoutService {
                 // Risky COD: the buyer confirms the delivery phone with a code before placing the order.
                 otpRequired: !!trust?.otpRequired,
                 otpPhone: trust?.otpRequired ? trust.phoneMasked : null,
+                // { amount, currency, payWithinHours } when the buyer pays part online after placing; null otherwise.
+                advance: codAdvance,
                 maxPerPackage: codInfo.maxPerPackage,
                 feePerPackage: codInfo.feePerPackage,
                 packageCount: codInfo.packageCount,

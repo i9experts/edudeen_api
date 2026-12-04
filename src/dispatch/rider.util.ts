@@ -1,3 +1,4 @@
+import { cashAfterAdvance } from '../trust/trust.util';
 /**
  * Dispatch Phase 2 — Edudeen riders and courier pickups: pure rules (no I/O), tested in rider.spec.ts.
  *
@@ -174,7 +175,7 @@ export function codDueFor(
     totalAmount?: number;
     sellerOrders?: unknown[];
   },
-  so: { isPaid?: boolean; codAmount?: number; subtotal?: number },
+  so: { isPaid?: boolean; codAmount?: number; subtotal?: number; advancePaid?: number },
 ): number {
   if (
     order.paymentType !== 'cash_on_delivery' ||
@@ -188,7 +189,8 @@ export function codDueFor(
     : Number(so.codAmount) > 0
       ? Number(so.codAmount)
       : Number(so.subtotal);
-  return Math.max(0, Math.round(Number.isFinite(v) ? v : 0));
+  // An advance paid online (Trust & Safety) is not collected again at the door.
+  return cashAfterAdvance(Math.round(Number.isFinite(v) ? v : 0), so.advancePaid);
 }
 
 /** Collected cash matches what was due (rupee rounding tolerance). */

@@ -46,6 +46,20 @@ export interface TrustSettings {
     /** Minimum orders in 30 days before rates count. */
     minOrders: number;
   };
+  /** Advance payment: risky COD buyers pay part online before the order is released; the rest is cash on delivery. */
+  advance: {
+    enabled: boolean;
+    /** Levels that pay an advance instead of being held for a call. */
+    levels: ('medium' | 'high')[];
+    /** Share of the order (items + delivery) paid up front. */
+    percent: number;
+    /** At least this much (PKR), so small orders still cover a return trip. */
+    minPKR: number;
+    /** Unpaid after this many hours: the order is cancelled. */
+    payWithinHours: number;
+    /** Refused or returned parcel: the advance is kept to cover delivery (otherwise refunded). */
+    keepOnRefusal: boolean;
+  };
   approvals: {
     /** Every payout needs a second approver. */
     payoutAll: boolean;
@@ -68,6 +82,7 @@ export const DEFAULT_TRUST_SETTINGS: TrustSettings = {
   velocityOrders: 3,
   holdReminderHours: 12,
   payout: { bankChangeDays: 7, refundRate: 0.2, cancelRate: 0.3, minOrders: 5 },
+  advance: { enabled: true, levels: ['high'], percent: 20, minPKR: 300, payWithinHours: 24, keepOnRefusal: true },
   approvals: { payoutAll: true, refundMinPKR: 20000, ownersToo: true },
 };
 
@@ -188,6 +203,8 @@ export function normaliseSettings(body: any, current: TrustSettings = DEFAULT_TR
   });
   const p = b.payout ?? {};
   const ap = b.approvals ?? {};
+  const ad = b.advance ?? {};
+  const levels = Array.isArray(ad.levels) ? [...new Set(ad.levels.filter((l: unknown) => l === 'medium' || l === 'high'))] as ('medium' | 'high')[] : current.advance.levels;
   return {
     enabled: typeof b.enabled === 'boolean' ? b.enabled : current.enabled,
     weights: w,
@@ -204,6 +221,14 @@ export function normaliseSettings(body: any, current: TrustSettings = DEFAULT_TR
       refundRate: pctIn(p.refundRate, current.payout.refundRate, 'Refund rate'),
       cancelRate: pctIn(p.cancelRate, current.payout.cancelRate, 'Cancel rate'),
       minOrders: Math.round(num(p.minOrders, current.payout.minOrders, 0, 1000, 'Minimum orders')),
+    },
+    advance: {
+      enabled: typeof ad.enabled === 'boolean' ? ad.enabled : current.advance.enabled,
+      levels,
+      percent: Math.round(num(ad.percent, current.advance.percent, 5, MAX_ADVANCE_PERCENT, 'Advance percentage')),
+      minPKR: Math.round(num(ad.minPKR, current.advance.minPKR, 0, 1_000_000, 'Minimum advance')),
+      payWithinHours: Math.round(num(ad.payWithinHours, current.advance.payWithinHours, 1, 168, 'Hours to pay the advance')),
+      keepOnRefusal: typeof ad.keepOnRefusal === 'boolean' ? ad.keepOnRefusal : current.advance.keepOnRefusal,
     },
     approvals: {
       payoutAll: typeof ap.payoutAll === 'boolean' ? ap.payoutAll : current.approvals.payoutAll,
@@ -233,6 +258,7 @@ export function withDefaults(stored: any): TrustSettings {
     thresholds: { ...d.thresholds, ...(stored.thresholds ?? {}) },
     actions: { medium: { ...d.actions.medium, ...(stored.actions?.medium ?? {}) }, high: { ...d.actions.high, ...(stored.actions?.high ?? {}) } },
     payout: { ...d.payout, ...(stored.payout ?? {}) },
+    advance: { ...d.advance, ...(stored.advance ?? {}) },
     approvals: { ...d.approvals, ...(stored.approvals ?? {}) },
   };
 }
@@ -274,4 +300,42 @@ export function trustSellerView(order: any): { level: string; score: number; lab
   const t = order?.trustRisk;
   if (!t) return null;
   return { level: t.level, score: t.score, label: LEVEL_LABEL[t.level as TrustLevel] ?? t.level, reasons: (t.reasons ?? []).map((r: any) => r.text), phoneVerified: !!t.phoneVerified };
+}
+
+// ── advance payment ───────────────────────────────────────────────────────────
+
+/** Never more than half: the rider/courier always has cash left to collect, so the delivery path stays the same. */
+export const MAX_ADVANCE_PERCENT = 50;
+
+/** Does this assessment ask for an advance (instead of a hold)? */
+export function needsAdvance(level: TrustLevel, cfg: TrustSettings = DEFAULT_TRUST_SETTINGS): boolean {
+  return cfg.advance.enabled && (cfg.advance.levels as string[]).includes(level);
+}
+
+/**
+ * The advance for an order worth `totalPKR`: percent of it, at least minPKR, never more than half.
+ * Whole rupees. 0 when the order is too small to take one.
+ */
+export function advanceAmountPKR(totalPKR: number, cfg: TrustSettings = DEFAULT_TRUST_SETTINGS): number {
+  if (!(totalPKR > 0)) return 0;
+  const cap = Math.floor((totalPKR * MAX_ADVANCE_PERCENT) / 100);
+  const want = Math.max(Math.round((totalPKR * cfg.advance.percent) / 100), cfg.advance.minPKR);
+  return Math.max(0, Math.min(want, cap));
+}
+
+/** Splits an advance over packages in proportion to the cash due on each (whole units; the last takes the rounding). */
+export function allocateAdvance(total: number, dues: { key: string; due: number }[]): { key: string; amount: number }[] {
+  const sum = dues.reduce((s, d) => s + Math.max(0, d.due), 0);
+  if (!(total > 0) || !(sum > 0)) return dues.map((d) => ({ key: d.key, amount: 0 }));
+  let left = Math.round(total);
+  return dues.map((d, i) => {
+    const amount = i === dues.length - 1 ? left : Math.min(left, Math.round((total * Math.max(0, d.due)) / sum));
+    left -= amount;
+    return { key: d.key, amount };
+  });
+}
+
+/** Cash the rider/courier collects for a package once an advance was paid on it. */
+export function cashAfterAdvance(due: number, advancePaid: number | null | undefined): number {
+  return Math.max(0, Math.round(due - (Number(advancePaid) > 0 ? Number(advancePaid) : 0)));
 }

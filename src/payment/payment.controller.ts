@@ -94,12 +94,15 @@ export class PaymentController {
   private async finishPkCallback(provider: string, payload: any, res: Response) {
     let outcome: 'success' | 'failed' | 'invalid' = 'invalid';
     let checkoutId: string | null = null;
+    let advanceOrderId: string | null | undefined = null;
     try {
-      ({ outcome, checkoutId } = await this.paymentService.handleHostedCallback(provider, payload ?? {}));
+      ({ outcome, checkoutId, advanceOrderId } = await this.paymentService.handleHostedCallback(provider, payload ?? {}));
     } catch {
       outcome = 'failed';
     }
     const web = (process.env.WEB_APP_URL || 'https://edudeen.com').replace(/\/$/, '');
+    // Trust & Safety advance: back to the order's advance page.
+    if (advanceOrderId) return res.redirect(302, `${web}/pay-advance/${encodeURIComponent(advanceOrderId)}?status=${outcome}`);
     const qs = new URLSearchParams({ status: outcome, ...(checkoutId ? { checkoutId } : {}) });
     return res.redirect(302, `${web}/payment/pk-return?${qs.toString()}`);
   }

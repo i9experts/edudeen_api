@@ -276,7 +276,10 @@ export function agingBucket(deliveredAt: Date, now = new Date()): { days: number
 }
 
 /** What the rider collects for a package (same rule the courier booking uses). */
-export function packageCodAmount(order: { totalAmount?: number; sellerOrders?: unknown[] }, so: { codAmount?: number; subtotal?: number }): number {
+export function packageCodAmount(order: { totalAmount?: number; sellerOrders?: unknown[] }, so: { codAmount?: number; subtotal?: number; advancePaid?: number }): number {
   const single = (order.sellerOrders?.length ?? 1) === 1;
-  return round2(single ? Number(order.totalAmount ?? 0) : Number(so.codAmount) > 0 ? Number(so.codAmount) : Number(so.subtotal ?? 0));
+  const due = round2(single ? Number(order.totalAmount ?? 0) : Number(so.codAmount) > 0 ? Number(so.codAmount) : Number(so.subtotal ?? 0));
+  // An advance the buyer paid online (Trust & Safety) is not in the courier's collection.
+  const adv = Number(so.advancePaid) > 0 ? Number(so.advancePaid) : 0;
+  return round2(Math.max(0, due - adv));
 }

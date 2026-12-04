@@ -143,6 +143,13 @@ export function postSellerTx(tx: SellerTxInput, ctx: SellerTxContext = {}): Rule
       if (md.shippingCredit === true) return { skip: 'shipping line already included in the sale' };
       // Dispatch Phase 3: the package was paid outside the wallet. Seller payables already carry the sale; the
       // payment journal (bank / cash / rider cash) reduces them, so the wallet-side row moves nothing in the books.
+      if (md.codAdvance === true) {
+        // Advance the buyer paid Edudeen online, passed to the seller who collected only the rest in cash.
+        return draft([
+          { accountCode: A.customerAdvances, debit: amt, storeId: tx.storeId, description: 'Advance applied to the seller' },
+          { accountCode: A.sellerPayable, credit: amt, party: store, storeId: tx.storeId, description: 'Advance paid online by the buyer' },
+        ]);
+      }
       if (md.pickupSettlement === true) return { skip: 'paid outside the wallet (pickup settlement): the payment journal reduces Seller payables' };
       if (md.codCommissionReversal === true || md.codCommissionReversalRef) {
         const source = ctx.saleMeta?.feeRateSource ?? null;

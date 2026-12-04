@@ -12,6 +12,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TrustService } from '../trust/trust.service';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import {
   notificationEmailShell,
@@ -73,6 +74,7 @@ export class AdminOrderActionsService {
     @InjectConnection() private readonly connection: Connection,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {}
 
   private get r() {
@@ -929,6 +931,8 @@ export class AdminOrderActionsService {
       'return_to_sender',
       dto.reason,
     );
+    // Trust & Safety advance on this package: kept to cover the delivery (setting) or refunded. Never throws.
+    void this.trustAdvance?.onReturned(String(order._id), String(so._id));
     const open = (so.items ?? []).filter(
       (i: any) => !['cancelled', 'refunded'].includes(i.status),
     );

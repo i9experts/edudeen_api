@@ -48,6 +48,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { code: '2000', name: 'Seller payables', type: 'liability', subtype: 'payable', description: 'What Edudeen owes sellers (marketplace balances). A debit balance for a seller means the seller owes Edudeen.' },
   { code: '2010', name: 'Seller payouts in transit', type: 'liability', subtype: 'payable', description: 'Payouts requested/approved but not yet paid from the bank.' },
   { code: '2020', name: 'Buyer refunds payable', type: 'liability', subtype: 'payable' },
+  { code: '2050', name: 'Customer advances (cash on delivery)', type: 'liability', subtype: 'other_liability', description: 'Advance payments buyers made online on risky cash-on-delivery orders. Cleared when the package is settled (against COD receivable, or credited to the seller), refunded, or kept on a refused parcel.' },
   { code: '2030', name: 'Stripe Connect seller funds in transit', type: 'liability', subtype: 'payable', description: 'Destination charges for sellers paid through their own Stripe account: their share until Stripe transfers it.' },
   { code: '2100', name: 'Accounts payable — vendors', type: 'liability', subtype: 'payable' },
   { code: '2110', name: 'Courier payables', type: 'liability', subtype: 'payable', description: 'Approved courier invoices for parcels Edudeen booked (TCS, Leopards, PostEx), until paid from the bank.' },
@@ -124,6 +125,7 @@ export const POSTING_ACCOUNTS = {
   promotionIncome: '4120',
   buyerRefundsPayable: '2020',
   connectInTransit: '2030',
+  customerAdvances: '2050',
   suspense: '1990',
   gatewayFees: '5000',
   courierExpense: '5010',
@@ -156,6 +158,7 @@ export const SOURCE_TYPES = [
   'reclass_bank_transfer',
   'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
   'pickup_payment',
+  'cod_advance', 'cod_advance_applied', 'cod_advance_refund', 'cod_advance_kept',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

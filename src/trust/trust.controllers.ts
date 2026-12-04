@@ -1,5 +1,7 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { memoryStorage } from 'multer';
 import { Throttle } from '@nestjs/throttler';
 import { ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -7,6 +9,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { TrustService } from './trust.service';
+import { TrustAdvanceService } from './trust-advance.service';
 
 const me = (req: any) => ({ id: String(req.user?.userId), name: req.user?.name ?? req.user?.email ?? undefined });
 
@@ -28,6 +31,44 @@ export class TrustBuyerController {
   @Throttle({ default: { limit: 12, ttl: 60_000 } })
   verify(@Req() req: any, @Body() body: any) {
     return this.trust.verifyCodOtp(req.user.userId, String(body?.checkoutId ?? ''), body?.otp);
+  }
+}
+
+/** Buyer: pay the advance on a risky cash-on-delivery order (card, JazzCash / Easypaisa, or bank transfer receipt). */
+@ApiTags('Trust')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles('user')
+@Controller('api/trust/advance')
+export class TrustAdvanceBuyerController {
+  constructor(private readonly advance: TrustAdvanceService) {}
+
+  @Get(':orderId')
+  get(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string) {
+    return this.advance.buyerGet(req.user.userId, orderId);
+  }
+
+  @Post(':orderId/card')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  card(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string) {
+    return this.advance.payByCard(req.user.userId, orderId);
+  }
+
+  @Post(':orderId/card/confirm')
+  confirm(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string, @Body() body: any) {
+    return this.advance.confirmCard(req.user.userId, orderId, String(body?.sessionId ?? ''));
+  }
+
+  @Post(':orderId/pk/:provider')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  hosted(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string, @Param('provider') provider: string) {
+    return this.advance.startHosted(req.user.userId, orderId, provider);
+  }
+
+  @Post(':orderId/bank')
+  @Throttle({ default: { limit: 6, ttl: 60_000 } })
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } }))
+  bank(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string, @Body() body: any, @UploadedFile() file: Express.Multer.File) {
+    return this.advance.submitProof(req.user.userId, orderId, body, file);
   }
 }
 
@@ -56,7 +97,7 @@ export class TrustSellerController {
 @Roles('admin')
 @Controller('api/admin/trust')
 export class TrustAdminController {
-  constructor(private readonly trust: TrustService) {}
+  constructor(private readonly trust: TrustService, private readonly advance: TrustAdvanceService) {}
 
   @Get('dashboard')
   async dashboard(@Query('days') days?: string) {
@@ -116,6 +157,36 @@ export class TrustAdminController {
   @Delete('blocklist/:id')
   async removeBlock(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string) {
     return { success: true, data: await this.trust.removeBlock(me(req), id) };
+  }
+
+  @Get('advances/refunds-due')
+  async refundsDue() {
+    return { success: true, data: await this.advance.refundsDue() };
+  }
+
+  @Get('advances/:id/proof')
+  async proof(@Param('id', ParseObjectIdPipe) id: string) {
+    return { success: true, data: await this.advance.adminProofUrl(id) };
+  }
+
+  @Post('advances/:id/confirm')
+  async confirmAdvance(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: any) {
+    return { success: true, data: await this.advance.adminConfirm(me(req), id, body) };
+  }
+
+  @Post('advances/:id/reject-proof')
+  async rejectProof(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: any) {
+    return { success: true, data: await this.advance.adminRejectProof(me(req), id, body) };
+  }
+
+  @Post('advances/:id/waive')
+  async waive(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: any) {
+    return { success: true, data: await this.advance.adminWaive(me(req), id, body) };
+  }
+
+  @Post('advances/:id/refunded')
+  async refunded(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: any) {
+    return { success: true, data: await this.advance.adminMarkRefunded(me(req), id, body) };
   }
 
   @Get('settings')

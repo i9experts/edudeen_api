@@ -26,6 +26,7 @@ import { orderPlacedEmail } from 'src/notifications/templates/notification-email
 import { getHostedProvider } from './providers/hosted-providers.registry';
 import { evaluateCod, withCodFee } from './cod-rules.util';
 import { TrustService } from '../trust/trust.service';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { ShippingQuoteService } from 'src/checkout/shipping-quote.service';
 import type { CodCollector } from 'src/checkout/courier-settings.util';
@@ -66,6 +67,7 @@ export class PaymentService {
     @Optional() private readonly shippingQuotes?: ShippingQuoteService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -564,6 +566,9 @@ export class PaymentService {
         // finalizePaymentIntent, which only knows about checkout orders.
         if (paymentIntent.metadata?.purpose === 'gift_card_purchase') {
           await this.giftCardsService.finalizeGiftCardPurchase(paymentIntent);
+        } else if (paymentIntent.metadata?.purpose === 'cod_advance') {
+          // Trust & Safety advance on a placed COD order: recorded by TrustAdvanceService (no checkout to finalize).
+          await this.trustAdvance?.onStripePaid(paymentIntent);
         } else {
           await this.finalizePaymentIntent(paymentIntent);
         }
@@ -1015,11 +1020,17 @@ export class PaymentService {
     providerId: string,
     payload: Record<string, any>,
     env: Record<string, string | undefined> = process.env,
-  ): Promise<{ outcome: 'success' | 'failed' | 'invalid'; checkoutId: string | null }> {
+  ): Promise<{ outcome: 'success' | 'failed' | 'invalid'; checkoutId: string | null; advanceOrderId?: string | null }> {
     const provider = getHostedProvider(providerId, env);
     if (!provider || !provider.isConfigured()) return { outcome: 'invalid', checkoutId: null };
     const verified: VerifiedCallback = await provider.verifyCallback(payload);
     if (!verified.valid || !verified.txnRef) return { outcome: 'invalid', checkoutId: null };
+    // ADV… references are Trust & Safety advances on placed COD orders, not checkouts.
+    if (verified.txnRef.startsWith('ADV')) {
+      if (!this.trustAdvance) return { outcome: 'invalid', checkoutId: null };
+      const r = await this.trustAdvance.handleHostedCallback(provider.id, verified);
+      return { outcome: r.outcome, checkoutId: null, advanceOrderId: r.orderId };
+    }
 
     const { paymentTransactionModel } = this.databaseService.repositories;
     const tx: any = await paymentTransactionModel.findOne({ providerTxnRef: verified.txnRef, paymentType: provider.id, isDelete: false }).lean();

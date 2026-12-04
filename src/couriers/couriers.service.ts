@@ -7,6 +7,7 @@ import { timingSafeEqual } from 'crypto';
 import { DatabaseService } from 'src/database/databaseservice';
 import { OrdersService } from 'src/orders/orders.service';
 import { TrustService } from '../trust/trust.service';
+import { cashAfterAdvance } from '../trust/trust.util';
 import { parseWeightKg } from 'src/products/price-rules.util';
 import { buildCouriers } from './courier.adapters';
 import type { CourierAdapter, CourierId, ShipmentInput } from './courier.types';
@@ -119,8 +120,9 @@ export class CouriersService {
     if (isCod && order.currency !== 'PKR') throw new BadRequestException('Cash on delivery bookings need a PKR order');
     // One seller on the order: the buyer pays the whole total (incl. shipping) at the door; otherwise only this store's items.
     // A multi-seller order stores each package's amount (items + its own shipping); older orders fall back to the subtotal.
+    // Less any advance the buyer paid online (Trust & Safety).
     const codAmount = isCod
-      ? Math.round(order.sellerOrders.length === 1 ? order.totalAmount : (so.codAmount > 0 ? so.codAmount : so.subtotal))
+      ? cashAfterAdvance(Math.round(order.sellerOrders.length === 1 ? order.totalAmount : (so.codAmount > 0 ? so.codAmount : so.subtotal)), so.advancePaid)
       : 0;
     let weight = Number(body.weightKg);
     if (!(Number.isFinite(weight) && weight > 0 && weight <= 100)) {

@@ -237,6 +237,15 @@ describe('TrustService.assessCheckout / enforceCod', () => {
     expect(t).toMatchObject({ otpRequired: false, hold: false });
   });
 
+  it('phase 2: a high-risk buyer pays an advance instead of a hold or a phone code (when a way to pay exists)', async () => {
+    const { svc } = makeService({ user: { createdAt: new Date(), phoneVerified: false } });
+    (svc as any).moduleRef.get = () => ({ anyMethod: async () => true });
+    const t = await svc.assessCheckout('u1', checkout(20000));
+    expect(t).toMatchObject({ otpRequired: false, hold: false, advance: { amountPKR: 4050 } });
+    (svc as any).moduleRef.get = () => ({ anyMethod: async () => false });
+    expect(await svc.assessCheckout('u1', checkout(20000))).toMatchObject({ advance: null, hold: true });
+  });
+
   it('switched off: nothing is checked', async () => {
     const { svc } = makeService({ settings: { enabled: false } });
     expect(await svc.assessCheckout('u1', checkout())).toBeNull();

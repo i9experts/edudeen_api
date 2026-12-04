@@ -317,6 +317,10 @@ export class SellerOrder {
   @Prop({ type: Number, default: 0 })
   codAmount: number;
 
+  // Trust & Safety advance paid online on this package (order currency): the rider/courier collects the rest only.
+  @Prop({ type: Number, default: 0 })
+  advancePaid: number;
+
   @Prop({ type: [OrderItemSchema], required: true })
   items: OrderItem[];
 
@@ -649,6 +653,10 @@ export class Order {
   // Internal risk flags (never shown to the buyer or seller).
   @Prop({ type: [Object], default: [] })
   adminFlags: { kind: 'suspicious' | 'fraud' | 'cod_risk' | 'other'; note: string | null; by: string; at: Date }[];
+
+  // Trust & Safety advance on a risky cash-on-delivery order (summary; the full record is trust_advances).
+  @Prop({ type: Object, default: null })
+  codAdvance: { advanceId: string; status: string; amount: number; currency: string; dueBy: Date; paidAt: Date | null } | null;
 
   // Trust & Safety score taken when the COD order was placed (sellers see the level and reasons, never other stores).
   @Prop({ type: Object, default: null })

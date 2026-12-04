@@ -109,6 +109,8 @@ export class TrustCase {
   @Prop({ type: Date, default: null }) decidedAt: Date | null;
   @Prop({ type: String, default: '' }) decisionNote: string;
   @Prop({ type: Date, default: null }) remindedAt: Date | null;
+  /** 'advance' = the order is waiting for the buyer's advance payment (closes by itself when paid). */
+  @Prop({ type: String, default: null }) waitingFor: string | null;
   createdAt?: Date;
 }
 export type TrustCaseDocument = HydratedDocument<TrustCase>;
@@ -116,3 +118,39 @@ export const TrustCaseSchema = SchemaFactory.createForClass(TrustCase);
 TrustCaseSchema.index({ status: 1, kind: 1, createdAt: -1 });
 TrustCaseSchema.index({ orderId: 1 });
 TrustCaseSchema.index({ payoutId: 1 });
+
+/**
+ * Advance payment on a risky cash-on-delivery order: paid online before the order is released, the rest in cash.
+ * Not a PaymentTransaction on purpose: refunds, disputes and order placement never act on it.
+ */
+@Schema({ timestamps: true, collection: 'trust_advances' })
+export class TrustAdvance {
+  @Prop({ type: String, required: true, unique: true }) orderId: string;
+  @Prop({ type: String, default: null }) orderNumber: string | null;
+  @Prop({ type: String, required: true }) userId: string;
+  @Prop({ type: String, default: 'PKR' }) currency: string;
+  @Prop({ type: Number, required: true }) amount: number;
+  @Prop({ type: Number, default: 0 }) amountPKR: number;
+  @Prop({ type: Number, default: 0 }) orderTotal: number;
+  /** Per package: share of the advance, who collects the cash, and what happened to the share. */
+  @Prop({ type: [Object], default: [] })
+  packages: { sellerOrderId: string; storeId: string; sellerId: string; amount: number; codCollector: string | null; outcome: null | 'applied' | 'refunded' | 'refund_due' | 'kept'; outcomeAt: Date | null }[];
+  @Prop({ type: String, enum: ['requested', 'proof_submitted', 'paid', 'waived', 'expired', 'cancelled'], default: 'requested' }) status: string;
+  @Prop({ type: Date, required: true }) dueBy: Date;
+  @Prop({ type: String, default: null }) method: string | null;
+  @Prop({ type: String, default: null }) stripeSessionId: string | null;
+  @Prop({ type: String, default: null }) stripePaymentIntentId: string | null;
+  @Prop({ type: String, default: null }) providerTxnRef: string | null;
+  @Prop({ type: String, default: null }) providerRef: string | null;
+  @Prop({ type: Object, default: null }) proof: { file: string; reference: string; submittedAt: Date; rejectReason?: string | null } | null;
+  @Prop({ type: Date, default: null }) paidAt: Date | null;
+  @Prop({ type: String, default: null }) confirmedBy: string | null;
+  @Prop({ type: [Object], default: [] }) history: { at: Date; by: string; text: string }[];
+  @Prop({ type: Boolean, default: false }) reminded: boolean;
+  createdAt?: Date;
+}
+export type TrustAdvanceDocument = HydratedDocument<TrustAdvance>;
+export const TrustAdvanceSchema = SchemaFactory.createForClass(TrustAdvance);
+TrustAdvanceSchema.index({ status: 1, dueBy: 1 });
+TrustAdvanceSchema.index({ providerTxnRef: 1 }, { sparse: true });
+TrustAdvanceSchema.index({ 'packages.outcome': 1 });

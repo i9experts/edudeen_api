@@ -1,5 +1,6 @@
 import { holdBlockReason, sellerHoldView } from './order-hold.util';
 import { trustSellerView } from '../trust/trust.util';
+import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { ExchangeRateService } from 'src/exchange-rate/exchange-rate.service';
 import { actingStaffId } from '../common/acting-staff.context';
 import {
@@ -7,6 +8,7 @@ import {
   BadRequestException,
   NotFoundException,
   ForbiddenException,
+  Optional,
 } from '@nestjs/common';
 import { Readable } from 'stream';
 import { isValidObjectId } from 'mongoose';
@@ -75,6 +77,7 @@ export class OrdersService {
     private readonly notificationsService: NotificationsService,
     private readonly paymentService: PaymentService,
     private readonly exchangeRateService: ExchangeRateService,
+    @Optional() private readonly trustAdvance?: TrustAdvanceService,
   ) {}
 
   private async awardLoyaltyPoints(
@@ -128,6 +131,8 @@ export class OrdersService {
       paymentType: order.paymentType,
       paymentStatus: order.paymentStatus,
       isPaid: order.isPaid,
+      // Trust & Safety advance (risky COD orders): status, amount and deadline for the "Pay the advance" prompt.
+      codAdvance: (order as any).codAdvance ?? null,
       isFreeClaim: !!order.isFreeClaim,
       subtotal: order.subtotal,
       shippingFee: order.shippingFee,
@@ -151,6 +156,7 @@ export class OrdersService {
           // setting existed carry none and were seller-fulfilled.
           fulfillmentMode: so.fulfillmentMode ?? 'seller',
           codCollector: so.codCollector ?? null,
+          advancePaid: so.advancePaid ?? 0,
           // This store's own shipping line, in the order's currency (0 on digital sub-orders).
           shippingFee: so.shippingFee ?? 0,
           status: so.status,
@@ -646,6 +652,8 @@ export class OrdersService {
           // This seller's own package paid state wins on a multi-seller COD order.
           isPaid: order.isPaid || so.isPaid === true,
           codAmount: so.codAmount ?? 0,
+          // Part of the COD the buyer already paid online (Trust & Safety advance): not collected at the door.
+          advancePaid: so.advancePaid ?? 0,
           codCollector: so.codCollector ?? null,
           paymentType: order.paymentType,
           // Ship-by = payment time (COD: order creation) + DISPATCH_HOURS; null when nothing is waiting to ship.
@@ -761,6 +769,7 @@ export class OrdersService {
           trust: trustSellerView(order),
         isPaid: order.isPaid || so.isPaid === true,
         codAmount: so.codAmount ?? 0,
+        advancePaid: so.advancePaid ?? 0,
         codCollector: so.codCollector ?? null,
         paymentType: order.paymentType,
         customer: {
@@ -859,7 +868,7 @@ export class OrdersService {
         giftWrap: !!order.giftWrap,
         paymentType: order.paymentType,
         isPaid: order.isPaid || so.isPaid === true,
-        codAmount: isGift ? null : (so.codAmount ?? 0),
+        codAmount: isGift ? null : Math.max(0, (so.codAmount ?? 0) - (so.advancePaid ?? 0)),
         subtotal: isGift ? null : so.subtotal,
         shippingFee: isGift ? null : (so.shippingFee ?? 0),
         customer: { name: user?.name || 'Unknown', phone: user?.phone || null },
@@ -1038,6 +1047,8 @@ export class OrdersService {
       }
       // Paid gift card part of the package (also on Connect-settled / fully gift-card-paid packages). Never throws.
       await this.financeService.creditGiftCardForPackage?.(order, so);
+      // Trust & Safety advance paid online on this package leaves Customer advances (once per package). Never throws.
+      await this.trustAdvance?.settle(orderId, [String((so as any)._id)]);
 
       this.awardLoyaltyPoints(
         so.storeId,
@@ -1226,6 +1237,7 @@ export class OrdersService {
       })
       .catch(() => {});
 
+    await this.trustAdvance?.settle(orderId);
     return { success: true, message: 'Order marked as paid', creditStatus };
   }
 
@@ -1328,6 +1340,7 @@ export class OrdersService {
       })
       .catch(() => {});
 
+    await this.trustAdvance?.settle(orderId, [String(so._id)]);
     return { success: true, message: allPaid ? 'Order marked as paid' : 'Package marked as paid', creditStatus, orderPaid: allPaid };
   }
 
@@ -1567,6 +1580,11 @@ export class OrdersService {
         targetItems.filter((t) => t.soIndex === soIndex).map((t) => t.item),
         cancelRefKey,
       );
+    }
+
+    // Trust & Safety advance: dropped if unpaid, refunded for packages now fully cancelled. Never throws.
+    if (this.trustAdvance) {
+      await this.trustAdvance.onCancelled(orderId, [...new Set(targetItems.map(({ soIndex }) => String((order.sellerOrders[soIndex] as any)._id)))]);
     }
 
     if (manualRefundNeeded) {

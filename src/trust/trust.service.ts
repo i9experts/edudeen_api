@@ -23,7 +23,7 @@ import { HOUR_MS, MAX_VERIFY_ATTEMPTS, OTP_TTL_MS, RESEND_COOLDOWN_MS, generateP
 import { TrustBlock, TrustBuyer, TrustCase, TrustCodOtp, TrustIncident, TrustSettingsDoc } from './trust.schemas';
 import {
   BLOCK_KINDS, BlockKind, LEVEL_LABEL, RiskAssessment, StoreCodRules, TrustSettings, addressKey, applyStoreRules, blockKey, isWeakAddress,
-  normaliseSettings, normaliseStoreRules, payoutFlags, scoreBuyer, withDefaults,
+  advanceAmountPKR, needsAdvance, normaliseSettings, normaliseStoreRules, payoutFlags, scoreBuyer, withDefaults,
 } from './trust.util';
 
 const WEB = () => (process.env.WEB_APP_URL || 'https://www.edudeen.com').replace(/\/+$/, '');
@@ -46,6 +46,8 @@ export interface CheckoutTrust {
   /** The order is held for the team after it is placed. */
   hold: boolean;
   holdReason: string | null;
+  /** Phase 2: an advance (PKR) the buyer pays online after placing the order, instead of a hold. */
+  advance: { amountPKR: number } | null;
   phone: string | null;
   city: string | null;
   orderValuePKR: number;
@@ -238,8 +240,21 @@ export class TrustService {
         holdReason = `${LEVEL_LABEL.high} (score ${assessment.score}); a phone code could not be sent`;
       }
     }
+    // Phase 2: levels set to "advance" pay part online after placing instead of waiting for a call (when any way to pay exists).
+    let advance: CheckoutTrust['advance'] = null;
+    if (codAllowed && !opts.byAdmin && needsAdvance(assessment.level, cfg)) {
+      const amountPKR = advanceAmountPKR(orderValuePKR, cfg);
+      const adv = this.advanceService();
+      if (amountPKR > 0 && adv && (await adv.anyMethod(String(checkout.currency || 'PKR')).catch(() => false))) {
+        advance = { amountPKR };
+        // Paying online proves the order is real: no phone code on top, and no separate hold (the advance holds it).
+        otpRequired = false;
+        hold = false;
+        holdReason = null;
+      }
+    }
     if (opts.byAdmin) hold = false;
-    return { assessment, codAllowed, reason, otpRequired, phoneVerified: !!phoneVerified, phoneMasked: maskPhone(phone), hold, holdReason, phone, city: address?.city ?? null, orderValuePKR };
+    return { assessment, codAllowed, reason, otpRequired, phoneVerified: !!phoneVerified, phoneMasked: maskPhone(phone), hold, holdReason, advance, phone, city: address?.city ?? null, orderValuePKR };
   }
 
   /** Accounts that use this phone: verified on the account, or on a saved delivery address. */
@@ -277,11 +292,19 @@ export class TrustService {
       };
       try {
         await this.r.orderModel.updateOne({ _id: o._id }, { $set: { trustRisk } });
-        if (!t.hold) continue;
+        if (t.advance) {
+          const adv = await (this.advanceService()?.create(o, t) ?? Promise.resolve(null)).catch((err: any) => {
+            this.logger.error(`Advance not requested for order ${o._id}: ${err?.message}`);
+            return null;
+          });
+          if (adv) continue;
+        }
+        // No advance could be requested (too small, nothing to collect): fall back to holding a high-risk order.
+        if (!t.hold && !(t.advance && t.assessment.level === 'high')) continue;
         const held = await this.r.orderModel.updateOne(
           { _id: o._id, 'adminHold.onHold': { $ne: true } },
           { $set: { adminHold: {
-            onHold: true, reason: `Trust & Safety: ${t.holdReason}`, sellerNote: 'Edudeen is confirming this order with the buyer. Please wait before packing it.',
+            onHold: true, reason: `Trust & Safety: ${t.holdReason ?? LEVEL_LABEL[t.assessment.level]}`, sellerNote: 'Edudeen is confirming this order with the buyer. Please wait before packing it.',
             heldBy: 'system:trust', heldAt: new Date(), releasedBy: null, releasedAt: null,
           } } },
         );
@@ -294,7 +317,7 @@ export class TrustService {
           amount: o.totalAmount ?? 0, currency: o.currency ?? 'PKR', amountPKR: Math.round(await this.toPKR(o.totalAmount ?? 0, o.currency)),
           level: t.assessment.level, score: t.assessment.score, reasons: t.assessment.reasons,
         });
-        void this.notifyTeam(`Order #${o.orderNumber} held for review`, `${LEVEL_LABEL[t.assessment.level]} cash-on-delivery order (${o.currency} ${o.totalAmount}): ${t.assessment.reasons.slice(0, 2).map((r) => r.text).join('; ') || t.holdReason}.`, `/admin/trust?case=${c._id}`);
+        void this.notifyTeam(`Order #${o.orderNumber} held for review`, `${LEVEL_LABEL[t.assessment.level]} cash-on-delivery order (${o.currency} ${o.totalAmount}): ${t.assessment.reasons.slice(0, 2).map((r) => r.text).join('; ') || (t.holdReason ?? LEVEL_LABEL[t.assessment.level])}.`, `/admin/trust?case=${c._id}`);
       } catch (err: any) {
         this.logger.warn(`Could not record trust result for order ${o?._id}: ${err?.message}`);
       }
@@ -428,7 +451,8 @@ export class TrustService {
         .lean();
     }
     const buyer = c.userId ? await this.buyerSummary(c.userId) : null;
-    return { ...c, order, buyer };
+    const advance = c.orderId ? await this.advanceService()?.adminGet(c.orderId).catch(() => null) ?? null : null;
+    return { ...c, order, buyer, advance };
   }
 
   private async aoa(): Promise<any> {
@@ -458,6 +482,8 @@ export class TrustService {
     if (c.status !== 'open') throw new BadRequestException(`This case is already ${c.status}`);
     const note = str(body?.note, 300);
     if (c.kind === 'order' && c.orderId) {
+      // Approving without the advance: the deadline must not cancel the order later.
+      await this.advanceService()?.waiveIfOpen(c.orderId, me, note);
       const order: any = await this.r.orderModel.findById(c.orderId).select('adminHold').lean();
       if (order?.adminHold?.onHold) await (await this.aoa()).release(c.orderId, { id: me.id }, { note: note || 'Approved by Trust & Safety' });
     }
@@ -787,7 +813,14 @@ export class TrustService {
       .map((a) => String(a._id));
   }
 
-  private async notifyTeam(title: string, body: string, link: string) {
+  /** Loaded lazily: TrustAdvanceService depends on this service. */
+  private advanceService(): any {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { TrustAdvanceService } = require('./trust-advance.service');
+    try { return this.moduleRef.get(TrustAdvanceService, { strict: false }) ?? null; } catch { return null; }
+  }
+
+  async notifyTeam(title: string, body: string, link: string) {
     try {
       for (const id of await this.teamRecipients()) {
         await this.notifications.notify({

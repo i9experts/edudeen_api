@@ -2635,6 +2635,34 @@ export class FinanceService {
     });
   }
 
+  /**
+   * Trust & Safety advance: the buyer paid part of a cash-on-delivery package to Edudeen online and the seller collected only
+   * the rest in cash, so that part is owed to the seller. Credited once per (order, package, purpose) to the available balance
+   * (the money is already in Edudeen's hands). Books Dr Customer advances / Cr Seller payables (posting rule codAdvance).
+   */
+  async creditCodAdvance(a: { storeId: string; sellerId: string; orderId: string; orderNumber?: string | null; sellerOrderId: string; amount: number; currency: string; kept?: boolean }): Promise<{ txId: string; already: boolean }> {
+    const amount = this.round(Math.abs(a.amount));
+    if (!(amount > 0)) throw new BadRequestException('Nothing to credit');
+    const ref = `${a.orderId}:${a.sellerOrderId}:${a.kept ? 'kept' : 'applied'}`;
+    return this.withTransaction(async (session) => {
+      const existing: any = await this.txModel.findOne({ storeId: a.storeId, type: 'adjustment', 'metadata.codAdvanceRef': ref }).session(session).lean();
+      if (existing) return { txId: String(existing._id), already: true };
+      const balance = await this.getOrCreateBalance(a.storeId, a.sellerId, a.currency, session);
+      const before = balance.availableBalance;
+      balance.availableBalance = this.round(balance.availableBalance + amount);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+        type: 'adjustment', amount, balanceBefore: before, balanceAfter: balance.availableBalance,
+        description: `${a.orderNumber ? `Order #${a.orderNumber}` : 'Order'} — ${a.kept ? 'advance kept after the buyer refused the parcel' : 'advance the buyer paid online'}`.slice(0, 300),
+        referenceId: a.orderId, referenceType: 'order', status: 'completed',
+        metadata: { codAdvance: true, codAdvanceRef: ref, sellerOrderId: a.sellerOrderId, kept: !!a.kept },
+      }).save({ session });
+      return { txId: String(tx._id), already: false };
+    });
+  }
+
   /** The settlement was voided or switched back to the wallet: give the package back to the wallet (once). */
   async reversePickupOffset(settlementId: string, reason: string): Promise<{ status: 'reversed' | 'not_applied' | 'skipped'; amount?: number }> {
     const coll = this.pickupSettlementCollection();

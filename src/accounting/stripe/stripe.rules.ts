@@ -20,7 +20,7 @@ export function toMajor(minor: number | null | undefined, currency: string): num
 }
 
 /** `gift_card`: a gift card purchase whose card exists (booked from the card); `gift_card_unissued`: paid, but no card was created. */
-export type ChargeClass = 'marketplace' | 'plan_invoice' | 'addon' | 'connect' | 'promotion' | 'gift_card' | 'gift_card_unissued' | 'unmatched';
+export type ChargeClass = 'marketplace' | 'plan_invoice' | 'addon' | 'connect' | 'promotion' | 'gift_card' | 'gift_card_unissued' | 'cod_advance' | 'unmatched';
 
 export interface ChargeFacts {
   chargeId: string | null;
@@ -55,6 +55,7 @@ export function classifyCharge(f: ChargeFacts, known: KnownPayments): ChargeClas
   const md = f.metadata ?? {};
   if (md.promotionRequestId) return 'promotion';
   if (md.purpose === 'gift_card_purchase') return 'gift_card_unissued';
+  if (md.purpose === 'cod_advance') return 'cod_advance';
   if (md.checkoutId) return 'marketplace';
   return 'unmatched';
 }
@@ -117,6 +118,7 @@ export function postBalanceTxn(t: BtxInput, ctx: BtxContext): RuleResult {
         return draft('Connect card payment', lines);
       }
       if (cls === 'promotion') return vsClearing('promoted placement paid by card', A.promotionIncome);
+      if (cls === 'cod_advance') return vsClearing('advance on a cash-on-delivery order', A.customerAdvances, 'Advance paid by card (Trust & Safety)');
       if (cls === 'gift_card_unissued') return vsClearing('gift card paid, no card issued', A.suspense, 'Gift card purchase paid but no gift card was created — issue the card or refund the buyer, then reclassify');
       return vsClearing('card payment not matched to any Edudeen record', A.suspense, 'Unmatched card receipt — find what it was for and reclassify');
     }
@@ -137,6 +139,7 @@ export function postBalanceTxn(t: BtxInput, ctx: BtxContext): RuleResult {
         return draft('Connect refund', lines);
       }
       if (cls === 'promotion') return vsClearing('promoted placement refunded', A.promotionIncome);
+      if (cls === 'cod_advance') return vsClearing('advance on a cash-on-delivery order refunded', A.customerAdvances, 'Advance refunded by card');
       if (cls === 'gift_card' || cls === 'gift_card_unissued') {
         return vsClearing('gift card purchase refunded', A.suspense, 'Gift card refunded by card: disable the card if it still has a balance, then reclassify against Gift cards outstanding (2410)');
       }
