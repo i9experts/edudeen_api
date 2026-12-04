@@ -125,8 +125,10 @@ export class DeliveryOfferService {
     const saving = round2(choice ? lineTotals(lines, 0).waived : lines.reduce((sum, l) => sum + deliveryPart(l), 0));
     const totalIfFree = round2((Number(checkout.subtotal) || 0) + lineTotals(choice ? lines : waiveLines(lines), 0).shippingFee);
     const advanceMethods = this.advances ? await this.advances.anyMethod(checkout.currency).catch(() => false) : false;
+    // Delivery already costs nothing (seller's own free delivery, a free zone): nothing to offer.
+    const nothingToWaive = !choice && !(saving > 0);
     return {
-      eligible: e.eligible, reason: e.reason, shortByPKR: e.shortByPKR, city,
+      eligible: e.eligible && !nothingToWaive, reason: nothingToWaive && e.eligible ? 'already_free' : e.reason, shortByPKR: e.shortByPKR, city,
       choice, minOrderPKR: s.minOrderPKR, advancePercent: s.advancePercent, payWithinHours: s.payWithinHours,
       currency: checkout.currency, saving, totalIfFree,
       advanceAmount: advanceAmount(totalIfFree, s.advancePercent, checkout.currency),
@@ -163,6 +165,7 @@ export class DeliveryOfferService {
         throw new BadRequestException('Paying part online is not available right now. Pay in full online for free delivery.');
       }
       newLines = waiveLines(newLines);
+      if (!(lineTotals(newLines, 0).waived > 0)) throw new BadRequestException('Delivery is already free on this order.');
     }
     const t = lineTotals(newLines, c.subtotal);
     c.shippingByStore = newLines;

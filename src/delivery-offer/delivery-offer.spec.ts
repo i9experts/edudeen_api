@@ -125,6 +125,13 @@ describe('checkout popup choice', () => {
     expect(c.deliveryOffer).toBeNull();
   });
 
+  it('no popup and no choice when delivery already costs nothing', async () => {
+    const c = checkoutDoc({ shippingByStore: [{ storeId: 'a', fee: 0, baseFee: 0, discountPercent: 0 }], shippingFee: 0, totalAmount: 1200 });
+    const t = svcWith({ checkout: c });
+    expect(await t.svc.checkoutView(c)).toMatchObject({ eligible: false, reason: 'already_free', saving: 0 });
+    await expect(t.svc.setChoice('u1', c._id, 'online')).rejects.toThrow(/already free/);
+  });
+
   it('refuses outside the city or below the minimum, with how much to add', async () => {
     await expect(svcWith({ checkout: checkoutDoc({ subtotal: 900 }) }).svc.setChoice('u1', '507f1f77bcf86cd799439011', 'online')).rejects.toThrow(/Add PKR 100 more/);
     await expect(svcWith({ checkout: checkoutDoc(), zoneCity: 'Lahore' }).svc.setChoice('u1', '507f1f77bcf86cd799439011', 'online')).rejects.toThrow(/not available/);
