@@ -189,6 +189,14 @@ export class TrustAdvanceService {
         heldBy: HOLD_BY, heldAt: new Date(), releasedBy: null, releasedAt: null,
       } } },
     );
+    // A case in the review queue, so a bank-transfer receipt for it can be found and checked (closes itself when paid).
+    const user: any = await this.r.userModel.findById(order.userId).select('name').lean().catch(() => null);
+    await this.caseModel.create({
+      kind: 'order', orderId: String(order._id), orderNumber: String(order.orderNumber ?? ''), userId: String(order.userId),
+      storeIds: [...new Set<string>((order.sellerOrders ?? []).map((so: any) => String(so.storeId)))], buyerName: user?.name ?? order.shippingAddress?.recipientName ?? null,
+      phone: order.shippingAddress?.phoneNumber ?? null, city: order.shippingAddress?.city ?? null, amount: order.totalAmount ?? 0, currency, amountPKR: await this.toPKR(order.totalAmount ?? 0, currency),
+      level: 'low', score: 0, reasons: [{ code: 'delivery_offer', points: 0, text: `Free delivery offer: the buyer pays ${percent}% online first` }], waitingFor: 'advance',
+    }).catch((err: any) => this.logger.warn(`Free delivery case not opened for ${order._id}: ${err?.message}`));
     await this.tellBuyer(order, adv, 'requested');
     return adv;
   }
@@ -634,6 +642,7 @@ export class TrustAdvanceService {
           await this.r.orderModel.updateOne({ _id: a.orderId }, { $set: { 'codAdvance.status': 'expired' } });
           await this.deliveryOffer?.onAdvanceExpired(a.orderId).catch((err: any) => this.logger.error(`Delivery fee not restored on ${a.orderId}: ${err?.message}`));
           await this.release(a, 'Free delivery advance not paid: delivery fee added, cash on delivery');
+          await this.closeCase(a.orderId, 'approved', 'system', 'Free delivery advance not paid: delivery fee added, order goes ahead');
           continue;
         }
         const claim = await this.advanceModel.updateOne({ _id: a._id, status: 'requested' }, { $set: { status: 'expired' }, $push: { history: { at: now, by: 'system', text: 'Not paid in time: order cancelled' } } });

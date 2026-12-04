@@ -197,8 +197,9 @@ describe('the 40% advance (Trust advance, free delivery purpose)', () => {
       findOneAndUpdate: jest.fn(() => q({ ...existing, amount: 480 })),
     };
     const orderModel: any = { updateOne: jest.fn().mockResolvedValue({}) };
-    Object.assign(svc, { advanceModel, db: { repositories: { orderModel } }, fx: { convert: async (n: number) => n }, logger: { warn: jest.fn() }, notifications: { notify: jest.fn().mockResolvedValue(undefined) } });
-    return { svc: svc as TrustAdvanceService, advanceModel, orderModel };
+    const caseModel: any = { create: jest.fn().mockResolvedValue({}) };
+    Object.assign(svc, { advanceModel, caseModel, db: { repositories: { orderModel, userModel: { findById: () => q({ name: 'Buyer' }) } } }, fx: { convert: async (n: number) => n }, logger: { warn: jest.fn() }, notifications: { notify: jest.fn().mockResolvedValue(undefined) } });
+    return { svc: svc as TrustAdvanceService, advanceModel, orderModel, caseModel };
   }
   const order = { _id: 'o1', orderNumber: 'ORD-1', userId: 'u1', currency: 'PKR', paymentType: 'cash_on_delivery', totalAmount: 1200, sellerOrders: [{ _id: 's1', storeId: 'st', sellerId: 'se', codAmount: 1200, subtotal: 1200 }] };
 
@@ -207,6 +208,7 @@ describe('the 40% advance (Trust advance, free delivery purpose)', () => {
     await t.svc.createOfferAdvance(order, 40, 24);
     expect(t.advanceModel.create).toHaveBeenCalledWith(expect.objectContaining({ amount: 480, purpose: 'delivery_offer' }));
     expect(t.orderModel.updateOne.mock.calls[1][1].$set.adminHold.reason).toMatch(/Free delivery/);
+    expect(t.caseModel.create).toHaveBeenCalledWith(expect.objectContaining({ waitingFor: 'advance', level: 'low', orderId: 'o1' }));
   });
 
   it('raises a smaller open risk advance instead of asking twice', async () => {
