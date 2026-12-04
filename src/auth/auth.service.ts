@@ -589,7 +589,15 @@ export class AuthService {
     if (authProvider === 'google') {
       const audience = this.googleAudiences();
       if (!audience.length) throw new UnauthorizedException('Google sign-in is not configured');
-      const ticket = await this.googleClient.verifyIdToken({ idToken: token, audience });
+      let ticket;
+      try {
+        ticket = await this.googleClient.verifyIdToken({ idToken: token, audience });
+      } catch (err: any) {
+        // google-auth-library throws plain Errors (wrong audience, expired, bad signature…).
+        // That is a rejected credential (401), not a server fault (500). Log the reason, never the token.
+        this.logger.warn(`Google token verification failed: ${err?.message ?? err}`);
+        throw new UnauthorizedException('Invalid Google token');
+      }
       const payload = ticket.getPayload();
       if (!payload || payload.sub !== socialId) {
         throw new UnauthorizedException('Invalid Google token');
