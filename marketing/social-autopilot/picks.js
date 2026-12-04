@@ -78,7 +78,7 @@ const BOOKISH = ['Quran & Tajweed', 'Islamic Studies', 'Arabic Language', 'Islam
   let mode = args.mode;
   if (!mode) {
     const r = rnd();
-    mode = r < 0.5 ? 'single' : r < 0.85 ? 'collection' : 'top';
+    mode = r < 0.75 ? 'single' : r < 0.95 ? 'collection' : 'top';
   }
   if (mode === 'top' && top.length < 3) mode = 'collection';
 

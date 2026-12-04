@@ -29,13 +29,13 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - If the pick repeats yesterday's collection, run it again with `--seed <another number>`.
    - Use only products that look right: a real cover photo, a sensible title, nothing placeholder-like.
 5. **Design.** Write `out/<date>.json` (spec fields are documented at the top of `render.js`).
-   - `single`: `product` layout, navy theme.
-     - Eyebrow: "New on Edudeen", or "Top pick" if it has sales.
-     - Title: the product name, tidied (fix casing and spacing; don't change the meaning).
-     - Byline: author or publisher.
-     - Store: the seller.
-     - Price: "Rs 1,250" from the API (PKR) when present.
-     - CTA: "Shop now · edudeen.com".
+   - `single`: the **`highlight` layout** (owner-approved design, 4 Dec 2026; see `layouts/highlight.js`). Fill it in like this:
+     - `eyebrow`: "Product Highlight", or "New Arrival" when listed in the last 7 days, or "Top Pick" if it has sales.
+     - `title`: the product name, tidied (fix casing and spacing; drop sizes or codes that make it long, e.g. "(Large)"). Keep it under about 45 characters.
+     - `description`: one sentence (at most 90 characters) on why it's worth having. Base it on the product's real details; never invent contents.
+     - `bullets`: 3–4 short facts (at most 30 characters each) taken from the product data: language or translation, format, level or age, category, and "Cash on delivery".
+     - `price`: "Rs 1,700" from the API (PKR). `seller`: the store name. `image`: the product photo. `cta`: "Shop now".
+     - Keep the default bottom band (Cash on Delivery · Trusted Sellers · Delivered to You).
    - `collection` / `top`: `collection` layout, paper theme.
      - Eyebrow: "New this week" or "Top picks".
      - Title: e.g. "Islamic Studies picks" or "New Hadith books".
