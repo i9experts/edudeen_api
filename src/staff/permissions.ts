@@ -189,6 +189,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/analytics(\/|$)/i, read: 'analytics.view', write: 'analytics.view' },
   { re: /^\/api\/admin\/activity-log(\/|$)/i, read: 'activity.view', write: 'activity.view' },
   { re: /^\/api\/admin\/platform-config(\/|$)/i, read: 'config.view', write: 'config.manage' },
+  { re: /^\/api\/admin\/delivery-offer(\/|$)/i, read: 'config.view', write: 'config.manage' },
 ];
 
 /** Everything a signed-in person may always do (own session, uploads, notifications, own profile). */

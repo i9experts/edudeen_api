@@ -68,6 +68,7 @@ export class TrustAdvanceService {
   private get finance(): any { return this.lazy('../finance/finance.service', 'FinanceService'); }
   private get orderActions(): any { return this.lazy('../admin-orders/admin-order-actions.service', 'AdminOrderActionsService'); }
   private get orders(): any { return this.lazy('../orders/orders.service', 'OrdersService'); }
+  private get deliveryOffer(): any { return this.lazy('../delivery-offer/delivery-offer.service', 'DeliveryOfferService'); }
 
   private async toPKR(amount: number, currency: string | null | undefined): Promise<number> {
     const c = String(currency || 'PKR').toUpperCase();
@@ -143,6 +144,55 @@ export class TrustAdvanceService {
     return adv;
   }
 
+  /**
+   * Free delivery offer: the buyer chose to pay `percent`% online first. Asks for it like a risk advance (same pay
+   * page, same rails) but an unpaid one does not cancel the order: the delivery fee is charged instead. When a risk
+   * advance is already open on the order it is raised to the larger amount (and keeps its stricter rule).
+   */
+  async createOfferAdvance(order: any, percent: number, payWithinHours: number): Promise<any | null> {
+    const currency = String(order.currency || 'PKR').toUpperCase();
+    const pkgs = (order.sellerOrders ?? []).filter((so: any) => codDueFor(order, so) > 0);
+    if (!pkgs.length) return null;
+    const totalDue = pkgs.reduce((s: number, so: any) => s + codDueFor(order, so), 0);
+    const amount = currency === 'PKR' ? Math.round(totalDue * percent / 100) : Math.round(totalDue * percent) / 100;
+    if (!(amount > 0)) return null;
+    const amountPKR = await this.toPKR(amount, currency);
+    const split = allocateAdvance(amount, pkgs.map((so: any) => ({ key: String(so._id), due: codDueFor(order, so) })));
+    const packages = pkgs.map((so: any, i: number) => ({
+      sellerOrderId: String(so._id), storeId: String(so.storeId), sellerId: String(so.sellerId), amount: split[i].amount,
+      codCollector: so.codCollector ?? 'seller', outcome: null, outcomeAt: null,
+    }));
+    const existing: any = await this.advanceModel.findOne({ orderId: String(order._id) }).lean();
+    if (existing) {
+      if (!OPEN.includes(existing.status) || existing.amount >= amount) return existing;
+      const adv = await this.advanceModel.findOneAndUpdate({ _id: existing._id, status: { $in: OPEN } }, {
+        $set: { amount, amountPKR, packages },
+        $push: { history: { at: new Date(), by: 'system', text: `Raised to ${currency} ${amount} (${percent}% for free delivery)` } },
+      }, { new: true }).lean();
+      if (adv) await this.r.orderModel.updateOne({ _id: order._id }, { $set: { 'codAdvance.amount': amount } });
+      return adv ?? existing;
+    }
+    const dueBy = new Date(Date.now() + payWithinHours * 3600_000);
+    const adv = await this.advanceModel.create({
+      orderId: String(order._id), orderNumber: String(order.orderNumber ?? ''), userId: String(order.userId), currency, amount, amountPKR,
+      orderTotal: order.totalAmount ?? 0, dueBy, packages, purpose: 'delivery_offer',
+      history: [{ at: new Date(), by: 'system', text: `${percent}% advance of ${currency} ${amount} for free delivery` }],
+    });
+    await this.r.orderModel.updateOne({ _id: order._id }, { $set: {
+      codAdvance: { advanceId: String(adv._id), status: 'requested', amount, currency, dueBy, paidAt: null },
+    } });
+    await this.r.orderModel.updateOne(
+      { _id: order._id, 'adminHold.onHold': { $ne: true } },
+      { $set: { adminHold: {
+        onHold: true, reason: `Free delivery: waiting for the buyer's ${percent}% advance of ${currency} ${amount}`,
+        sellerNote: `The buyer is paying ${percent}% online for free delivery. Wait up to ${payWithinHours} hours before packing; you'll be told when it is paid.`,
+        heldBy: HOLD_BY, heldAt: new Date(), releasedBy: null, releasedAt: null,
+      } } },
+    );
+    await this.tellBuyer(order, adv, 'requested');
+    return adv;
+  }
+
   // ── buyer ─────────────────────────────────────────────────────────────────
 
   private async ownAdvance(userId: string, orderId: string) {
@@ -157,6 +207,7 @@ export class TrustAdvanceService {
       _id: String(adv._id), orderId: adv.orderId, orderNumber: adv.orderNumber, currency: adv.currency, amount: adv.amount,
       orderTotal: adv.orderTotal, onDelivery: Math.max(0, Math.round((adv.orderTotal - adv.amount) * 100) / 100),
       status: adv.status, dueBy: adv.dueBy, method: adv.method, paidAt: adv.paidAt,
+      purpose: adv.purpose ?? 'risk',
       proof: adv.proof ? { reference: adv.proof.reference, submittedAt: adv.proof.submittedAt, rejectReason: adv.proof.rejectReason ?? null } : null,
       packages: (adv.packages ?? []).map((p: any) => ({ sellerOrderId: p.sellerOrderId, amount: p.amount, outcome: p.outcome })),
     };
@@ -328,6 +379,7 @@ export class TrustAdvanceService {
     await this.closeCase(adv.orderId, 'approved', how.by, 'Advance paid');
     void this.activity.log({ category: 'trust', action: 'cod_advance_paid', description: `Advance ${adv.currency} ${adv.amount} paid on order #${adv.orderNumber} (${how.method})`, actorId: how.by, actorRole: how.by === 'stripe' || how.by.startsWith('jazz') || how.by.startsWith('easy') ? 'system' : 'admin', targetId: adv.orderId, targetType: 'order' } as any).catch(() => undefined);
     await this.tellBuyer(order, adv, 'paid');
+    if (order.deliveryOffer?.status === 'advance_due') await this.deliveryOffer?.onAdvancePaid(String(order._id)).catch((err: any) => this.logger.warn(`Free delivery not confirmed for ${order._id}: ${err?.message}`));
     return true;
   }
 
@@ -575,6 +627,15 @@ export class TrustAdvanceService {
       // Reminder halfway; cancel at the deadline (a receipt waiting for the team is never cancelled).
       const due: any[] = await this.advanceModel.find({ status: 'requested', dueBy: { $lte: now } }).limit(50).lean();
       for (const a of due) {
+        if (a.purpose === 'delivery_offer') {
+          // Free delivery advance not paid: the order goes ahead as normal cash on delivery with the delivery fee.
+          const won = await this.advanceModel.updateOne({ _id: a._id, status: 'requested' }, { $set: { status: 'expired' }, $push: { history: { at: now, by: 'system', text: 'Not paid in time: delivery fee added, order goes ahead as cash on delivery' } } });
+          if (!won.modifiedCount) continue;
+          await this.r.orderModel.updateOne({ _id: a.orderId }, { $set: { 'codAdvance.status': 'expired' } });
+          await this.deliveryOffer?.onAdvanceExpired(a.orderId).catch((err: any) => this.logger.error(`Delivery fee not restored on ${a.orderId}: ${err?.message}`));
+          await this.release(a, 'Free delivery advance not paid: delivery fee added, cash on delivery');
+          continue;
+        }
         const claim = await this.advanceModel.updateOne({ _id: a._id, status: 'requested' }, { $set: { status: 'expired' }, $push: { history: { at: now, by: 'system', text: 'Not paid in time: order cancelled' } } });
         if (!claim.modifiedCount) continue;
         await this.r.orderModel.updateOne({ _id: a.orderId }, { $set: { 'codAdvance.status': 'expired' } });
@@ -617,7 +678,15 @@ export class TrustAdvanceService {
     const link = `/pay-advance/${adv.orderId}`;
     const money = `${adv.currency} ${Number(adv.amount).toLocaleString('en-US')}`;
     const due = new Date(adv.dueBy).toLocaleString('en-PK', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Karachi' });
-    const text = {
+    const offer = adv.purpose === 'delivery_offer';
+    const text = offer ? {
+      requested: { title: `Pay ${money} for free delivery on order #${adv.orderNumber}`, body: `Pay ${money} online by ${due} and your delivery is free. You pay the rest in cash on delivery. If it isn't paid by then, your order still comes with the normal delivery charge.` },
+      reminder: { title: `Reminder: pay ${money} for free delivery`, body: `Pay ${money} by ${due} to keep free delivery on order #${adv.orderNumber}. After that the normal delivery charge applies.` },
+      paid: { title: `Free delivery confirmed for order #${adv.orderNumber}`, body: `Thank you. We received ${money}; your delivery is free and the seller is preparing your order. Pay the rest in cash on delivery.` },
+      proof_rejected: { title: `We could not confirm your transfer for order #${adv.orderNumber}`, body: `${reason ?? 'The receipt could not be matched.'} Please send it again or pay another way by ${due} to keep free delivery.` },
+      refunded: { title: `Advance refunded for order #${adv.orderNumber}`, body: `Your advance of ${money} was refunded to your card. It can take a few days to show.` },
+      refund_due: { title: `Your advance for order #${adv.orderNumber} will be refunded`, body: `The order was cancelled. We will send your advance of ${money} back to you shortly.` },
+    }[what] : {
       requested: { title: `Pay ${money} to confirm order #${adv.orderNumber}`, body: `To confirm this cash-on-delivery order, please pay an advance of ${money} online by ${due}. You pay the rest in cash on delivery. Unpaid orders are cancelled.` },
       reminder: { title: `Reminder: pay the advance for order #${adv.orderNumber}`, body: `Your order is waiting for an advance of ${money}. Pay by ${due} or it will be cancelled.` },
       paid: { title: `Advance received for order #${adv.orderNumber}`, body: `Thank you. We received ${money}; the seller is preparing your order. Pay the rest in cash on delivery.` },
@@ -625,6 +694,7 @@ export class TrustAdvanceService {
       refunded: { title: `Advance refunded for order #${adv.orderNumber}`, body: `Your advance of ${money} was refunded to your card. It can take a few days to show.` },
       refund_due: { title: `Your advance for order #${adv.orderNumber} will be refunded`, body: `The order was cancelled. We will send your advance of ${money} back to you shortly.` },
     }[what];
+    void offer;
     await this.notifications.notify({
       recipientId: String(order.userId), recipientRole: 'user', type: NOTIFICATION_TYPES.COD_ADVANCE, title: text.title, body: text.body,
       data: { orderId: adv.orderId, link },

@@ -321,6 +321,17 @@ export class SellerOrder {
   @Prop({ type: Number, default: 0 })
   advancePaid: number;
 
+  // Free delivery offer (Karachi etc.): the delivery charge Edudeen waived on this package, in the order's currency
+  // and in the seller's settlement currency. Edudeen credits the seller the settlement amount once it is delivered.
+  @Prop({ type: Number, default: 0 })
+  deliveryOfferWaived: number;
+
+  @Prop({ type: Number, default: 0 })
+  settlementDeliveryOfferWaived: number;
+
+  @Prop({ type: Date, default: null })
+  deliveryOfferCreditedAt: Date | null;
+
   @Prop({ type: [OrderItemSchema], required: true })
   items: OrderItem[];
 
@@ -657,6 +668,11 @@ export class Order {
   // Trust & Safety advance on a risky cash-on-delivery order (summary; the full record is trust_advances).
   @Prop({ type: Object, default: null })
   codAdvance: { advanceId: string; status: string; amount: number; currency: string; dueBy: Date; paidAt: Date | null } | null;
+
+  // Free delivery offer on this order. choice 'advance' = 40% paid online first (status advance_due until paid),
+  // 'online' = paid in full online. status: free | advance_due | charged (advance not paid -> fee put back).
+  @Prop({ type: Object, default: null })
+  deliveryOffer: { choice: 'advance' | 'online'; waived: number; waivedPKR: number; status: 'free' | 'advance_due' | 'charged'; city: string | null; at: Date } | null;
 
   // Trust & Safety score taken when the COD order was placed (sellers see the level and reasons, never other stores).
   @Prop({ type: Object, default: null })
