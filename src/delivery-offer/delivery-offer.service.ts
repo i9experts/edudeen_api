@@ -85,7 +85,7 @@ export class DeliveryOfferService {
   private async cityOf(checkout: any, zone?: any): Promise<string | null> {
     const z = zone ?? (checkout.shippingZoneId && isValidObjectId(checkout.shippingZoneId)
       ? await this.r.shippingZoneModel.findById(checkout.shippingZoneId).select('city').lean().catch(() => null) : null);
-    if ((z as any)?.city) return String((z as any).city);
+    if (z?.city) return String(z.city);
     if (checkout.addressId && isValidObjectId(checkout.addressId)) {
       const a: any = await this.r.addressModel.findById(checkout.addressId).select('city').lean().catch(() => null);
       if (a?.city) return String(a.city);
@@ -96,7 +96,7 @@ export class DeliveryOfferService {
   private subtotalPKR(checkout: any): number {
     const ccy = String(checkout.currency || 'PKR').toUpperCase();
     if (ccy === 'PKR') return Number(checkout.subtotal) || 0;
-    try { return this.fx.convertWithSnapshots(Number(checkout.subtotal) || 0, ccy, 'PKR', (checkout.fxSnapshots as any) ?? []); } catch { return 0; }
+    try { return this.fx.convertWithSnapshots(Number(checkout.subtotal) || 0, ccy, 'PKR', checkout.fxSnapshots ?? []); } catch { return 0; }
   }
 
   private async eligibilityFor(checkout: any, zone?: any) {
@@ -113,7 +113,7 @@ export class DeliveryOfferService {
   async applyToLines<T extends { storeId: string; fee: number; giftWrapFee?: number }>(checkout: any, zone: any, lines: T[]): Promise<{ lines: T[]; applied: boolean }> {
     if (!checkout?.deliveryOffer?.choice) return { lines, applied: false };
     const { e } = await this.eligibilityFor(checkout, zone);
-    return e.eligible ? { lines: waiveLines(lines as any) as T[], applied: true } : { lines, applied: false };
+    return e.eligible ? { lines: waiveLines(lines), applied: true } : { lines, applied: false };
   }
 
   /** The popup's facts for this checkout (null when the offer is off). */

@@ -672,7 +672,14 @@ export class Order {
   // Free delivery offer on this order. choice 'advance' = 40% paid online first (status advance_due until paid),
   // 'online' = paid in full online. status: free | advance_due | charged (advance not paid -> fee put back).
   @Prop({ type: Object, default: null })
-  deliveryOffer: { choice: 'advance' | 'online'; waived: number; waivedPKR: number; status: 'free' | 'advance_due' | 'charged'; city: string | null; at: Date } | null;
+  deliveryOffer: {
+    choice: 'advance' | 'online';
+    waived: number;
+    waivedPKR: number;
+    status: 'free' | 'advance_due' | 'charged';
+    city: string | null;
+    at: Date;
+  } | null;
 
   // Trust & Safety score taken when the COD order was placed (sellers see the level and reasons, never other stores).
   @Prop({ type: Object, default: null })

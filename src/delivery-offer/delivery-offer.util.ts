@@ -32,7 +32,7 @@ const clamp = (n: unknown, lo: number, hi: number, dflt: number) => {
 const CITY_ALIASES: Record<string, string> = { khi: 'karachi', karachii: 'karachi', karachicity: 'karachi' };
 
 export function cityKey(city: unknown): string {
-  const k = String(city ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
+  const k = (typeof city === 'string' ? city : '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z]/g, '');
   return CITY_ALIASES[k] ?? k;
 }
 
@@ -44,7 +44,7 @@ export function cityIn(city: unknown, cities: string[]): boolean {
 export function normaliseSettings(raw: any): DeliveryOfferSettings {
   const d = DEFAULT_DELIVERY_OFFER;
   const cities = Array.isArray(raw?.cities)
-    ? [...new Set((raw.cities as unknown[]).map((c) => String(c ?? '').trim().slice(0, 60)).filter((c) => cityKey(c).length >= 3))].slice(0, 30)
+    ? [...new Set((raw.cities as unknown[]).map((c) => (typeof c === 'string' ? c : '').trim().slice(0, 60)).filter((c) => cityKey(c).length >= 3))].slice(0, 30)
     : d.cities;
   return {
     enabled: raw?.enabled === true,

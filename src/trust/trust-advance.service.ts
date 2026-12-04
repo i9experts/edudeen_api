@@ -149,7 +149,7 @@ export class TrustAdvanceService {
    * page, same rails) but an unpaid one does not cancel the order: the delivery fee is charged instead. When a risk
    * advance is already open on the order it is raised to the larger amount (and keeps its stricter rule).
    */
-  async createOfferAdvance(order: any, percent: number, payWithinHours: number): Promise<any | null> {
+  async createOfferAdvance(order: any, percent: number, payWithinHours: number): Promise<any> {
     const currency = String(order.currency || 'PKR').toUpperCase();
     const pkgs = (order.sellerOrders ?? []).filter((so: any) => codDueFor(order, so) > 0);
     if (!pkgs.length) return null;

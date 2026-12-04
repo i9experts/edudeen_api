@@ -969,7 +969,13 @@ export class CheckoutService {
       (checkout.fxSnapshots as any) ?? [],
     );
 
-    const { shippingByStore, shippingFee, totalAmount, shippingEstimate, offerApplied } = await this.computeShippingLines(checkout, shippingZone, baseFee);
+    const {
+      shippingByStore,
+      shippingFee,
+      totalAmount,
+      shippingEstimate,
+      offerApplied,
+    } = await this.computeShippingLines(checkout, shippingZone, baseFee);
 
     await checkoutModel.findByIdAndUpdate(checkoutId, {
       shippingZoneId,
@@ -978,7 +984,9 @@ export class CheckoutService {
       totalAmount,
       shippingEstimate,
       // A new address outside the offer (or a smaller order) drops the free delivery.
-      ...(checkout.deliveryOffer && !offerApplied ? { deliveryOffer: null } : {}),
+      ...(checkout.deliveryOffer && !offerApplied
+        ? { deliveryOffer: null }
+        : {}),
     });
 
     return {
@@ -1008,7 +1016,18 @@ export class CheckoutService {
     // with no physical items (digital only) has no shipping at all.
     const items = checkout.items as any[];
     const physicalStoreIds = [...new Set(items.filter((i) => i.type === 'physical').map((i) => i.storeId))];
-    const shippingByStore: { storeId: string; fee: number; baseFee: number; discountPercent: number; giftWrapFee?: number; courier?: string | null; service?: string | null; etaDays?: number | null; source?: string; offerWaived?: number }[] = [];
+    const shippingByStore: {
+      storeId: string;
+      fee: number;
+      baseFee: number;
+      discountPercent: number;
+      giftWrapFee?: number;
+      courier?: string | null;
+      service?: string | null;
+      etaDays?: number | null;
+      source?: string;
+      offerWaived?: number;
+    }[] = [];
     const sellerStores: any[] = physicalStoreIds.length
       ? await this.databaseService.repositories.storeModel.find({ _id: { $in: physicalStoreIds } }).select('deliverySettings giftWrap baseCurrency shipFrom deliveryMethod').lean()
       : [];
@@ -1087,9 +1106,14 @@ export class CheckoutService {
     // Free delivery offer the buyer already took (checkout popup): keep the delivery free while the order qualifies.
     let offerApplied = false;
     if (checkout?.deliveryOffer?.choice && this.deliveryOffer) {
-      const r = await this.deliveryOffer.applyToLines(checkout, shippingZone, shippingByStore);
+      const r = await this.deliveryOffer.applyToLines(
+        checkout,
+        shippingZone,
+        shippingByStore,
+      );
       offerApplied = r.applied;
-      if (r.applied) shippingByStore.splice(0, shippingByStore.length, ...r.lines);
+      if (r.applied)
+        shippingByStore.splice(0, shippingByStore.length, ...r.lines);
     }
     const shippingFee = this.round(shippingByStore.reduce((sum, l) => sum + l.fee, 0));
 
@@ -1100,7 +1124,13 @@ export class CheckoutService {
         ? shippingZone.estimatedDeliveryTime.trim()
         : null;
 
-    return { shippingByStore, shippingFee, totalAmount, shippingEstimate, offerApplied };
+    return {
+      shippingByStore,
+      shippingFee,
+      totalAmount,
+      shippingEstimate,
+      offerApplied,
+    };
   }
 
   /**

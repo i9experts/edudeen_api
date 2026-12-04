@@ -105,7 +105,7 @@ export class BankPaymentsService {
   private view(p: any) {
     const o = p?.toObject ? p.toObject() : p;
     const { proofPublicId, proofResourceType, proofHash, referenceKey: _rk, ...rest } = o;
-    void proofHash; void _rk;
+    void proofHash; void _rk; void proofResourceType;
     return { ...rest, _id: String(o._id), hasProof: !!proofPublicId, proofWindowOpen: proofWindowOpen(o.quoteExpiresAt) };
   }
 

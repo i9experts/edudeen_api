@@ -16,7 +16,7 @@ export const GRACE_DAYS = 5;
 export const MAX_RECEIPT_AGE_DAYS = 3;
 
 const DAY = 86_400_000;
-const digits = (s: unknown) => String(s ?? '').replace(/\D/g, '');
+const digits = (s: unknown) => (typeof s === 'string' || typeof s === 'number' ? String(s) : '').replace(/\D/g, '');
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
