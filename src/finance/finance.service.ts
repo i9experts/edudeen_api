@@ -2735,6 +2735,33 @@ export class FinanceService {
     });
   }
 
+  /**
+   * Free delivery offer: Edudeen pays the delivery the buyer did not pay, so the seller is credited the waived fee
+   * (settlement currency) once the package is delivered. Idempotent per package.
+   */
+  async creditDeliveryOffer(a: { storeId: string; sellerId: string; orderId: string; orderNumber?: string | null; sellerOrderId: string; amount: number; currency: string }): Promise<{ txId: string; already: boolean }> {
+    const amount = this.round(Math.abs(a.amount));
+    if (!(amount > 0)) throw new BadRequestException('Nothing to credit');
+    const ref = `${a.orderId}:${a.sellerOrderId}`;
+    return this.withTransaction(async (session) => {
+      const existing: any = await this.txModel.findOne({ storeId: a.storeId, type: 'adjustment', 'metadata.deliveryOfferRef': ref }).session(session).lean();
+      if (existing) return { txId: String(existing._id), already: true };
+      const balance = await this.getOrCreateBalance(a.storeId, a.sellerId, a.currency, session);
+      const before = balance.availableBalance;
+      balance.availableBalance = this.round(balance.availableBalance + amount);
+      this.reevaluateDebtFlag(balance);
+      await balance.save({ session });
+      const tx = await new this.txModel({
+        storeId: a.storeId, sellerId: a.sellerId, currency: a.currency,
+        type: 'adjustment', amount, balanceBefore: before, balanceAfter: balance.availableBalance,
+        description: `${a.orderNumber ? `Order #${a.orderNumber}` : 'Order'} — free delivery offer: delivery fee paid by Edudeen`.slice(0, 300),
+        referenceId: a.orderId, referenceType: 'order', status: 'completed',
+        metadata: { deliveryOffer: true, deliveryOfferRef: ref, sellerOrderId: a.sellerOrderId },
+      }).save({ session });
+      return { txId: String(tx._id), already: false };
+    });
+  }
+
   /** The settlement was voided or switched back to the wallet: give the package back to the wallet (once). */
   async reversePickupOffset(settlementId: string, reason: string): Promise<{ status: 'reversed' | 'not_applied' | 'skipped'; amount?: number }> {
     const coll = this.pickupSettlementCollection();

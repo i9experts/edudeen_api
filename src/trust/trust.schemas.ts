@@ -147,6 +147,8 @@ export class TrustAdvance {
   @Prop({ type: String, default: null }) confirmedBy: string | null;
   @Prop({ type: [Object], default: [] }) history: { at: Date; by: string; text: string }[];
   @Prop({ type: Boolean, default: false }) reminded: boolean;
+  /** Why it was asked: 'risk' (Trust & Safety: unpaid = cancelled) or 'delivery_offer' (free delivery: unpaid = delivery charged). */
+  @Prop({ type: String, enum: ['risk', 'delivery_offer'], default: 'risk' }) purpose: string;
   createdAt?: Date;
 }
 export type TrustAdvanceDocument = HydratedDocument<TrustAdvance>;

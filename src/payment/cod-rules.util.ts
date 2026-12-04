@@ -94,7 +94,7 @@ export function withCodFee(checkout: any, feePerPackage: number, feeStoreIds?: s
   const allStoreIds = [...new Set(physical.map((i) => String(i.storeId)))];
   const storeIds = feeStoreIds ? allStoreIds.filter((s) => feeStoreIds.map(String).includes(s)) : allStoreIds;
   if (!storeIds.length) return null;
-  const lines: any[] = ((checkout?.shippingByStore ?? []) as any[]).map((l) => ({ storeId: l.storeId, fee: l.fee, baseFee: l.baseFee, discountPercent: l.discountPercent, giftWrapFee: l.giftWrapFee }));
+  const lines: any[] = ((checkout?.shippingByStore ?? []) as any[]).map((l) => ({ storeId: l.storeId, fee: l.fee, baseFee: l.baseFee, discountPercent: l.discountPercent, giftWrapFee: l.giftWrapFee, ...(l.offerWaived ? { offerWaived: l.offerWaived } : {}) }));
   // Legacy checkout: one flat shippingFee and no per-store lines -> it belongs to the first physical store.
   if (lines.length === 0 && (checkout?.shippingFee || 0) > 0) {
     lines.push({ storeId: allStoreIds[0], fee: checkout.shippingFee, baseFee: checkout.shippingFee, discountPercent: 0 });

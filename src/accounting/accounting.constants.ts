@@ -111,6 +111,7 @@ export const POSTING_ACCOUNTS = {
   staffAdvances: '1300',
   otherIncome: '4800',
   miscExpense: '6900',
+  marketing: '6100',
   gatewayClearing: '1120',
   sellerPayable: '2000',
   payoutsInTransit: '2010',

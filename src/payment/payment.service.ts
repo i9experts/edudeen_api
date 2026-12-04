@@ -26,6 +26,7 @@ import { orderPlacedEmail } from 'src/notifications/templates/notification-email
 import { getHostedProvider } from './providers/hosted-providers.registry';
 import { evaluateCod, withCodFee } from './cod-rules.util';
 import { TrustService } from '../trust/trust.service';
+import { DeliveryOfferService } from '../delivery-offer/delivery-offer.service';
 import { TrustAdvanceService } from '../trust/trust-advance.service';
 import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { ShippingQuoteService } from 'src/checkout/shipping-quote.service';
@@ -68,6 +69,7 @@ export class PaymentService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly trust?: TrustService,
     @Optional() private readonly trustAdvance?: TrustAdvanceService,
+    @Optional() private readonly deliveryOffer?: DeliveryOfferService,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -314,6 +316,11 @@ export class PaymentService {
     }
 
     await this.assertStoresStillActive(checkout);
+    // Free delivery offer: still qualifies, and a split (part cash on delivery) does not keep it.
+    await this.deliveryOffer?.validateForPayment(
+      checkout,
+      paymentMode === 'split' ? 'split' : 'stripe',
+    );
 
     // A mixed cart (physical + digital together) charges only the
     // digital-items subtotal online when the buyer picked 'split' — the
@@ -978,6 +985,7 @@ export class PaymentService {
       }
     }
     await this.assertGiftCardStillCovers(checkout);
+    await this.deliveryOffer?.validateForPayment(checkout, 'jazzcash');
 
     const amount = this.computeChargeAmount(checkout, 'full');
     const amountMinor = Math.round(amount * 100);
@@ -1688,6 +1696,12 @@ export class PaymentService {
       .lean();
     const codVariantById = new Map<string, any>((codVariants as any[]).map((v: any) => [String(v._id), v]));
     await this.assertStoresStillActive(checkout);
+    // Free delivery offer: cash on delivery keeps it only with the advance choice (asked for after placement).
+    if (!opts.byAdmin)
+      await this.deliveryOffer?.validateForPayment(
+        checkout,
+        'cash_on_delivery',
+      );
 
     for (const item of checkout.items) {
       const variant = codVariantById.get(String(item.variantId));
@@ -1719,6 +1733,13 @@ export class PaymentService {
       throw err;
     }
     await this.cancelPendingCardIntents(checkoutId);
+    // Free delivery offer taken with the advance: ask for it now (the order waits; unpaid = delivery charged).
+    if (this.deliveryOffer)
+      await this.deliveryOffer
+        .afterCodOrders(orders)
+        .catch((err: any) =>
+          console.error('Free delivery advance:', err?.message),
+        );
 
     // Independent writes: run them together.
     // 2+ packages: the cash is collected package by package, so each package gets its own row (pending until
@@ -1808,6 +1829,10 @@ export class PaymentService {
       throw new BadRequestException('There is nothing to pay for this order — if it is free, confirm it without a payment.');
     }
     await this.assertStoresStillActive(checkout);
+    await this.deliveryOffer?.validateForPayment(
+      checkout,
+      'manual_bank_transfer',
+    );
     // The buyer pays the PLATFORM's own account — the admin must have filled it in.
     if (!(await this.adminConfigService.isManualTransferAvailable())) {
       throw new BadRequestException('Bank transfer is not available right now — please use another payment method.');
@@ -2177,6 +2202,34 @@ export class PaymentService {
         // This store's own shipping line: in the order's currency, and in the
         // seller's settlement currency (what a seller-fulfilled store is credited).
         const lineFeeInCheckoutCurrency = storeItems[0].type === 'physical' ? (shippingByStoreId.get(sellerStoreId) ?? 0) : 0;
+        // Free delivery offer: the delivery Edudeen waived on this store's line (Edudeen pays the seller later).
+        const offerWaivedInCheckoutCurrency =
+          storeItems[0].type === 'physical'
+            ? Number(
+                ((checkout.shippingByStore as any[]) ?? []).find(
+                  (x: any) => x.storeId === sellerStoreId,
+                )?.offerWaived ?? 0,
+              ) || 0
+            : 0;
+        let settlementDeliveryOfferWaived = 0;
+        if (offerWaivedInCheckoutCurrency > 0) {
+          try {
+            settlementDeliveryOfferWaived = this.round(
+              this.exchangeRateService.convertWithSnapshots(
+                offerWaivedInCheckoutCurrency,
+                checkout.currency,
+                settlementCurrency,
+                fxSnapshots,
+              ),
+            );
+          } catch (err: any) {
+            console.error(
+              'Free delivery settlement conversion failed:',
+              err?.message,
+              { storeId: sellerStoreId },
+            );
+          }
+        }
         const sellerShippingFee = convFrom(lineFeeInCheckoutCurrency, checkout.currency) ?? 0;
         let settlementShippingFee = 0;
         if (lineFeeInCheckoutCurrency > 0) {
@@ -2199,6 +2252,9 @@ export class PaymentService {
           settlementAmount,
           shippingFee: sellerShippingFee,
           settlementShippingFee,
+          deliveryOfferWaived:
+            convFrom(offerWaivedInCheckoutCurrency, checkout.currency) ?? 0,
+          settlementDeliveryOfferWaived,
           // How the delivery charge was priced (courier/service/ETA/source); booking is locked to this courier.
           shippingCourier: (() => {
             if (storeItems[0].type !== 'physical') return null;
@@ -2335,6 +2391,24 @@ export class PaymentService {
         attributionSource: checkout.attributionSource ?? 'other',
         attributedBannerId: checkout.attributedBannerId ?? null,
         attributedStoreBannerId: checkout.attributedStoreBannerId ?? null,
+        deliveryOffer:
+          this.deliveryOffer?.orderRecord(
+            checkout,
+            sellerOrders as any[],
+            physicalPayment.paymentType,
+            (n: number) => {
+              try {
+                return this.exchangeRateService.convertWithSnapshots(
+                  n,
+                  orderCurrency,
+                  'PKR',
+                  fxSnapshots,
+                );
+              } catch {
+                return 0;
+              }
+            },
+          ) ?? null,
         isDelete: false,
       });
       createdOrders.push(physicalOrder);

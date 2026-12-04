@@ -150,6 +150,13 @@ export function postSellerTx(tx: SellerTxInput, ctx: SellerTxContext = {}): Rule
           { accountCode: A.sellerPayable, credit: amt, party: store, storeId: tx.storeId, description: 'Advance paid online by the buyer' },
         ]);
       }
+      if (md.deliveryOffer === true) {
+        // Free delivery offer: Edudeen pays the seller the delivery fee the buyer did not pay (a marketing cost).
+        return draft([
+          { accountCode: A.marketing, debit: amt, storeId: tx.storeId, description: 'Free delivery offer' },
+          { accountCode: A.sellerPayable, credit: amt, party: store, storeId: tx.storeId, description: 'Delivery fee paid by Edudeen' },
+        ]);
+      }
       if (md.pickupSettlement === true) return { skip: 'paid outside the wallet (pickup settlement): the payment journal reduces Seller payables' };
       if (md.codCommissionReversal === true || md.codCommissionReversalRef) {
         const source = ctx.saleMeta?.feeRateSource ?? null;
