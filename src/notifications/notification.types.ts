@@ -88,6 +88,8 @@ export const NOTIFICATION_TYPES = {
   GROWTH_ALERT: 'growth_alert',
   TRUST_ALERT: 'trust_alert',
   COD_ADVANCE: 'cod_advance',
+  // Paying Edudeen by bank transfer (plans, AI credits): receipt checked, active, renewal reminders (transactional).
+  BANK_PAYMENT: 'bank_payment',
 } as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[keyof typeof NOTIFICATION_TYPES];

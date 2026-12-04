@@ -159,6 +159,7 @@ export const SOURCE_TYPES = [
   'rider_cod', 'rider_seller_payment', 'rider_handover', 'rider_adjustment',
   'pickup_payment',
   'cod_advance', 'cod_advance_applied', 'cod_advance_refund', 'cod_advance_kept',
+  'bank_addon', 'bank_addon_reversal', 'premium_payment_reversal',
 ] as const;
 export type SourceType = (typeof SOURCE_TYPES)[number];
 

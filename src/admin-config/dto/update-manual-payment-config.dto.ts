@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsNumber, IsOptional, IsString, Min, MaxLength, Max } from 'class-validator';
+import { IsBoolean, IsNumber, IsOptional, IsString, Matches, Min, MaxLength, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class UpdateManualPaymentConfigDto {
@@ -27,6 +27,9 @@ export class UpdateManualPaymentConfigDto {
 
   @ApiProperty({ required: false, example: 'Transfer the exact amount shown and upload your receipt.' })
   @IsOptional() @IsString() @MaxLength(1000) instructions?: string;
+
+  @ApiProperty({ required: false, description: 'Public https URL of the payment QR image; empty string removes it' })
+  @IsOptional() @IsString() @MaxLength(500) @Matches(/^(https:\/\/\S+)?$/, { message: 'qrImageUrl must be an https link' }) qrImageUrl?: string;
 
   @ApiProperty({ required: false, example: 278, description: 'PKR per 1 USD, applied at order-placement time' })
   @IsOptional() @Type(() => Number) @IsNumber() @Min(1) @Max(100000) usdToPkrRate?: number;

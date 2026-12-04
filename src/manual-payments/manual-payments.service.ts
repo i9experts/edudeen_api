@@ -117,6 +117,7 @@ export class ManualPaymentsService {
       jazzcashNumber: dp.jazzcashNumber ?? null,
       easypaisaNumber: dp.easypaisaNumber ?? null,
       instructions: dp.instructions ?? null,
+      qrImageUrl: dp.qrImageUrl || null,
       usdToPkrRate: dp.usdToPkrRate ?? 0,
     };
   }

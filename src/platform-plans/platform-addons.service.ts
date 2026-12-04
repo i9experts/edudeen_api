@@ -108,6 +108,47 @@ export class PlatformAddonsService {
     return { success: true, data: addons };
   }
 
+  /** Add-ons sold by bank transfer: one-time AI credit packs only (monthly add-ons need a card to renew). */
+  async bankAddonQuote(sellerId: string, storeId: string, addonType: string, quantity: number) {
+    await this.verifyStoreOwnership(storeId, sellerId);
+    if (addonType !== 'extra_ai_credits') throw new BadRequestException('Only AI credit packs can be paid by bank transfer');
+    const pricing = ADDON_PRICING[addonType];
+    const q = Math.max(1, Math.min(20, Math.floor(Number(quantity) || 1)));
+    return { addonType, quantity: q, amountUSD: this.round(pricing.priceUSD * q), credits: q * 500 };
+  }
+
+  /** Records the purchase and adds the credits once a bank transfer is accepted. Safe to call twice for one payment. */
+  async grantBankAddon(input: { storeId: string; sellerId: string; addonType: string; quantity: number; amountUSD: number; bankPaymentId: string }) {
+    const existing: any = await this.addonModel.findOne({ bankPaymentId: input.bankPaymentId }).lean();
+    if (existing) return { addonPurchaseId: String(existing._id), credits: input.quantity * 500 };
+    const addon: any = await this.addonModel.create({
+      storeId: input.storeId, sellerId: input.sellerId, addonType: input.addonType, recurring: false,
+      priceUSD: this.round(input.amountUSD), quantity: input.quantity, status: 'active', nextBillingDate: null,
+      providerChargeId: null, paymentMethodType: 'bank_transfer', bankPaymentId: input.bankPaymentId,
+    });
+    const credits = input.quantity * 500;
+    await this.aiCreditsService.grant(input.storeId, input.sellerId, credits, `Bought ${input.quantity} × 500 AI credits by bank transfer`, 'purchase');
+    this.activityLogService.log({
+      storeId: input.storeId, category: 'platform_plans', action: 'addon_purchased',
+      description: `Bought ${input.quantity} × 500 AI credits by bank transfer — $${input.amountUSD.toFixed(2)}`,
+      actorRole: 'system', targetId: String(addon._id), targetType: 'platform_addon_purchase',
+    });
+    return { addonPurchaseId: String(addon._id), credits };
+  }
+
+  /** Takes back the credits of a bank-paid pack whose transfer never arrived (as many as are still unspent). */
+  async reverseBankAddon(addonPurchaseId: string): Promise<{ creditsTaken: number; creditsAlreadySpent: number }> {
+    const addon: any = await this.addonModel.findOneAndUpdate({ _id: addonPurchaseId, status: 'active', paymentMethodType: 'bank_transfer' }, { $set: { status: 'canceled' } }, { returnDocument: 'after' }).lean();
+    if (!addon) return { creditsTaken: 0, creditsAlreadySpent: 0 };
+    const granted = (addon.quantity ?? 1) * 500;
+    const balance = await this.aiCreditsService.getBalance(addon.storeId);
+    const take = Math.max(0, Math.min(granted, balance));
+    if (take > 0) {
+      await this.aiCreditsService.deduct(addon.storeId, addon.sellerId, take, 'Bank transfer for AI credits was not received — credits removed').catch((err: any) => this.logger.warn(`Credit reversal failed for ${addonPurchaseId}: ${err?.message}`));
+    }
+    return { creditsTaken: take, creditsAlreadySpent: granted - take };
+  }
+
   async purchaseAddon(sellerId: string, storeId: string, dto: PurchaseAddonDto, idempotencyKey?: string) {
     await this.verifyStoreOwnership(storeId, sellerId);
     const pricing = ADDON_PRICING[dto.addonType];

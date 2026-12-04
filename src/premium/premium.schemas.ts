@@ -65,8 +65,9 @@ export class PremiumPayment {
   @Prop({ type: Number, required: true }) amountUSD: number;
   @Prop({ type: Number, default: null }) amountPKR: number | null;
   @Prop({ type: Number, default: null }) fxRateUsed: number | null;
-  /** awaiting_proof: created, nothing uploaded yet. pending: proof uploaded, admin review. */
-  @Prop({ type: String, enum: ['awaiting_proof', 'pending', 'approved', 'rejected', 'cancelled'], default: 'awaiting_proof' }) status: string;
+  /** awaiting_proof: created, nothing uploaded yet. pending: proof uploaded, admin review. approved: membership given
+   *  (by the team, or automatically when the receipt matched: autoApproved, then the team confirms or reverses). */
+  @Prop({ type: String, enum: ['awaiting_proof', 'pending', 'approved', 'rejected', 'cancelled', 'reversed'], default: 'awaiting_proof' }) status: string;
   @Prop({ type: String, default: null }) proofPublicId: string | null;
   @Prop({ type: String, default: null }) proofResourceType: string | null;
   @Prop({ type: String, default: null }) transactionReference: string | null;
@@ -76,11 +77,22 @@ export class PremiumPayment {
   @Prop({ type: Date, default: null }) reviewedAt: Date | null;
   @Prop({ type: String, default: null }) rejectionReason: string | null;
   @Prop({ type: Number, default: 0 }) reuploadCount: number;
+  @Prop({ type: String, default: null }) proofHash: string | null;
+  @Prop({ type: String, default: null }) referenceKey: string | null;
+  /** Approved by the automatic receipt check; the team still confirms (teamConfirmedAt) or reverses it. */
+  @Prop({ type: Boolean, default: false }) autoApproved: boolean;
+  @Prop({ type: String, default: null }) holdReason: string | null;
+  @Prop({ type: Date, default: null }) teamConfirmedAt: Date | null;
+  @Prop({ type: String, default: null }) teamConfirmedBy: string | null;
+  @Prop({ type: Date, default: null }) reversedAt: Date | null;
+  @Prop({ type: String, default: null }) reversalReason: string | null;
 }
 export type PremiumPaymentDocument = PremiumPayment & Document;
 export const PremiumPaymentSchema = SchemaFactory.createForClass(PremiumPayment);
 PremiumPaymentSchema.index({ userId: 1, createdAt: -1 });
 PremiumPaymentSchema.index({ status: 1, createdAt: 1 });
+PremiumPaymentSchema.index({ proofHash: 1 }, { sparse: true });
+PremiumPaymentSchema.index({ referenceKey: 1 }, { sparse: true });
 
 /** Idempotency ledger for the once-a-month member coupon. */
 @Schema({ timestamps: true })

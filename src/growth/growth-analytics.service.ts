@@ -348,7 +348,7 @@ export class GrowthAnalyticsService {
         { $match: { status: { $in: ['paid', 'partially_refunded', 'refunded'] }, paidAt: range } },
         { $group: { _id: null, usd: { $sum: { $subtract: ['$amountUSD', { $ifNull: ['$refundedAmountUSD', 0] }] } } } },
       ]),
-      this.r.platformAddonPurchaseModel.aggregate([{ $match: { createdAt: range } }, { $group: { _id: null, usd: { $sum: '$priceUSD' } } }]),
+      this.r.platformAddonPurchaseModel.aggregate([{ $match: { createdAt: range, $nor: [{ paymentMethodType: 'bank_transfer', status: 'canceled' }] } }, { $group: { _id: null, usd: { $sum: '$priceUSD' } } }]),
       this.premiumPayments.aggregate([{ $match: { status: 'approved', reviewedAt: range } }, { $group: { _id: null, usd: { $sum: '$amountUSD' } } }]),
       this.r.promotionRequestModel.aggregate([{ $match: { paymentStatus: 'paid', createdAt: range } }, { $group: { _id: null, usd: { $sum: '$priceUSD' } } }]),
       this.arProjects.aggregate([

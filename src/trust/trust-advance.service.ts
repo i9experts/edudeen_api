@@ -173,7 +173,7 @@ export class TrustAdvanceService {
       success: true,
       data: {
         ...this.view(adv), methods,
-        bank: dp ? { bankName: dp.bankName ?? null, accountTitle: dp.accountTitle ?? null, accountNumber: dp.accountNumber ?? null, iban: dp.iban ?? null, jazzcashNumber: dp.jazzcashNumber ?? null, easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null } : null,
+        bank: dp ? { bankName: dp.bankName ?? null, accountTitle: dp.accountTitle ?? null, accountNumber: dp.accountNumber ?? null, iban: dp.iban ?? null, jazzcashNumber: dp.jazzcashNumber ?? null, easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null, qrImageUrl: dp.qrImageUrl || null } : null,
       },
     };
   }

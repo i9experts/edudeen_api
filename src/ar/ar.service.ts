@@ -440,7 +440,7 @@ export class ArService {
       data: {
         payeeName: dp.accountTitle ?? 'Edudeen', bankName: dp.bankName ?? null, accountTitle: dp.accountTitle ?? null,
         accountNumber: dp.accountNumber ?? null, iban: dp.iban ?? null, jazzcashNumber: dp.jazzcashNumber ?? null,
-        easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null,
+        easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null, qrImageUrl: dp.qrImageUrl || null,
       },
     };
   }

@@ -138,6 +138,7 @@ const RULES: Rule[] = [
   // Tax & EOBI payments: payroll OR accounting staff (view / prepare / approve are checked again in the service).
   { re: /^\/api\/admin\/statutory(\/|$)/i, read: null, write: null },
   { re: /^\/api\/admin\/manual-payments(\/|$)/i, read: 'payments.view', write: 'payments.approve' },
+  { re: /^\/api\/admin\/bank-payments(\/|$)/i, read: 'payments.view', write: 'payments.approve' },
   // Order console: money actions need the refund right (and a second person's approval for staff, see approvals.ts).
   { re: /^\/api\/admin\/orders\/[^/]+\/(refund|goodwill|return-to-sender)$/i, read: 'orders.view', write: 'orders.refund' },
   { re: /^\/api\/admin\/orders\/[^/]+\/refund-preview$/i, read: 'orders.view', write: 'orders.view' },

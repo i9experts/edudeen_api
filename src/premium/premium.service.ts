@@ -5,6 +5,7 @@ import { Cron } from '@nestjs/schedule';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { randomBytes } from 'crypto';
+import { ModuleRef } from '@nestjs/core';
 import { DatabaseService } from '../database/databaseservice';
 import { RedisService } from '../redis/redis.service';
 import { UploadService } from '../upload/upload.service';
@@ -21,6 +22,11 @@ import {
   PremiumPayment, PremiumPaymentDocument, PremiumPlan, PremiumPlanDocument, PremiumSettings, PremiumSettingsDocument,
 } from './premium.schemas';
 import { PremiumEntitlementsService } from './premium-entitlements.service';
+import { ReceiptCheckService } from '../manual-payments/receipt-check.service';
+import { proofFileHash, referenceKey } from '../manual-payments/duplicate-proof.util';
+import { PlatformBankPayment } from '../bank-payments/bank-payments.schemas';
+import { accountHints, instantDecision } from '../bank-payments/bank-payments.util';
+import { receiptUsedElsewhere } from '../bank-payments/receipt-reuse';
 import { addPeriod, cleanPremiumSettings, DEFAULT_CHILDREN_LIMIT, monthKey, normalSalePercent, premiumGapViolation, premiumPercentFor, termsFromSettings } from './premium.util';
 import {
   CreatePremiumPlanDto, GrantPremiumDto, SubmitPremiumProofDto, SubscribePremiumDto, UpdatePremiumPlanDto,
@@ -58,6 +64,9 @@ export class PremiumService {
     @InjectModel(PremiumCouponIssue.name) private readonly couponIssueModel: Model<PremiumCouponIssueDocument>,
     @InjectModel(PremiumSettings.name) private readonly settingsModel: Model<PremiumSettingsDocument>,
     @Optional() private readonly commissionRules?: CommissionRulesService,
+    @Optional() private readonly receipts?: ReceiptCheckService,
+    @Optional() @InjectModel(PlatformBankPayment.name) private readonly bankPayments?: Model<PlatformBankPayment>,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   getEntitlements(userId?: string | null) { return this.entitlements.getEntitlements(userId); }
@@ -120,7 +129,8 @@ export class PremiumService {
   }
 
   private presentPayment(p: any) {
-    const { proofPublicId, proofResourceType, ...rest } = p?.toObject ? p.toObject() : p;
+    const { proofPublicId, proofResourceType, proofHash: _h, referenceKey: _k, ...rest } = p?.toObject ? p.toObject() : p;
+    void _h; void _k;
     return { ...rest, hasProof: !!proofPublicId, proofImageUrl: this.proofUrl({ proofPublicId, proofResourceType }) };
   }
 
@@ -334,7 +344,7 @@ export class PremiumService {
     return {
       payeeName: dp.accountTitle ?? 'Edudeen', bankName: dp.bankName ?? null, accountTitle: dp.accountTitle ?? null,
       accountNumber: dp.accountNumber ?? null, iban: dp.iban ?? null, jazzcashNumber: dp.jazzcashNumber ?? null,
-      easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null, usdToPkrRate: dp.usdToPkrRate ?? 0,
+      easypaisaNumber: dp.easypaisaNumber ?? null, instructions: dp.instructions ?? null, qrImageUrl: dp.qrImageUrl || null, usdToPkrRate: dp.usdToPkrRate ?? 0,
     };
   }
 
@@ -379,11 +389,52 @@ export class PremiumService {
     if (p.status === 'rejected') p.reuploadCount = (p.reuploadCount ?? 0) + 1;
     p.proofPublicId = upload.publicId; p.proofResourceType = upload.resourceType;
     p.transactionReference = dto.transactionReference ?? p.transactionReference; p.senderName = dto.senderName ?? p.senderName;
-    p.status = 'pending'; p.rejectionReason = null; p.reviewedByAdminId = null; p.reviewedAt = null;
+    p.proofHash = proofFileHash(file.buffer); p.referenceKey = referenceKey(p.transactionReference);
+    p.status = 'pending'; p.rejectionReason = null; p.reviewedByAdminId = null; p.reviewedAt = null; p.holdReason = null;
     await p.save();
+
+    // Read the receipt now: a clean match gives Premium at once (the team confirms later); anything else waits.
+    const auto = await this.autoCheck(p, file).catch((err: any) => { this.logger.warn(`premium receipt check ${p._id} failed: ${err?.message}`); return null; });
+    if (auto?.activated) {
+      return { success: true, message: `Payment received - Premium is active until ${new Date(auto.membership.currentPeriodEnd).toDateString()}.`, data: { ...this.presentPayment(await this.paymentModel.findById(p._id).lean()), activated: true } };
+    }
     void this.notifyUser(userId, NOTIFICATION_TYPES.PREMIUM_PAYMENT_SUBMITTED, 'Premium payment proof received',
       `We received your transfer proof for PKR ${p.amountPKR} - we are verifying it now.`, { link: '/account/premium', paymentId: String(p._id) });
-    return { success: true, message: "We're verifying your payment - you'll be notified once it's confirmed.", data: this.presentPayment(p) };
+    return { success: true, message: auto?.reason ?? "We're verifying your payment - you'll be notified once it's confirmed.", data: this.presentPayment(await this.paymentModel.findById(p._id).lean()) };
+  }
+
+  /** Reads the receipt; on a clean match approves the payment automatically (autoApproved, team confirms or reverses later). */
+  private async autoCheck(p: any, file: Express.Multer.File): Promise<{ activated: boolean; reason: string; membership?: any }> {
+    if (!this.receipts || !p.amountPKR) return { activated: false, reason: "We're verifying your payment - you'll be notified once it's confirmed." };
+    const dp: any = await this.adminConfig.getPlatformTransferDetails().catch(() => null);
+    const hints = accountHints(dp);
+    const [check, duplicate] = await Promise.all([
+      this.receipts.check(file.buffer, file.mimetype, p.amountPKR, { accountHints: hints, reference: p.transactionReference }),
+      receiptUsedElsewhere([
+        { model: this.paymentModel, refField: 'referenceKey', excludeId: String(p._id) },
+        ...(this.bankPayments ? [{ model: this.bankPayments as any, refField: 'referenceKey' }] : []),
+        { model: this.db.repositories.manualPaymentProofModel as any, refField: 'transactionReferenceKey' },
+      ], p.proofHash, p.referenceKey).catch(() => false),
+    ]);
+    const decision = instantDecision(check as any, duplicate, hints);
+    await this.paymentModel.updateOne({ _id: p._id }, { $set: { receiptCheck: { ...check, duplicate }, holdReason: decision.activate ? null : decision.code } });
+    if (!decision.activate) return { activated: false, reason: decision.reason };
+    const claimed: any = await this.paymentModel.findOneAndUpdate({ _id: p._id, status: 'pending' }, { $set: { status: 'approved', autoApproved: true, reviewedByAdminId: 'system:receipt-check', reviewedAt: new Date() } }, { returnDocument: 'after' }).lean();
+    if (!claimed) return { activated: false, reason: "We're verifying your payment - you'll be notified once it's confirmed." };
+    try {
+      const plan: any = await this.planModel.findById(claimed.planId).lean();
+      if (!plan) throw new Error('plan missing');
+      const m = await this.activate(claimed.userId, plan, claimed.interval, 'bank_transfer');
+      void this.activityLog.log({ category: 'platform_plans', action: 'premium_payment_auto_approved', description: `Premium payment accepted automatically (receipt matched): ${claimed.interval}, PKR ${claimed.amountPKR}`, actorRole: 'system', targetId: String(claimed._id), targetType: 'premium_payment', metadata: { userId: claimed.userId } });
+      void this.notifyUser(claimed.userId, NOTIFICATION_TYPES.PREMIUM_ACTIVATED, 'Edudeen Premium is active',
+        `Payment received! Your membership is active until ${new Date(m.currentPeriodEnd).toDateString()}.`, { link: '/account/premium' },
+        notificationEmailShell('Welcome to Edudeen Premium', `<p>Your payment is received. Your membership is active until <strong>${escapeHtml(new Date(m.currentPeriodEnd).toDateString())}</strong>.</p>`, { label: 'See my benefits', url: `${WEB()}/account/premium` }));
+      return { activated: true, reason: 'Receipt matched.', membership: m };
+    } catch (err: any) {
+      await this.paymentModel.updateOne({ _id: p._id, status: 'approved' }, { $set: { status: 'pending', autoApproved: false, reviewedByAdminId: null, reviewedAt: null, holdReason: 'activation_failed' } });
+      this.logger.error(`premium auto-approval ${p._id} failed: ${err?.message}`);
+      return { activated: false, reason: "We're verifying your payment - you'll be notified once it's confirmed." };
+    }
   }
 
   async myPayments(userId: string) {
@@ -518,7 +569,8 @@ export class PremiumService {
     const page = Math.max(1, clampInt(query.page, 1, 1, 100000));
     const limit = Math.min(100, clampInt(query.limit, 20, 1, 100));
     const filter: Record<string, any> = {};
-    if (['awaiting_proof', 'pending', 'approved', 'rejected', 'cancelled'].includes(query.status)) filter.status = query.status;
+    if (['awaiting_proof', 'pending', 'approved', 'rejected', 'cancelled', 'reversed'].includes(query.status)) filter.status = query.status;
+    else if (query.status === 'to_confirm') { filter.status = 'approved'; filter.autoApproved = true; filter.teamConfirmedAt = null; }
     const [rows, total] = await Promise.all([
       this.paymentModel.find(filter).sort({ createdAt: 1 }).skip((page - 1) * limit).limit(limit).lean(),
       this.paymentModel.countDocuments(filter),
@@ -566,6 +618,66 @@ export class PremiumService {
     await this.audit(adminId, 'premium_payment_rejected', `Rejected Premium payment: ${reason}`, id, 'premium_payment', { userId: p.userId });
     void this.notifyUser(p.userId, NOTIFICATION_TYPES.PREMIUM_PAYMENT_REJECTED, 'Premium payment not confirmed', `We could not confirm your transfer: ${reason}. You can upload a new proof.`, { link: '/account/premium', paymentId: id });
     return { success: true, data: this.presentPayment(p) };
+  }
+
+  /** The team saw the money arrive for a payment the receipt check accepted automatically. */
+  async adminConfirm(adminId: string, id: string) {
+    if (!isValidObjectId(id)) throw new NotFoundException('Payment not found');
+    const p: any = await this.paymentModel.findOneAndUpdate({ _id: id, status: 'approved', teamConfirmedAt: null }, { $set: { teamConfirmedAt: new Date(), teamConfirmedBy: adminId } }, { returnDocument: 'after' }).lean();
+    if (!p) throw new BadRequestException('Only an approved payment that is not yet confirmed can be confirmed');
+    await this.audit(adminId, 'premium_payment_confirmed', `Confirmed Premium payment reached the account (PKR ${p.amountPKR})`, id, 'premium_payment', { userId: p.userId });
+    return { success: true, data: this.presentPayment(p) };
+  }
+
+  /** The money never arrived: the payment is reversed and the membership loses the period it bought. */
+  async adminReverse(adminId: string, id: string, reason: string) {
+    if (!isValidObjectId(id)) throw new NotFoundException('Payment not found');
+    const why = String(reason ?? '').trim().slice(0, 300);
+    if (why.length < 3) throw new BadRequestException('Give a reason');
+    const p: any = await this.paymentModel.findOneAndUpdate({ _id: id, status: 'approved' }, { $set: { status: 'reversed', reversedAt: new Date(), reversalReason: why, teamConfirmedBy: adminId } }, { returnDocument: 'after' }).lean();
+    if (!p) throw new BadRequestException('Only an approved payment can be reversed');
+    const m: any = await this.membershipModel.findOne({ userId: p.userId }).lean();
+    let ended = false;
+    if (m && m.status === 'active' && m.currentPeriodEnd) {
+      const back = new Date(m.currentPeriodEnd);
+      if (p.interval === 'yearly') back.setFullYear(back.getFullYear() - 1); else back.setMonth(back.getMonth() - 1);
+      if (back > new Date()) {
+        await this.membershipModel.updateOne({ _id: m._id }, { $set: { currentPeriodEnd: back } });
+      } else {
+        await this.membershipModel.updateOne({ _id: m._id }, { $set: { status: 'cancelled', currentPeriodEnd: new Date(), cancelAtPeriodEnd: false } });
+        await this.deactivateMemberCoupons(p.userId).catch(() => undefined);
+        ended = true;
+      }
+      await this.entitlements.invalidate(p.userId);
+    }
+    await this.postReversal(p);
+    await this.audit(adminId, 'premium_payment_reversed', `Reversed Premium payment (transfer not received): ${why}`, id, 'premium_payment', { userId: p.userId, ended });
+    void this.notifyUser(p.userId, NOTIFICATION_TYPES.PREMIUM_PAYMENT_REJECTED, 'Premium payment not received',
+      `We could not find your transfer of PKR ${p.amountPKR} in our account (${why}). ${ended ? 'Your Premium membership has ended.' : 'Your membership was shortened.'} Contact us if you have paid.`, { link: '/account/premium', paymentId: id });
+    return { success: true, data: { payment: this.presentPayment(p), membershipEnded: ended } };
+  }
+
+  /** Reverses the income journal of a Premium payment (only when it was booked). */
+  private async postReversal(p: any) {
+    if (!this.moduleRef || !(p.amountPKR > 0)) return;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require('../accounting/accounting.service');
+      const acc: any = this.moduleRef.get(mod.AccountingService, { strict: false });
+      const booked = acc?.journals ? await acc.journals.exists({ 'source.type': 'premium_payment', 'source.id': String(p._id) }) : null;
+      if (!booked) return;
+      const party = { type: 'subscriber', id: String(p.userId) };
+      await acc.postJournal({
+        date: new Date(), memo: `Premium payment reversed: transfer not received`, kind: 'auto', preparedBy: 'system', approvedBy: 'system',
+        source: { type: 'premium_payment_reversal', id: String(p._id), ref: null },
+        lines: [
+          { accountCode: '4200', debit: Math.round(p.amountPKR), party, description: 'Premium reversed' },
+          { accountCode: '1010', credit: Math.round(p.amountPKR), party, description: 'Transfer not received' },
+        ],
+      });
+    } catch (err: any) {
+      this.logger.error(`premium reversal journal ${p._id} failed: ${err?.message}`);
+    }
   }
 
   // ── admin: stats ─────────────────────────────────────────────────────────

@@ -9,6 +9,8 @@ import { AdminConfigModule } from '../admin-config/admin-config.module';
 import { ExchangeRateModule } from '../exchange-rate/exchange-rate.module';
 import { PremiumService } from './premium.service';
 import { PremiumEntitlementsService } from './premium-entitlements.service';
+import { ReceiptCheckService } from '../manual-payments/receipt-check.service';
+import { PlatformBankPayment, PlatformBankPaymentSchema } from '../bank-payments/bank-payments.schemas';
 import { AdminPremiumController, PremiumController } from './premium.controller';
 import {
   PremiumCouponIssue, PremiumCouponIssueSchema, PremiumMembership, PremiumMembershipSchema, PremiumPayment, PremiumPaymentSchema, PremiumPlan, PremiumPlanSchema,
@@ -30,10 +32,11 @@ import {
       { name: PremiumPayment.name, schema: PremiumPaymentSchema },
       { name: PremiumCouponIssue.name, schema: PremiumCouponIssueSchema },
       { name: PremiumSettings.name, schema: PremiumSettingsSchema },
+      { name: PlatformBankPayment.name, schema: PlatformBankPaymentSchema },
     ]),
   ],
   controllers: [PremiumController, AdminPremiumController],
-  providers: [PremiumService, PremiumEntitlementsService],
+  providers: [PremiumService, PremiumEntitlementsService, ReceiptCheckService],
   exports: [PremiumService, PremiumEntitlementsService],
 })
 export class PremiumModule {}
