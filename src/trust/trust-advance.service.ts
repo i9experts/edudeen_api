@@ -179,7 +179,7 @@ export class TrustAdvanceService {
       history: [{ at: new Date(), by: 'system', text: `${percent}% advance of ${currency} ${amount} for free delivery` }],
     });
     await this.r.orderModel.updateOne({ _id: order._id }, { $set: {
-      codAdvance: { advanceId: String(adv._id), status: 'requested', amount, currency, dueBy, paidAt: null },
+      codAdvance: { advanceId: String(adv._id), status: 'requested', amount, currency, dueBy, paidAt: null, purpose: 'delivery_offer' },
     } });
     await this.r.orderModel.updateOne(
       { _id: order._id, 'adminHold.onHold': { $ne: true } },
