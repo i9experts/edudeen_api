@@ -1,4 +1,5 @@
 import { IsEmail, IsString, IsOptional, MinLength, IsNotEmpty, IsIn, MaxLength } from 'class-validator';
+import { NormalizeEmail } from '../../common/normalize-email';
 
 export class RegisterDto {
   @IsString()
@@ -15,6 +16,7 @@ export class RegisterDto {
   @IsIn(['user', 'seller'])
   role: 'user' | 'seller';
 
+  @NormalizeEmail()
   @IsEmail()
   @IsNotEmpty()
   email: string;

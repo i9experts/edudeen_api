@@ -1,10 +1,11 @@
 /* eslint-disable prettier/prettier */
 import { Type } from 'class-transformer';
+import { NormalizeEmail } from '../../common/normalize-email';
 import { ArrayMaxSize, IsArray, IsEmail, IsMongoId, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 
 export class NewSellerDto {
   @IsString() @MinLength(2) @MaxLength(80) name: string;
-  @IsEmail() @MaxLength(120) email: string;
+  @NormalizeEmail() @IsEmail() @MaxLength(120) email: string;
   @IsOptional() @IsString() @MaxLength(30) phone?: string;
 }
 

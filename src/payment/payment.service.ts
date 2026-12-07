@@ -316,6 +316,7 @@ export class PaymentService {
     }
 
     await this.assertStoresStillActive(checkout);
+    await this.assertAppliedCouponStillValid(checkout);
     // Free delivery offer: still qualifies, and a split (part cash on delivery) does not keep it.
     await this.deliveryOffer?.validateForPayment(
       checkout,
@@ -1412,6 +1413,41 @@ export class PaymentService {
     }
   }
 
+  /** A coupon is checked when the buyer applies it, but an admin/seller can switch it off, delete it or let it expire
+   *  (or its use limit can be reached by other buyers) before this checkout pays. Every path that takes money or places
+   *  an order re-checks BEFORE anything is charged, so a revoked coupon is refused up front instead of being honoured
+   *  after payment. Only when the checkout really carries a coupon discount. Reward vouchers must still be unused. */
+  private async assertAppliedCouponStillValid(checkout: any) {
+    if (!checkout?.couponCode) return;
+    const hasDiscount = ((checkout.items ?? []) as any[]).some((i: any) => Number(i?.couponDiscountUSD ?? 0) > 0);
+    if (!hasDiscount) return;
+    const gone = () =>
+      new BadRequestException(
+        `Coupon ${checkout.couponCode} is no longer valid. Remove it (or choose another) and try again.`,
+      );
+    const { couponModel, rewardVoucherModel } = this.databaseService.repositories as any;
+
+    if (checkout.couponSourceType === 'reward_voucher') {
+      const v = await rewardVoucherModel.findOne({ storeId: checkout.couponStoreId, code: checkout.couponCode, status: 'active' }).select('_id').lean();
+      if (!v) throw gone();
+      return;
+    }
+
+    const filter = checkout.couponStoreId
+      ? { storeId: checkout.couponStoreId, code: checkout.couponCode, scope: 'seller' }
+      : { code: checkout.couponCode, scope: 'platform' };
+    const coupon: any = await couponModel.findOne(filter).select('isActive isDelete expiresAt usageLimit usageCount').lean();
+    if (
+      !coupon ||
+      coupon.isActive === false ||
+      coupon.isDelete === true ||
+      (coupon.expiresAt && new Date(coupon.expiresAt) < new Date()) ||
+      (coupon.usageLimit != null && Number(coupon.usageCount ?? 0) >= coupon.usageLimit)
+    ) {
+      throw gone();
+    }
+  }
+
   /**
    * Admin's Cash-on-Delivery guard rails for this checkout. Throws a readable 400 when a package is over the limit
    * (`enforceLimit`); returns the fee-adjusted figures to persist (and applies them to the in-memory `checkout`,
@@ -1555,6 +1591,7 @@ export class PaymentService {
     }
 
     await this.assertStoresStillActive(checkout);
+    await this.assertAppliedCouponStillValid(checkout);
     await this.assertFreeLinesAllowed(userId, checkout);
 
     // Re-price against the live catalogue: a seller who raised a price after this checkout was created
@@ -1696,6 +1733,7 @@ export class PaymentService {
       .lean();
     const codVariantById = new Map<string, any>((codVariants as any[]).map((v: any) => [String(v._id), v]));
     await this.assertStoresStillActive(checkout);
+    await this.assertAppliedCouponStillValid(checkout);
     // Free delivery offer: cash on delivery keeps it only with the advance choice (asked for after placement).
     if (!opts.byAdmin)
       await this.deliveryOffer?.validateForPayment(
@@ -1829,6 +1867,7 @@ export class PaymentService {
       throw new BadRequestException('There is nothing to pay for this order — if it is free, confirm it without a payment.');
     }
     await this.assertStoresStillActive(checkout);
+    await this.assertAppliedCouponStillValid(checkout);
     await this.deliveryOffer?.validateForPayment(
       checkout,
       'manual_bank_transfer',

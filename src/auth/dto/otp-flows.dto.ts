@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsEmail, IsIn, IsString, Length, MaxLength } from 'class-validator';
+import { NormalizeEmail } from '../../common/normalize-email';
 
 /**
  * These four endpoints used to read `email` / `role` straight off an untyped body, so a JSON body like
@@ -8,6 +9,7 @@ import { IsEmail, IsIn, IsString, Length, MaxLength } from 'class-validator';
  */
 export class ResendOtpDto {
   @ApiProperty({ example: 'user@example.com' })
+  @NormalizeEmail()
   @IsEmail()
   @MaxLength(254)
   email: string;
@@ -26,6 +28,7 @@ export class VerifyOtpBodyDto extends ResendOtpDto {
 
 export class ForgotPasswordBodyDto {
   @ApiProperty({ example: 'user@example.com' })
+  @NormalizeEmail()
   @IsEmail()
   @MaxLength(254)
   email: string;

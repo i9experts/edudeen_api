@@ -1,6 +1,8 @@
 import { IsEmail, IsString, IsNotEmpty, IsOptional, MaxLength } from 'class-validator';
+import { NormalizeEmail } from '../../common/normalize-email';
 
 export class LoginDto {
+  @NormalizeEmail()
   @IsEmail()
   @IsNotEmpty()
   email: string;
