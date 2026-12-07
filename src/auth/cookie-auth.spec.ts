@@ -62,6 +62,17 @@ describe('cookie-auth middleware', () => {
     expect(next).toHaveBeenCalled();
   });
 
+  it('sign-in style routes need an allowed Origin but NOT the CSRF token (a stale cookie must not block login)', () => {
+    const stale = { [COOKIE_REFRESH]: 'OLD', [COOKIE_ACCESS]: 'OLD' }; // no csrf cookie at all
+    const login = run(mw, { headers: { origin: 'https://www.edudeen.com' }, cookies: stale, method: 'POST', originalUrl: '/api/auth/login' });
+    expect(login.next).toHaveBeenCalled();
+    const foreign = run(mw, { headers: { origin: 'https://evil.example' }, cookies: stale, method: 'POST', originalUrl: '/api/auth/login' });
+    expect(foreign.res.statusCode).toBe(403);
+    // refresh is NOT an entry point: it keeps the full check
+    const refresh = run(mw, { headers: { origin: 'https://www.edudeen.com' }, cookies: stale, method: 'POST', originalUrl: '/api/auth/refresh' });
+    expect(refresh.res.statusCode).toBe(403);
+  });
+
   it('a refresh cookie alone (access cookie expired) gets the same write checks', () => {
     const only = { [COOKIE_REFRESH]: 'RT', [COOKIE_CSRF]: 'tok123' };
     expect(run(mw, { headers: { origin: 'https://evil.example', 'x-csrf-token': 'tok123' }, cookies: only, method: 'POST' }).res.statusCode).toBe(403);

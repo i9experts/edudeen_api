@@ -2,6 +2,10 @@ import { COOKIE_ACCESS, COOKIE_CSRF, COOKIE_REFRESH, HEADER_CSRF, safeEqual } fr
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
+/** Sign-in style entry points: they START a session, so a stale/expired cookie pair must never block them. They still
+ *  need an allowed Origin (a foreign site cannot post a login form with the visitor's browser), just not the CSRF token. */
+const SESSION_ENTRY = /^\/api\/(auth\/(login|register|social-login|verifyotp|resend-otp|forgot-password|reset-password)|store-team\/accept-(new|existing))\/?$/i;
+
 /**
  * Cookie sessions, in ONE place, registered early in main.ts (before the staff / act-as / member / maintenance
  * middleware, so every one of them keeps reading `Authorization` unchanged):
@@ -36,6 +40,7 @@ export function createCookieAuthMiddleware(isAllowedOrigin: (origin: string, pat
       try { origin = new URL(String(req.headers.referer)).origin; } catch { origin = undefined; }
     }
     if (!origin || !isAllowedOrigin(origin, path)) return deny(res, 'origin');
+    if (SESSION_ENTRY.test(path)) return next();
     if (!safeEqual(req.headers[HEADER_CSRF], req.cookies?.[COOKIE_CSRF])) return deny(res, 'token');
     next();
   };
