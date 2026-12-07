@@ -43,6 +43,7 @@ import { CollectionsModule } from './collections/collections.module';
 import { StripeConnectModule } from './stripe-connect/stripe-connect.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { AnalyticsVisitsModule } from './analytics-visits/analytics-visits.module';
+import { SecurityMonitorModule } from './security-monitor/security-monitor.module';
 import { AdminAnalyticsModule } from './admin-analytics/admin-analytics.module';
 import { AdminFinanceModule } from './admin-finance/admin-finance.module';
 import { QueueModule } from './queues/queue.module';
@@ -168,6 +169,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     StripeConnectModule,
     AnalyticsModule,
     AnalyticsVisitsModule,
+    SecurityMonitorModule,
     AdminAnalyticsModule,
     AdminFinanceModule,
     SeoModule,

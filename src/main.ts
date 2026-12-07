@@ -15,6 +15,7 @@ import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { json as expressJson } from 'express';
 import { createCookieAuthMiddleware } from './auth/cookie-auth.middleware';
+import { SecurityMonitorService } from './security-monitor/security-monitor.service';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation.config';
@@ -87,6 +88,13 @@ async function bootstrap() {
       if (ms < 1500 || String(req.headers?.accept ?? '').includes('text/event-stream')) return;
       slowLog.warn(`${req.method} ${String(req.originalUrl ?? req.url ?? '').split('?')[0]} ${res.statusCode} ${ms}ms`);
     });
+    next();
+  });
+
+  // Security monitor: counts finished 5xx/403/429/401 responses (and failed sign-ins) per 5-minute window; a spike alerts the owner.
+  const securityMonitor = app.get(SecurityMonitorService);
+  app.use((req: any, res: any, next: any) => {
+    res.on('finish', () => securityMonitor.record(res.statusCode, String(req.originalUrl ?? req.url ?? '')));
     next();
   });
 

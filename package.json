@@ -18,6 +18,7 @@
     "report:collection-duplicates": "node --env-file=.env --experimental-strip-types src/scripts/report-collection-duplicates.ts",
     "migrate:private-files": "node --env-file=.env --experimental-strip-types src/scripts/migrate-private-files-to-r2.ts",
     "migrate:private-files:apply": "node --env-file=.env --experimental-strip-types src/scripts/migrate-private-files-to-r2.ts --apply",
+    "check:secrets": "node --env-file=.env --experimental-strip-types src/scripts/check-secrets.ts",
     "report:private-files": "node --env-file=.env --experimental-strip-types src/scripts/report-private-files.ts",
     "report:commission-rule-duplicates": "node --env-file=.env --experimental-strip-types src/scripts/report-commission-rule-duplicates.ts",
     "report:needs-review": "node --env-file=.env --experimental-strip-types src/scripts/report-needs-review.ts",
