@@ -14,6 +14,7 @@
     "remove:live-classes:apply": "node --env-file=.env --experimental-strip-types src/scripts/remove-live-classes.ts --apply",
     "report:duplicate-free-orders": "node --env-file=.env --experimental-strip-types src/scripts/report-duplicate-free-orders.ts",
     "report:collection-duplicates": "node --env-file=.env --experimental-strip-types src/scripts/report-collection-duplicates.ts",
+    "report:commission-rule-duplicates": "node --env-file=.env --experimental-strip-types src/scripts/report-commission-rule-duplicates.ts",
     "report:needs-review": "node --env-file=.env --experimental-strip-types src/scripts/report-needs-review.ts",
     "report:stock-hide": "node --env-file=.env --experimental-strip-types src/scripts/report-stock-hide.ts",
     "report:courses-category": "node --env-file=.env --experimental-strip-types src/scripts/report-courses-category.ts",

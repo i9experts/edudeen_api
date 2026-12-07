@@ -42,8 +42,19 @@ export class AuthService {
   ) {}
 
   /** Deletes the Redis session key for this access token so `JwtAuthGuard` rejects it immediately, instead of waiting out its TTL. */
-  async logout(token: string) {
+  async logout(token: string, refreshToken?: string) {
     await this.redisService.del(token);
+    // Also kill the refresh token (when the client sends it) so a stolen copy cannot mint new sessions.
+    if (refreshToken) {
+      try {
+        const p: any = this.jwtService.verify(refreshToken);
+        if (p?.typ === 'refresh' && p?.jti) {
+          await this.redisService.del(`${p.role === 'admin' ? 'admin-rt' : 'rt'}:${p.jti}`);
+        }
+      } catch {
+        // expired / malformed refresh token: nothing to revoke
+      }
+    }
     return {
       success: true,
       message: 'Logged out successfully',
@@ -165,6 +176,26 @@ export class AuthService {
     await this.redisService.incrWithTtl(AuthService.adminFailKey(email), AuthService.ADMIN_LOGIN_LOCK_SECONDS);
   }
 
+  /** Buyer/seller sign-in lock per email+role. Looser than admin (10 tries) so a stranger cannot lock a real
+   *  customer out cheaply; unknown emails count too, so the lock reveals nothing. Same 15 minute window. */
+  static readonly USER_LOGIN_MAX_FAILURES = 10;
+  private static userFailKey(role: string, email: string) {
+    return `login-fail:${role}:${String(email ?? '').trim().toLowerCase()}`;
+  }
+
+  private async assertUserNotLocked(role: string, email: string) {
+    if (!this.redisService.isConnected) return;
+    const n = Number(await this.redisService.get(AuthService.userFailKey(role, email))) || 0;
+    if (n >= AuthService.USER_LOGIN_MAX_FAILURES) {
+      throw new HttpException(AuthService.ADMIN_LOCKED_MESSAGE, 429);
+    }
+  }
+
+  private async noteUserFailure(role: string, email: string) {
+    if (!this.redisService.isConnected) return;
+    await this.redisService.incrWithTtl(AuthService.userFailKey(role, email), AuthService.ADMIN_LOGIN_LOCK_SECONDS);
+  }
+
   /** Single place that mints a session. `typ` separates access from refresh
    *  tokens (and from order download tokens, which share JWT_SECRET) so
    *  JwtStrategy can refuse anything that is not an access token.
@@ -187,12 +218,14 @@ export class AuthService {
       account._id.toString(),
       accessTtl,
     );
-    const jti = isAdmin ? randomUUID() : undefined;
+    // Every role gets a jti kept in Redis, so logout can revoke the refresh token.
+    // Admin: single-use (admin-rt:). Buyer/seller: revocable but NOT single-use (rt:), so two open tabs can refresh together.
+    const jti = randomUUID();
     const refreshToken = this.jwtService.sign(
-      { ...base, typ: 'refresh', ...(jti ? { jti } : {}) },
+      { ...base, typ: 'refresh', jti },
       { expiresIn: AuthService.REFRESH_TTL_SECONDS },
     );
-    if (jti) await this.redisService.set(`admin-rt:${jti}`, account._id.toString(), AuthService.REFRESH_TTL_SECONDS);
+    await this.redisService.set(`${isAdmin ? 'admin-rt' : 'rt'}:${jti}`, account._id.toString(), AuthService.REFRESH_TTL_SECONDS);
     return { accessToken, refreshToken };
   }
 
@@ -281,6 +314,14 @@ export class AuthService {
         }
         throw new UnauthorizedException('Session expired, please login again');
       }
+    } else if (payload.jti) {
+      // Buyer/seller: a token minted with a jti must still be on the server list (logout removes it).
+      // Tokens issued before this change have no jti and stay valid until they expire.
+      if (this.redisService.isConnected && !(await this.redisService.get(`rt:${payload.jti}`))) {
+        throw new UnauthorizedException('Session expired, please login again');
+      }
+      // The old one stays 60 s (a parallel tab may still hold it), then disappears: rotation without a race.
+      await this.redisService.set(`rt:${payload.jti}`, account._id.toString(), 60);
     }
     const tokens = await this.issueSession(account);
     return { success: true, message: 'Token refreshed', data: { token: tokens } };
@@ -488,10 +529,12 @@ export class AuthService {
 
       const isAdminLogin = role === 'admin';
       if (isAdminLogin) await this.assertAdminNotLocked(email);
+      else await this.assertUserNotLocked(role, email);
 
       const existingUser = await userModel.findOne({ email });
       if (!existingUser) {
         if (isAdminLogin) await this.noteAdminFailure(email);
+        else await this.noteUserFailure(role, email);
         // Seller sign-in on a buyer-only account: tell the person what to do, but ONLY once they proved they
         // own that buyer account (correct password) — unknown emails / wrong passwords stay generic.
         if (role === 'seller') {
@@ -526,6 +569,7 @@ export class AuthService {
         : false;
       if (!isPasswordMatch) {
         if (isAdminLogin) await this.noteAdminFailure(email);
+        else await this.noteUserFailure(role, email);
         if (role === 'seller') {
           this.logSellerSecurityEvent(
             existingUser._id.toString(),
@@ -565,6 +609,7 @@ export class AuthService {
         }
       }
       if (isAdminLogin) await this.redisService.del(AuthService.adminFailKey(email));
+      else await this.redisService.del(AuthService.userFailKey(role, email));
 
       if (role === 'seller') {
         this.logSellerSecurityEvent(

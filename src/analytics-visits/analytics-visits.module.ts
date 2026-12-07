@@ -8,7 +8,7 @@ import { Store, StoreSchema } from '../store/schemas/store.schema';
 import { StoreFollower, StoreFollowerSchema } from '../store/schemas/store-follower.schema';
 import { HighlightDaily, HighlightDailySchema, TermDaily, TermDailySchema, VisitDaily, VisitDailySchema } from './visit-daily.schema';
 import { VisitsService } from './visits.service';
-import { VisitsAdminController, VisitsBeaconController, VisitsStatsController } from './visits.controller';
+import { CspReportController, VisitsAdminController, VisitsBeaconController, VisitsStatsController } from './visits.controller';
 
 @Module({
   imports: [
@@ -24,7 +24,7 @@ import { VisitsAdminController, VisitsBeaconController, VisitsStatsController } 
       { name: Store.name, schema: StoreSchema },
     ]),
   ],
-  controllers: [VisitsBeaconController, VisitsStatsController, VisitsAdminController],
+  controllers: [VisitsBeaconController, CspReportController, VisitsStatsController, VisitsAdminController],
   providers: [VisitsService],
 })
 export class AnalyticsVisitsModule {}

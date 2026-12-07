@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { OnGatewayConnection, OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
+import { OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { WsAuthService } from 'src/common/ws-auth.service';
 import { DatabaseService } from 'src/database/databaseservice';
@@ -41,7 +41,7 @@ const WHITELIST = [
     credentials: true,
   },
 })
-export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
+export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
@@ -57,7 +57,34 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection {
     this.realtime.attach(server);
   }
 
+  /** Open sockets per client IP (this process). One browser needs 1-3 tabs; a shared school/office NAT needs more. */
+  static readonly MAX_SOCKETS_PER_IP = 40;
+  private readonly socketsByIp = new Map<string, number>();
+
+  /** Behind one trusted proxy the LAST X-Forwarded-For entry is the address the proxy saw (earlier ones can be forged). */
+  private clientIp(client: Socket): string {
+    const xff = String(client.handshake?.headers?.['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    return xff.length ? xff[xff.length - 1] : String(client.handshake?.address ?? 'unknown');
+  }
+
+  handleDisconnect(client: Socket) {
+    const ip = (client.data as any)?.capIp as string | undefined;
+    if (!ip) return;
+    const n = (this.socketsByIp.get(ip) ?? 1) - 1;
+    if (n <= 0) this.socketsByIp.delete(ip);
+    else this.socketsByIp.set(ip, n);
+  }
+
   async handleConnection(client: Socket) {
+    // Connection flood guard: refuse the socket past the per-IP cap (the page keeps working, it just stops getting live pushes).
+    const ip = this.clientIp(client);
+    const open = this.socketsByIp.get(ip) ?? 0;
+    if (open >= RealtimeGateway.MAX_SOCKETS_PER_IP) {
+      client.disconnect(true);
+      return;
+    }
+    this.socketsByIp.set(ip, open + 1);
+    (client.data as any).capIp = ip;
     // A guest (no token / bad token) simply stays in the public channel.
     try {
       if (!this.wsAuth.extractToken(client)) return;

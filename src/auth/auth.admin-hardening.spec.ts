@@ -84,9 +84,21 @@ describe('AuthService — admin hardening', () => {
       await expect(login('owner@edudeen.com', 'Correct-horse-9', '000000')).rejects.toMatchObject({ status: 429 });
     });
 
-    it('buyer/seller logins are not subject to the admin lock', async () => {
-      for (let i = 0; i < 7; i++) await expect(service.login({ email: 'owner@edudeen.com', password: 'wrong', role: 'user' } as any)).rejects.toThrow('Invalid email or password');
-      expect(redis.m.size).toBe(0);
+    it('buyer logins have their own, looser lock (10 tries) that does not touch the admin counter', async () => {
+      const buyer = (pw: string) => service.login({ email: 'owner@edudeen.com', password: pw, role: 'user' } as any);
+      for (let i = 0; i < 7; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
+      expect(redis.m.has('admin-login-fail:owner@edudeen.com')).toBe(false);
+      for (let i = 0; i < 3; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
+      await expect(buyer('Correct-horse-9')).rejects.toMatchObject({ status: 429 });
+      // the admin account of the same email is not locked by buyer failures
+      expect((await login('owner@edudeen.com', 'Correct-horse-9')).success).toBe(true);
+    });
+
+    it('a successful buyer login resets the buyer counter', async () => {
+      const buyer = (pw: string) => service.login({ email: 'owner@edudeen.com', password: pw, role: 'user' } as any);
+      for (let i = 0; i < 9; i++) await expect(buyer('wrong')).rejects.toThrow();
+      expect((await buyer('Correct-horse-9')).success).toBe(true);
+      expect(redis.m.has('login-fail:user:owner@edudeen.com')).toBe(false);
     });
   });
 
@@ -105,7 +117,24 @@ describe('AuthService — admin hardening', () => {
       const b = await service.issueSession({ ...admin, role: 'user' });
       const pb: any = jwt.decode(b.accessToken);
       expect(pb.exp - pb.iat).toBe(24 * 3600);
-      expect((jwt.decode(b.refreshToken) as any).jti).toBeUndefined();
+      const rb: any = jwt.decode(b.refreshToken);
+      expect(rb.jti).toBeTruthy();
+      expect(redis.m.has(`rt:${rb.jti}`)).toBe(true);
+    });
+
+    it('logout with the refresh token revokes it; a refresh token without a jti (old) still works', async () => {
+      const s = await service.issueSession({ ...admin, role: 'user' });
+      await service.logout(s.accessToken, s.refreshToken);
+      await expect(service.refresh(s.refreshToken)).rejects.toThrow('Session expired');
+
+      const old = jwt.sign({ sub: admin._id, email: admin.email, role: 'user', tokenVersion: 0, typ: 'refresh' }, { expiresIn: 60 });
+      expect(((await service.refresh(old)) as any).success).toBe(true);
+    });
+
+    it('buyer refresh keeps the old token for a short grace, so two tabs can refresh together', async () => {
+      const s = await service.issueSession({ ...admin, role: 'user' });
+      expect(((await service.refresh(s.refreshToken)) as any).success).toBe(true);
+      expect(((await service.refresh(s.refreshToken)) as any).success).toBe(true);
     });
 
     it('rotates: a refresh token works once, the new pair works, and the old token is dead', async () => {

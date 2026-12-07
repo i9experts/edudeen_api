@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Get, HttpCode, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Post, Query, Req, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -14,7 +14,8 @@ import { VisitsService } from './visits.service';
 export class VisitsBeaconController {
   constructor(private readonly visits: VisitsService) {}
 
-  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  // 60/min/IP is plenty for real page views (one beacon per page) and keeps Redis flooding cheap to refuse.
+  @Throttle({ default: { limit: 40, ttl: 60_000 } })
   @HttpCode(204)
   @Post('view')
   async view(@Req() req: any, @Body() body: any): Promise<void> {
@@ -28,6 +29,29 @@ export class VisitsBeaconController {
       term: b.term,
       row: b.row,
     });
+  }
+}
+
+/** Browser Content-Security-Policy violation reports (the web app sends CSP in Report-Only mode first).
+ *  Public by nature, so: tight throttle, tiny body, only 3 short fields are logged, always 204. */
+@ApiTags('Security reports')
+@Controller('api/analytics')
+export class CspReportController {
+  private readonly logger = new Logger('CSP');
+
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @HttpCode(204)
+  @Post('csp-report')
+  report(@Body() body: any): void {
+    try {
+      const r = body?.['csp-report'] ?? (Array.isArray(body) ? body[0]?.body : body) ?? {};
+      const clip = (v: unknown) => String(v ?? '').replace(/[\r\n]+/g, ' ').slice(0, 200);
+      this.logger.warn(
+        `violation directive=${clip(r['violated-directive'] ?? r.effectiveDirective)} blocked=${clip(r['blocked-uri'] ?? r.blockedURL)} page=${clip(r['document-uri'] ?? r.documentURL)}`,
+      );
+    } catch {
+      // a bad report must never become an error
+    }
   }
 }
 

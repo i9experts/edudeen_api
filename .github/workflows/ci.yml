@@ -13,6 +13,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Security: fail on HIGH+ vulnerabilities in production dependencies only. Known unfixable advisories
+      # (cloudinary, nodemailer) are reported but do not block until a fix exists: remove continue-on-error then.
+      - run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
       - run: npx tsc --noEmit -p tsconfig.json
       - run: npx nest build
       # Unit specs: non-blocking until verified in CI (some specs need mongodb-memory-server binaries / replica set).

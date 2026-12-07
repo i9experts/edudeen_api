@@ -5,6 +5,7 @@ import { Throttle } from '@nestjs/throttler';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { LogoutDto } from './dto/logout.dto';
 import { RegisterDto } from './dto/register.dto';
 import { SocialLoginDto } from './dto/social-login.dto';
 import { AuthUpdateProfileDto } from './dto/update-profile.dto';
@@ -109,11 +110,12 @@ export class AuthController {
     return this.authService.switchToBuyer(req.user.userId, true);
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @Post('logout')
-  async logout(@Req() req: any) {
+  async logout(@Req() req: any, @Body() dto: LogoutDto) {
     const token = req.headers.authorization?.split(' ')[1];
-    return this.authService.logout(token);
+    return this.authService.logout(token, dto?.refreshToken);
   }
 
   @UseGuards(JwtAuthGuard)

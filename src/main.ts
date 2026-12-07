@@ -13,6 +13,7 @@ import { HttpAdapterHost, NestFactory } from '@nestjs/core';
 import { UnhandledExceptionFilter } from './common/unhandled-exception.filter';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
+import { json as expressJson } from 'express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation.config';
@@ -60,6 +61,8 @@ async function bootstrap() {
   }
 
   app.use(cookieParser());
+  // Browsers post CSP violation reports as application/csp-report or application/reports+json (Nest only parses application/json).
+  app.use('/api/analytics/csp-report', expressJson({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '16kb' }));
   // Live updates: after any SUCCESSFUL write, tell every connected screen which topic changed (no data in the message).
   const realtime = app.get(RealtimeService);
   app.use((req: any, res: any, next: any) => {
