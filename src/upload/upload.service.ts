@@ -173,6 +173,59 @@ export class UploadService {
     });
   }
 
+  /** Largest sold file accepted (same cap as the API proxy route). */
+  static readonly PRIVATE_MAX_BYTES = 500 * 1024 * 1024;
+  static readonly DIRECT_FOLDER = 'private/digital-products';
+  /** How many leading bytes are read back to check the file really is what its extension says. */
+  private static readonly SNIFF_BYTES = 4096;
+
+  /**
+   * Direct browser -> storage upload for BIG sold files: the browser PUTs to a short-lived presigned URL, so the file
+   * never passes through the API's memory. Returns null when object storage is not configured (the caller then uses the
+   * normal /private-file route). The extension/size are checked here; the CONTENT is checked after the upload in
+   * completeDirectPrivateUpload (a presigned PUT cannot be inspected before it happens).
+   */
+  initDirectPrivateUpload(fileName: string, fileSize: number): { key: string; uploadUrl: string; publicId: string; expiresInSeconds: number } | null {
+    const r2 = this.r2Config();
+    if (!r2) return null;
+    if (!Number.isInteger(fileSize) || fileSize <= 0) throw new BadRequestException('Invalid file size');
+    if (fileSize > UploadService.PRIVATE_MAX_BYTES) throw new BadRequestException('File is too large (max 500 MB)');
+    assertUploadAllowed({ originalname: fileName, mimetype: '', size: fileSize } as Express.Multer.File, 'private');
+    const safeName = (fileName || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120);
+    const key = `${UploadService.DIRECT_FOLDER}/${randomUUID()}-${safeName}`;
+    const expiresInSeconds = 900;
+    return { key, uploadUrl: presignR2Url(r2, 'PUT', key, expiresInSeconds), publicId: R2_ID_PREFIX + key, expiresInSeconds };
+  }
+
+  /**
+   * After the browser finished its PUT: confirms the object exists, is within the size cap, and that its first bytes
+   * match its extension (no HTML/script behind a safe name). A bad object is DELETED before the error is thrown.
+   */
+  async completeDirectPrivateUpload(key: string, fileName: string): Promise<{ resourceType: string; fileName: string; fileSize: number; mimeType: string }> {
+    const r2 = this.r2Config();
+    if (!r2) throw new BadRequestException('File storage is not configured');
+    const reject = async (message: string): Promise<never> => {
+      await fetch(presignR2Url(r2, 'DELETE', key, 300), { method: 'DELETE' }).catch(() => undefined);
+      throw new BadRequestException(message);
+    };
+    const head = await fetch(presignR2Url(r2, 'HEAD', key, 300), { method: 'HEAD' }).catch(() => null);
+    if (!head || !head.ok) throw new BadRequestException('The uploaded file was not found in storage - please upload again');
+    const size = Number(head.headers.get('content-length') ?? 0);
+    if (!(size > 0)) return reject('The uploaded file is empty');
+    if (size > UploadService.PRIVATE_MAX_BYTES) return reject('File is too large (max 500 MB)');
+
+    const res = await fetch(presignR2Url(r2, 'GET', key, 300), { headers: { Range: `bytes=0-${UploadService.SNIFF_BYTES - 1}` } }).catch(() => null);
+    if (!res || !(res.ok || res.status === 206)) throw new BadRequestException('Could not verify the uploaded file - please upload again');
+    const buffer = Buffer.from(await res.arrayBuffer()).subarray(0, UploadService.SNIFF_BYTES);
+    try {
+      assertFileContent({ originalname: fileName, buffer }, { allowMarkup: fileName?.toLowerCase().endsWith('.svg') });
+    } catch (e: any) {
+      return reject(e?.message || 'This file type is not allowed');
+    }
+    const mimeType = this.getMimeTypeFromExtension(fileName) || 'application/octet-stream';
+    return { resourceType: this.getResourceType(mimeType), fileName, fileSize: size, mimeType };
+  }
+
   /**
    * Deletes one private object from storage (R2 when the id is `r2/...`, else Cloudinary `type: private`).
    * "Already gone" counts as deleted. Throws when storage refuses, so the caller can keep its record.

@@ -23,6 +23,10 @@ import { STORE_IMAGE_PURPOSES, assertStoreImage } from '../common/store-image.ut
 import { posterFromVideoUrl, sniffVideo } from '../products/product-video.util';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { DatabaseService } from '../database/databaseservice';
+import { Throttle } from '@nestjs/throttler';
+import { RedisService } from '../redis/redis.service';
+import { isR2Id, stripStorageId } from './r2.util';
+import { CompletePrivateUploadDto, InitPrivateUploadDto } from './dto/direct-upload.dto';
 
 /** Product video cap (Cloudinary free plan allows up to 100 MB per video). */
 export const PRODUCT_VIDEO_MAX_BYTES = 60 * 1024 * 1024;
@@ -38,6 +42,7 @@ export class UploadController {
     private readonly uploadedAssets: UploadedAssetsService,
     @Optional() private readonly activity?: ActivityLogService,
     @Optional() private readonly db?: DatabaseService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   // ── PUBLIC file (images, videos) — koi bhi logged-in user ──
@@ -104,6 +109,47 @@ export class UploadController {
       message: 'Private file uploaded successfully',
       data: result,
       note: 'Save publicId in your product — URL is not accessible directly',
+    };
+  }
+
+  // ── BIG sold files: direct browser -> storage upload (skips the API's memory). 2 steps: init, then complete. ──
+  // init answers `direct:false` when storage is not R2/B2, when Redis is down, or for any `purpose` (e.g. KYC): the web
+  // then uses the normal POST /private-file above. A sold file is NEVER usable until `complete` has checked it.
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('private-file/init')
+  @UseGuards(RolesGuard)
+  @Roles('seller')
+  async initPrivateUpload(@Req() req: { user: { userId: string } }, @Body() dto: InitPrivateUploadDto) {
+    if (dto.purpose || !this.redis?.isConnected) return { success: true, data: { direct: false } };
+    const init = this.uploadService.initDirectPrivateUpload(dto.fileName, dto.fileSize);
+    if (!init) return { success: true, data: { direct: false } };
+    // Only the seller who asked for this key may complete it (1 hour).
+    await this.redis.set(`upl-init:${init.key}`, req.user.userId, 3600);
+    return { success: true, data: { direct: true, uploadUrl: init.uploadUrl, publicId: init.publicId, expiresInSeconds: init.expiresInSeconds } };
+  }
+
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('private-file/complete')
+  @UseGuards(RolesGuard)
+  @Roles('seller')
+  async completePrivateUpload(@Req() req: { user: { userId: string; role: string } }, @Body() dto: CompletePrivateUploadDto) {
+    if (!isR2Id(dto.publicId)) throw new BadRequestException('Unknown upload');
+    const key = stripStorageId(dto.publicId);
+    if (!key.startsWith(`${UploadService.DIRECT_FOLDER}/`) || !this.redis?.isConnected) throw new BadRequestException('Unknown upload');
+    const owner = await this.redis.get(`upl-init:${key}`);
+    if (!owner || owner !== req.user.userId) throw new BadRequestException('Unknown or expired upload - please upload again');
+
+    const result = await this.uploadService.completeDirectPrivateUpload(key, dto.fileName);
+    await this.redis.del(`upl-init:${key}`);
+    await this.uploadedAssets.record({
+      publicId: dto.publicId, ownerId: req.user.userId, ownerRole: req.user.role, kind: 'digital_product',
+      resourceType: result.resourceType, fileName: result.fileName, fileSize: result.fileSize, mimeType: result.mimeType,
+    });
+    return {
+      success: true,
+      message: 'Private file uploaded successfully',
+      data: { publicId: dto.publicId, ...result },
+      note: 'Save publicId in your product - URL is not accessible directly',
     };
   }
 

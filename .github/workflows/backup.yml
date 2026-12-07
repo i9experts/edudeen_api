@@ -1,0 +1,56 @@
+name: Database backup
+# Daily encrypted mongodump -> a PRIVATE S3-compatible bucket (Cloudflare R2 / Backblaze B2) that is NOT the files bucket.
+# Needs these repository secrets (Settings -> Secrets and variables -> Actions); until they exist the job fails loudly:
+#   MONGO_URI              read access to the live database (a read-only Atlas user is enough)
+#   BACKUP_ENCRYPTION_KEY  long random passphrase (store it ALSO outside GitHub: without it a backup cannot be opened)
+#   BACKUP_S3_ENDPOINT     e.g. https://<account>.r2.cloudflarestorage.com  or  https://s3.<region>.backblazeb2.com
+#   BACKUP_S3_BUCKET       e.g. edudeen-backups
+#   BACKUP_S3_KEY_ID / BACKUP_S3_SECRET   key limited to that bucket
+#   BACKUP_S3_REGION       'auto' for R2, the region (e.g. us-west-004) for B2
+# Retention: set a lifecycle rule on the bucket (e.g. delete after 30 days). Nothing here deletes old backups.
+on:
+  schedule:
+    - cron: '0 21 * * *'   # 02:00 Pakistan time
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Install MongoDB Database Tools
+        run: |
+          wget -q https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.10.0.deb
+          sudo apt-get install -y ./mongodb-database-tools-ubuntu2204-x86_64-100.10.0.deb
+      - name: Check secrets exist
+        env:
+          A: ${{ secrets.MONGO_URI }}
+          B: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          C: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          D: ${{ secrets.BACKUP_S3_BUCKET }}
+          E: ${{ secrets.BACKUP_S3_KEY_ID }}
+          F: ${{ secrets.BACKUP_S3_SECRET }}
+        run: |
+          for v in A B C D E F; do
+            if [ -z "${!v}" ]; then echo "A required backup secret is missing (see the comment at the top of backup.yml)"; exit 1; fi
+          done
+      - name: Dump, encrypt, upload
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET }}
+          AWS_DEFAULT_REGION: ${{ secrets.BACKUP_S3_REGION || 'auto' }}
+          ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+          BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          STAMP=$(date -u +%Y-%m-%dT%H-%M-%SZ)
+          FILE="edudeen-$STAMP.gz"
+          mongodump --uri="$MONGO_URI" --archive="$FILE" --gzip
+          # An empty/tiny dump means something is wrong: fail instead of uploading a useless backup.
+          SIZE=$(stat -c %s "$FILE"); echo "dump size: $SIZE bytes"
+          if [ "$SIZE" -lt 10000 ]; then echo "Dump is suspiciously small"; exit 1; fi
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_ENCRYPTION_KEY" --symmetric --cipher-algo AES256 -o "$FILE.gpg" "$FILE"
+          rm "$FILE"
+          aws s3 cp "$FILE.gpg" "s3://$BUCKET/db/$FILE.gpg" --endpoint-url "$ENDPOINT"
+          echo "Uploaded db/$FILE.gpg"
