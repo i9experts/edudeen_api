@@ -128,7 +128,7 @@ export class ManualPaymentsService {
     // first left unpaid orders with no proof and no way for the buyer to retry.)
     assertProofFile(file);
     const upload = await this.uploadService.uploadPrivateFile(file, PROOF_FOLDER);
-    const { orders, amountUSD, amountPKR, fxRate } = await this.paymentService.manualBankTransferPayment(userId, dto.checkoutId);
+    const { orders, amountUSD, amountPKR, fxRate, originalCurrency } = await this.paymentService.manualBankTransferPayment(userId, dto.checkoutId);
 
     const proof = await this.proofModel.create({
       userId,
@@ -137,6 +137,7 @@ export class ManualPaymentsService {
       storeId: orders[0]?.sellerOrders?.[0]?.storeId ?? null,
       amountUSD,
       amountPKR,
+      orderCurrency: originalCurrency ?? null,
       fxRateUsed: fxRate,
       proofPublicId: upload.publicId,
       proofResourceType: upload.resourceType,

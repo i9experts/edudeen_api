@@ -25,6 +25,8 @@ export class ManualPaymentProof {
   // transfer, computed from `fxRateUsed` at that moment.
   @Prop({ type: Number, required: true }) amountUSD: number;
   @Prop({ type: Number, required: true }) amountPKR: number;
+  /** Currency of `amountUSD` (despite its name it is the checkout total in the checkout's own currency: PKR or USD). null on old proofs. */
+  @Prop({ type: String, default: null }) orderCurrency: string | null;
   @Prop({ type: Number, required: true }) fxRateUsed: number;
 
   // Legacy proofs were uploaded publicly and only have `proofImageUrl`. New

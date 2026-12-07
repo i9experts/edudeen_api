@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { proofOrderCurrency } from '../manual-payments/proof-currency.util';
 import { Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
@@ -90,7 +91,7 @@ export class AdminExportsService {
     const status = oneOf(query.status, ['pending', 'approved', 'rejected']); if (status) filter.status = status;
     const range = dateRange(query); if (range) filter.createdAt = range;
     const proofs: any[] = await this.r.manualPaymentProofModel.find(filter).sort({ createdAt: -1 }).limit(EXPORT_ROW_CAP + 1).lean();
-    const rows = proofs.map((p) => [String(p._id), iso(p.createdAt), p.status, p.amountUSD, p.amountPKR, p.transactionReference ?? '', p.senderName ?? '', p.checkoutId, p.reuploadCount ?? 0, iso(p.reviewedAt), p.rejectionReason ?? '']);
-    return this.finish('payment_proofs', ['Id', 'Submitted', 'Status', 'Amount USD', 'Amount PKR', 'Reference', 'Sender', 'Checkout', 'Re-uploads', 'Reviewed', 'Rejection reason'], rows, query, actor);
+    const rows = proofs.map((p) => [String(p._id), iso(p.createdAt), p.status, p.amountUSD, proofOrderCurrency(p), p.amountPKR, p.transactionReference ?? '', p.senderName ?? '', p.checkoutId, p.reuploadCount ?? 0, iso(p.reviewedAt), p.rejectionReason ?? '']);
+    return this.finish('payment_proofs', ['Id', 'Submitted', 'Status', 'Order total', 'Order currency', 'Amount PKR', 'Reference', 'Sender', 'Checkout', 'Re-uploads', 'Reviewed', 'Rejection reason'], rows, query, actor);
   }
 }
