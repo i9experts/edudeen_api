@@ -199,7 +199,9 @@ describe('dispatch rules', () => {
 });
 
 // ── Service with in-memory mocks ───────────────────────────────────────────────
-function makeService(opts: { orders?: any[]; store?: any; jobs?: any[] } = {}) {
+function makeService(
+  opts: { orders?: any[]; store?: any; jobs?: any[]; heldOrder?: any } = {},
+) {
   const jobs: any[] = opts.jobs ?? [];
   let nextId = 1;
   const lean = (v: any) => ({
@@ -274,6 +276,9 @@ function makeService(opts: { orders?: any[]; store?: any; jobs?: any[] } = {}) {
     lean: async () => (await fou(f, u)).lean(),
   });
   const orderModel: any = {
+    findById: jest.fn(() => ({
+      select: () => ({ lean: async () => opts.heldOrder ?? null }),
+    })),
     find: jest.fn(() => ({
       select: () => ({
         lean: async () => opts.orders ?? [],
@@ -429,6 +434,35 @@ describe('DispatchService', () => {
     ).resolves.toMatchObject({ status: 'preparing' });
     const ready = await svc.markReady(actor, { ...jobs[0] });
     expect(ready.status).toBe('ready');
+  });
+
+  it('a seller cannot mark a held order ready; the Edudeen team can', async () => {
+    const job = {
+      _id: 'j1',
+      status: 'preparing',
+      fulfillmentMode: 'seller',
+      storeId: 's1',
+      orderId: 'o1',
+      history: [],
+    };
+    const held = { adminHold: { onHold: true, sellerNote: 'advance pending' } };
+    const seller = { id: 'sel1', role: 'seller' as const };
+    const a = makeService({ jobs: [{ ...job }], heldOrder: held });
+    await expect(a.svc.markReady(seller, { ...a.jobs[0] })).rejects.toThrow(
+      "on hold by the Edudeen team — don't pack it yet",
+    );
+    expect(a.jobs[0].status).toBe('preparing'); // nothing written
+    const b = makeService({ jobs: [{ ...job }], heldOrder: held });
+    await expect(
+      b.svc.markReady({ id: 'a1', role: 'admin' }, { ...b.jobs[0] }),
+    ).resolves.toMatchObject({ status: 'ready' });
+    const c = makeService({
+      jobs: [{ ...job }],
+      heldOrder: { adminHold: { onHold: false } }, // released hold
+    });
+    await expect(c.svc.markReady(seller, { ...c.jobs[0] })).resolves.toMatchObject(
+      { status: 'ready' },
+    );
   });
 
   it('cannot fulfil needs a reason (and a note for "other")', async () => {

@@ -19,6 +19,7 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { actingStaffId } from '../common/acting-staff.context';
 import { StoreAssignment } from '../managed-stores/schemas/store-assignment.schema';
 import { StaffRole } from '../staff/staff.schemas';
+import { holdBlockReason } from '../orders/order-hold.util';
 import { DispatchJob, DispatchSettingsDoc } from './schemas/dispatch.schemas';
 import { RIDER_ON_THE_ROAD } from './rider.util';
 import {
@@ -501,6 +502,19 @@ export class DispatchService {
   async markReady(actor: DispatchActor, job: any) {
     if (job.status === 'new')
       throw new BadRequestException('Accept the order first.');
+    // An order held by the Edudeen team ("don't pack yet") cannot be marked ready by the seller; only
+    // the Edudeen team (admin) may move it on. Same rule and wording as shipping a held order.
+    if (actor.role !== 'admin' && job.orderId) {
+      const held: any = await this.db.repositories.orderModel
+        .findById(job.orderId)
+        .select('adminHold')
+        .lean();
+      const reason = holdBlockReason(held, 'shipped');
+      if (reason)
+        throw new BadRequestException(
+          reason.replace("don't ship it yet", "don't pack it yet"),
+        );
+    }
     const out = await this.transition(
       job,
       'ready',
