@@ -652,9 +652,15 @@ export class FinanceService {
       throw new BadRequestException(`Minimum payout amount is ${currency} ${minimum.toFixed(2)}`);
     }
 
-    return this.withTransaction((session) =>
-      this.debitAndCreatePayout(session, storeId, sellerId, currency, amount, method, dto.notes ?? null, 'seller_manual'),
-    );
+    // One open payout per wallet at a time (the scheduled job already waits for it too). The check runs INSIDE the
+    // transaction: two parallel requests both write the same balance row, so the second one retries and then sees the first.
+    return this.withTransaction(async (session) => {
+      const open = await this.payoutModel.exists({ storeId, currency, status: { $in: ['pending', 'processing'] } }).session(session);
+      if (open) {
+        throw new BadRequestException('You already have a payout being processed. Request another one after it is done.');
+      }
+      return this.debitAndCreatePayout(session, storeId, sellerId, currency, amount, method, dto.notes ?? null, 'seller_manual');
+    });
   }
 
   /**

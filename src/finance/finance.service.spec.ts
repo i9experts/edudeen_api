@@ -467,6 +467,23 @@ describe('FinanceService', () => {
   });
 
   describe('requestPayout', () => {
+    // The open-payout check reads inside the transaction (`exists(...).session(...)`).
+    const openPayout = (found: any) => { payoutModel.exists = jest.fn().mockReturnValue({ session: jest.fn().mockResolvedValue(found) }); };
+    beforeEach(() => openPayout(null));
+
+    it('refuses a second request while this wallet already has a pending/processing payout', async () => {
+      methodModel.findById.mockResolvedValue({ _id: 'm1', storeId: STORE_ID, status: 'active', currency: 'USD', type: 'bank_transfer', bankName: 'Chase', accountLast4: '1234' });
+      const balance = makeBalance({ availableBalance: 100 });
+      balanceModel.findOne.mockResolvedValue(balance);
+      openPayout({ _id: 'earlier' });
+
+      await expect(service.requestPayout(SELLER_ID, STORE_ID, { amount: 40, payoutMethodId: 'm1' } as any))
+        .rejects.toThrow(/already have a payout being processed/);
+      expect(balance.availableBalance).toBe(100);
+      expect(payoutModel.created ?? []).toHaveLength(0);
+      expect(payoutModel.exists).toHaveBeenCalledWith({ storeId: STORE_ID, currency: 'USD', status: { $in: ['pending', 'processing'] } });
+    });
+
     it('rejects a payout method that is not active yet', async () => {
       methodModel.findById.mockResolvedValue({ _id: 'm1', storeId: STORE_ID, status: 'pending_verification', currency: 'USD' });
 
