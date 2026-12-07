@@ -66,7 +66,7 @@ const c = (key: string, header: string, types: SheetCol['types'], kind: Kind, wi
 
 /** Column order = what the seller sees. Required ones come first. */
 export const CREATE_COLS: SheetCol[] = [
-  c('title', 'Title', 'both', 'text', 38, 'Product name, at least 10 characters, start with a capital letter. Example: Class 5 Maths Worksheets Pack.', ['(Example) Wooden abacus counting frame for kids', '(Example) Class 5 science worksheets pack'], { required: ['physical', 'digital'] }),
+  c('title', 'Title', 'both', 'text', 38, 'Product name, 15+ characters recommended, start with a capital letter. Example: Class 5 Maths Worksheets Pack.', ['(Example) Wooden abacus counting frame for kids', '(Example) Class 5 science worksheets pack'], { required: ['physical', 'digital'] }),
   c('description', 'Description', 'both', 'long', 50, 'At least 20 characters. Do not write phone numbers, WhatsApp or e-mail here (the product is held for review).', ['A sturdy wooden counting frame that helps children learn numbers and simple sums.', 'Twenty printable worksheets covering the class 5 science syllabus with an answer key.'], { required: ['physical', 'digital'] }),
   c('price', 'Price', 'both', 'money', 12, 'Number only, in your store currency. No Rs, no commas. Write 0 only if the product is free (and Free = Yes for downloads).', ['1500', '500'], { required: ['physical', 'digital'] }),
   c('compare', 'Compare-at price', 'both', 'money', 16, 'Optional. The old price shown crossed out. Must be MORE than the price.', ['1800', '']),

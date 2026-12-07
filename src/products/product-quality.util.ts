@@ -10,7 +10,8 @@ import { duplicateWarning } from './listing-duplicate.util';
  * i.e. everything except physical goods) once the listing is going live; OPTIONAL for physical goods (a pencil box
  * or school bag has no grade). Drafts may stay incomplete.
  */
-export const MIN_TITLE_LENGTH = 10;
+/** RECOMMENDED title length (a warning, never a blocker). A short title is accepted. */
+export const MIN_TITLE_LENGTH = 15;
 
 /** Trim, collapse spaces, capitalise the first letter ("class 5 maths workbook" -> "Class 5 maths workbook"). */
 export function normalizeTitle(raw: unknown): string {
@@ -20,10 +21,18 @@ export function normalizeTitle(raw: unknown): string {
 }
 
 export function assertTitleRule(raw: unknown): void {
-  const len = String(raw ?? '').trim().length;
-  if (len < MIN_TITLE_LENGTH) {
-    throw new BadRequestException(`Title must be at least ${MIN_TITLE_LENGTH} characters so buyers know what it is (now ${len}). Example: "Grade 5 Complete Course Book Set - Publisher Name".`);
+  // Only an empty title is refused; a short one is saved with a quality warning (shortTitleWarning).
+  if (String(raw ?? '').trim().length === 0) {
+    throw new BadRequestException('Enter a product title.');
   }
+}
+
+/** Non-blocking: a title under the recommended length. */
+export function shortTitleWarning(title: string): string | null {
+  const len = String(title ?? '').trim().length;
+  return len > 0 && len < MIN_TITLE_LENGTH
+    ? `Short title (${len} characters). For better product quality use at least ${MIN_TITLE_LENGTH} characters, e.g. "${TITLE_SUGGESTION}".`
+    : null;
 }
 
 const GRADE_WORD = /\b(?:class|grade|g)\s*[-:#]?\s*(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\b/i;
@@ -306,7 +315,7 @@ export function searchVisibility(i: SearchInput): { score: number; missing: Sear
 /** All non-blocking warnings for a title + class range (returned to the seller in the create/update response). */
 export function productWarnings(title: string, classFrom?: string | null, classTo?: string | null, extra?: { type?: string | null; imageCount?: number | null; duplicateOf?: string | null }): string[] {
   return [
-    vagueTitleWarning(title),
+    vagueTitleWarning(title) ?? shortTitleWarning(title),
     titleClassConflict(title, classFrom, classTo),
     extra ? titleTypeConflict(title, extra.type) : null,
     extra ? singleImageWarning(extra.imageCount) : null,

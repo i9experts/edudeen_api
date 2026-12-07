@@ -3,7 +3,8 @@ import { generateProductSlug, nextPreviousSlugs, slugifyTitle } from '../common/
 
 describe('title rules', () => {
   it('needs 10+ characters once trimmed', () => {
-    expect(() => assertTitleRule('  Maths  ')).toThrow(/at least 10/);
+    expect(() => assertTitleRule('  Maths  ')).not.toThrow();
+    expect(() => assertTitleRule('   ')).toThrow();
     expect(() => assertTitleRule('Grade 5 Maths Workbook')).not.toThrow();
   });
   it('capitalises the first letter and tidies spaces', () => {
