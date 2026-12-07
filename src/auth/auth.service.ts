@@ -176,9 +176,9 @@ export class AuthService {
     await this.redisService.incrWithTtl(AuthService.adminFailKey(email), AuthService.ADMIN_LOGIN_LOCK_SECONDS);
   }
 
-  /** Buyer/seller sign-in lock per email+role. Looser than admin (10 tries) so a stranger cannot lock a real
-   *  customer out cheaply; unknown emails count too, so the lock reveals nothing. Same 15 minute window. */
-  static readonly USER_LOGIN_MAX_FAILURES = 10;
+  /** Buyer/seller sign-in lock per email+role. 3 wrong tries lock it for 15 minutes (stricter than admin's 5).
+   *  Trade-off: a stranger can lock a real user out by failing 3 times. Unknown emails count too, so the lock reveals nothing. */
+  static readonly USER_LOGIN_MAX_FAILURES = 3;
   private static userFailKey(role: string, email: string) {
     return `login-fail:${role}:${String(email ?? '').trim().toLowerCase()}`;
   }

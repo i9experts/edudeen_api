@@ -84,11 +84,11 @@ describe('AuthService — admin hardening', () => {
       await expect(login('owner@edudeen.com', 'Correct-horse-9', '000000')).rejects.toMatchObject({ status: 429 });
     });
 
-    it('buyer logins have their own, looser lock (10 tries) that does not touch the admin counter', async () => {
+    it('buyer logins have their own lock (3 tries) that does not touch the admin counter', async () => {
       const buyer = (pw: string) => service.login({ email: 'owner@edudeen.com', password: pw, role: 'user' } as any);
-      for (let i = 0; i < 7; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
+      for (let i = 0; i < 2; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
       expect(redis.m.has('admin-login-fail:owner@edudeen.com')).toBe(false);
-      for (let i = 0; i < 3; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
+      for (let i = 0; i < 1; i++) await expect(buyer('wrong')).rejects.toThrow('Invalid email or password');
       await expect(buyer('Correct-horse-9')).rejects.toMatchObject({ status: 429 });
       // the admin account of the same email is not locked by buyer failures
       expect((await login('owner@edudeen.com', 'Correct-horse-9')).success).toBe(true);
@@ -96,7 +96,7 @@ describe('AuthService — admin hardening', () => {
 
     it('a successful buyer login resets the buyer counter', async () => {
       const buyer = (pw: string) => service.login({ email: 'owner@edudeen.com', password: pw, role: 'user' } as any);
-      for (let i = 0; i < 9; i++) await expect(buyer('wrong')).rejects.toThrow();
+      for (let i = 0; i < 2; i++) await expect(buyer('wrong')).rejects.toThrow();
       expect((await buyer('Correct-horse-9')).success).toBe(true);
       expect(redis.m.has('login-fail:user:owner@edudeen.com')).toBe(false);
     });
