@@ -14,6 +14,7 @@ import { UnhandledExceptionFilter } from './common/unhandled-exception.filter';
 import { AppModule } from './app.module';
 import cookieParser from 'cookie-parser';
 import { json as expressJson } from 'express';
+import { createCookieAuthMiddleware } from './auth/cookie-auth.middleware';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation.config';
@@ -176,10 +177,15 @@ async function bootstrap() {
       origin: allowed ? (origin ?? true) : false,
       credentials: true,
       methods: ['GET','HEAD','PUT','PATCH','POST','DELETE','OPTIONS'],
-      allowedHeaders: ['Content-Type','Authorization','X-Requested-With','Accept','Origin','Idempotency-Key','X-Request-Id','X-Inline-Edit','X-Admin-Reauth'],
+      allowedHeaders: ['Content-Type','Authorization','X-Requested-With','Accept','Origin','Idempotency-Key','X-Request-Id','X-Inline-Edit','X-Admin-Reauth','X-Auth-Mode','X-Auth-Remember','X-CSRF-Token'],
       exposedHeaders: ['Content-Length','X-Request-Id'],
     });
   });
+
+  // HttpOnly cookie sessions (web, opt-in via X-Auth-Mode: cookie): copies the access cookie into Authorization so every
+  // middleware/guard below keeps working unchanged, and CSRF-checks (Origin + double-submit token) every cookie-based write.
+  // Must stay ABOVE the staff / act-as / member / maintenance middleware. Registered after enableCors so a 403 carries CORS headers.
+  app.use(createCookieAuthMiddleware((origin, path) => (isAdminPath(path) ? adminOrigins.has(origin) : isAllowedOrigin(origin))));
 
   // Registered AFTER enableCors so the 503 carries CORS headers (otherwise the browser hides the maintenance JSON from the web app).
   // Maintenance mode: block only the area an admin marked as down (see admin-config/maintenance.util.ts).

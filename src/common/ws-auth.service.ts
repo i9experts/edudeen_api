@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Socket } from 'socket.io';
 import { DatabaseService } from 'src/database/databaseservice';
 import { RedisService } from 'src/redis/redis.service';
+import { COOKIE_ACCESS, parseCookieHeader } from '../auth/cookie-auth.util';
 
 interface AccountModel {
   findById(id: string): {
@@ -32,6 +33,18 @@ export class WsAuthService {
     private readonly redis: RedisService,
   ) {}
 
+  /** edudeen.com, any *.edudeen.com (seller stores) and, outside production, localhost. */
+  static ownOrigin(origin: unknown): boolean {
+    if (typeof origin !== 'string' || !origin) return false;
+    try {
+      const host = new URL(origin).hostname;
+      if (host === 'edudeen.com' || host.endsWith('.edudeen.com')) return true;
+      return process.env.NODE_ENV !== 'production' && (host === 'localhost' || host.endsWith('.localhost'));
+    } catch {
+      return false;
+    }
+  }
+
   /** Handshake token: `auth.token` (what the mobile app sends) or an Authorization header. A `?token=` query
    *  value ends up in proxy/load-balancer access logs, so it is refused unless WS_ALLOW_QUERY_TOKEN=true. */
   extractToken(client: Socket): string | null {
@@ -41,6 +54,10 @@ export class WsAuthService {
     const header = client.handshake.headers?.authorization;
     if (typeof header === 'string' && header.startsWith('Bearer '))
       return header.slice(7);
+    // Web in cookie mode: the HttpOnly access cookie, accepted only from our own sites (a socket opened by another
+    // origin must not ride on the visitor's cookies).
+    const fromCookie = parseCookieHeader(client.handshake.headers?.cookie, COOKIE_ACCESS);
+    if (fromCookie && WsAuthService.ownOrigin(client.handshake.headers?.origin)) return fromCookie;
     const fromQuery = client.handshake.query?.token;
     if (typeof fromQuery === 'string' && fromQuery) {
       if (process.env.WS_ALLOW_QUERY_TOKEN === 'true') return fromQuery;

@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { ForgotPasswordBodyDto, ResendOtpDto, ResetPasswordBodyDto, VerifyOtpBodyDto } from './dto/otp-flows.dto';
-import { Body, Controller, Post, Req, Get, Patch } from '@nestjs/common';
+import { Body, Controller, Post, Req, Res, Get, Patch, UnauthorizedException } from '@nestjs/common';
+import { COOKIE_REFRESH, clearSessionCookies } from './cookie-auth.util';
 import { Throttle } from '@nestjs/throttler';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AuthService } from './auth.service';
@@ -52,7 +53,10 @@ export class AuthController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @Post('refresh')
   async refresh(@Req() req: any, @Body() dto: RefreshTokenDto) {
-    return this.authService.refresh(dto.refreshToken, req.ip);
+    // Body token (Bearer clients) first, else the HttpOnly cookie (web in cookie mode).
+    const refreshToken = dto?.refreshToken || req.cookies?.[COOKIE_REFRESH];
+    if (!refreshToken) throw new UnauthorizedException('Refresh token missing');
+    return this.authService.refresh(refreshToken, req.ip);
   }
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -113,9 +117,11 @@ export class AuthController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @UseGuards(JwtAuthGuard)
   @Post('logout')
-  async logout(@Req() req: any, @Body() dto: LogoutDto) {
-    const token = req.headers.authorization?.split(' ')[1];
-    return this.authService.logout(token, dto?.refreshToken);
+  async logout(@Req() req: any, @Res({ passthrough: true }) res: any, @Body() dto: LogoutDto) {
+    const token = req.headers.authorization?.split(' ')[1]; // a cookie session was bridged into this header
+    const out = await this.authService.logout(token, dto?.refreshToken || req.cookies?.[COOKIE_REFRESH]);
+    clearSessionCookies(res); // harmless for Bearer clients (nothing to clear)
+    return out;
   }
 
   @UseGuards(JwtAuthGuard)

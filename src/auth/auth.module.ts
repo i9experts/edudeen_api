@@ -13,6 +13,8 @@ import { OtpModule } from 'src/otp/otp.module';
 import { User, UserSchema } from '../users/schemas/user.schema';
 import { RedisModule } from 'src/redis/redis.module';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { AuthCookieInterceptor } from './auth-cookie.interceptor';
 
 @Module({
   imports: [
@@ -36,7 +38,13 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard';
     MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard],
+  providers: [
+    AuthService,
+    JwtStrategy,
+    JwtAuthGuard,
+    // Global: for requests with `X-Auth-Mode: cookie` it moves session tokens from the JSON body into HttpOnly cookies.
+    { provide: APP_INTERCEPTOR, useClass: AuthCookieInterceptor },
+  ],
   exports: [AuthService, JwtAuthGuard],
 })
 export class AuthModule {}
