@@ -11,7 +11,7 @@ Check the current state any time (read-only, prints no secret): `npm run check:s
 | Secret | Rotate | Impact | How |
 |---|---|---|---|
 | `JWT_SECRET` | yearly, and at once after any suspected leak | **every user, seller and admin is signed out** (tokens, OTP codes in flight, download links) | First run `check:secrets`: it must say "nothing depends on JWT_SECRET". Set the new value on Railway, redeploy API. Tell users to expect one sign-in. |
-| `PAYOUT_ENCRYPTION_KEY`, `SEO_TOKEN_ENCRYPTION_KEY` | **do not change** | stored payout account numbers / authenticator secrets / SEO tokens become unreadable | No automated rotation exists yet (a re-encrypt script is the TODO). Until then: keep them, back them up outside GitHub/Railway (password manager). |
+| `PAYOUT_ENCRYPTION_KEY` (and `SEO_TOKEN_ENCRYPTION_KEY`) | yearly, or on a leak; **never just replace it** | stored payout account numbers and admin authenticator secrets become unreadable if the old key is simply dropped | Safe rotation below (section 1a). Always back the keys up outside GitHub/Railway (password manager). |
 | Stripe secret key + webhook secret | every 6-12 months, or on a leak | card payments fail until both sides match | Stripe Dashboard: roll the key, update Railway, redeploy; roll the webhook secret the same way. |
 | Cloudinary / R2 / B2 keys | every 6-12 months | uploads/downloads fail until updated | Create a NEW key, update Railway, redeploy, check an upload and a download, then delete the old key. |
 | SMTP / Brevo key | yearly | e-mails (OTP, orders) stop | New key, update Railway, redeploy, send a test OTP. |
@@ -20,6 +20,26 @@ Check the current state any time (read-only, prints no secret): `npm run check:s
 | Backup keys (GitHub secrets `BACKUP_*`, `MONGO_URI`) | yearly | nightly backup fails (it fails loudly) | Update the GitHub repository secrets. `BACKUP_ENCRYPTION_KEY` must ALSO be stored outside GitHub or old backups cannot be opened. |
 | Owner admin password | every 6 months | owner signs in again | `npm run admin:reset-password` (dry-run first). |
 | Staff accounts | on leaving / role change | - | Admin -> Collaboration: suspend or remove (their sessions end at once). |
+
+### 1a. Rotating the encryption key without losing data
+
+All of this uses the REAL environment: `railway run <command>` (a local `.env` may hold other keys).
+
+1. `npm run check:secrets` and `npm run reencrypt:secrets` (dry-run). Both must show **0 values that open with no known key**. If some do, find the missing key first (or have those sellers re-enter the value); do not continue.
+2. Generate a new key: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Store it in the password manager.
+3. On Railway: set `PAYOUT_ENCRYPTION_KEY` = the NEW key and `ENCRYPTION_KEYS_PREVIOUS` = the OLD key (the one new data was being written with; if none was set it was `SEO_TOKEN_ENCRYPTION_KEY`, so leave that one in place). Redeploy the API. Nothing breaks: new data uses the new key, old data is still readable.
+4. `npm run reencrypt:secrets` (dry-run) then `npm run reencrypt:secrets:apply`. A rollback file with the OLD ciphertexts is written; keep it until step 5 is done.
+5. Run the dry-run again: it must say **0 on an old key**. Only then remove the old key from `ENCRYPTION_KEYS_PREVIOUS` and redeploy. Delete the rollback file.
+* `SEO_TOKEN_ENCRYPTION_KEY` also protects SEO integration tokens (not covered by the script; none existed on 7 Dec). Do not change that variable while any SEO integration is connected.
+* Seller KYC values use the same key list but are not covered by the script (none existed on 7 Dec).
+
+## 1b. Error tracking (Sentry, optional)
+
+* API: set `SENTRY_DSN` on Railway. Only unexpected 500s are sent; request bodies, cookies, headers, query strings, users and
+  HTTP/console breadcrumbs are removed (`src/common/sentry-scrub.ts`).
+* Web: set `VITE_SENTRY_DSN` in Vercel. The SDK is a separate chunk loaded after the page; URLs lose query strings, hashes and
+  one-time link tokens, and fetch/console/input breadcrumbs are dropped (`src/utils/sentryScrub.ts`).
+* Use a Sentry project region/plan you trust: reports still contain stack traces and error messages.
 
 Calendar: put the dates above in a shared calendar. A secret that was ever pasted in a chat, ticket or screenshot counts as leaked: rotate it.
 

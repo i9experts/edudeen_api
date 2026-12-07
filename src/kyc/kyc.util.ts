@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { encryptSeoCredential, decryptSeoCredential } from 'src/common/seo-token-encryption.util';
+import { encryptionKeyCandidates } from 'src/common/encryption-keys';
 
 export const KYC_STATUSES = ['not_started', 'pending', 'approved', 'rejected'] as const;
 export type KycStatus = (typeof KYC_STATUSES)[number];
@@ -98,8 +99,7 @@ export function namesRoughlyMatch(a?: string | null, b?: string | null): boolean
 }
 
 // Same key chain as payout account numbers (FinanceService): a dedicated key if set, else JWT_SECRET.
-const keyCandidates = () => [process.env.PAYOUT_ENCRYPTION_KEY, process.env.SEO_TOKEN_ENCRYPTION_KEY, process.env.JWT_SECRET]
-  .filter((k, i, a): k is string => !!k && a.indexOf(k) === i);
+const keyCandidates = () => encryptionKeyCandidates();
 
 export function encryptKycValue(plain: string): string {
   const [key] = keyCandidates();

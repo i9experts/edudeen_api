@@ -23,6 +23,7 @@ import { KYC_PAYOUT_BLOCK_MESSAGE } from 'src/kyc/kyc.util';
 
 import { clampInt, csvCell, csvLine, parseDateParam } from 'src/common/query-safety.util';
 import { encryptSeoCredential, decryptSeoCredential } from 'src/common/seo-token-encryption.util';
+import { encryptionKeyCandidates } from 'src/common/encryption-keys';
 import {
   GIFT_CARD_REF_TYPE, creditableOnCard, feeItemsWithGiftCard, giftCardCreditKey, giftCardFee, giftCardReversalKey,
   giftCardShareOfPackage, packagePayoutBasis, reversalPortion,
@@ -30,7 +31,7 @@ import {
 import { SCHEDULED_FREQUENCIES, nextPayoutDate, resolveNextPayout, earliestRelease, buildStatementLines, statementCsv, lineStatusText, type LedgerTx } from './seller-earnings.util';
 
 /** Keys the account-number encryption may use, most preferred first. Always has JWT_SECRET to fall back on, so saving a payout method never fails just because a dedicated key was not configured; decryption tries every candidate so adding a dedicated key later does not strand existing data. */
-const accountKeyCandidates = () => [process.env.PAYOUT_ENCRYPTION_KEY, process.env.SEO_TOKEN_ENCRYPTION_KEY, process.env.JWT_SECRET].filter((k, i, a): k is string => !!k && a.indexOf(k) === i);
+const accountKeyCandidates = () => encryptionKeyCandidates();
 const encryptAccountNumber = (plain: string) => {
   const [key] = accountKeyCandidates();
   if (!key) throw new BadRequestException('Server encryption key is not configured — contact support.');

@@ -46,6 +46,13 @@ export class UnhandledExceptionFilter
       `[${errorId}] ${req.method} ${path}: ${err?.name ?? 'Error'}: ${err?.message ?? String(exception)}`,
       err?.stack,
     );
+    // Optional error tracking (only when SENTRY_DSN is set; see initSentry in main.ts, which strips request data).
+    try {
+      (globalThis as { __edudeenSentry?: { captureException?: (e: unknown, c?: unknown) => void } }).__edudeenSentry
+        ?.captureException?.(exception, { tags: { errorId, route: `${req.method} ${path}` } });
+    } catch {
+      // error tracking must never affect the response
+    }
     if (res.headersSent) return;
     res.status(500).json({
       statusCode: 500,

@@ -16,21 +16,32 @@ import cookieParser from 'cookie-parser';
 import { json as expressJson } from 'express';
 import { createCookieAuthMiddleware } from './auth/cookie-auth.middleware';
 import { SecurityMonitorService } from './security-monitor/security-monitor.service';
+import { keepBreadcrumb, scrubSentryEvent } from './common/sentry-scrub';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { GLOBAL_VALIDATION_OPTIONS } from './common/validation.config';
 import { requestAuditMiddleware } from './common/request-audit.context';
 
-// Optional Sentry: only when SENTRY_DSN is set AND @sentry/node is installed (npm i @sentry/node). Never blocks boot.
+// Optional Sentry: only when SENTRY_DSN is set. Never blocks boot. Privacy first: no request bodies, cookies, auth headers,
+// query strings or user data are ever sent (they can hold tokens, passwords, order and payment details).
+// Unexpected 500s are reported by UnhandledExceptionFilter through `globalThis.__edudeenSentry`.
 async function initSentry() {
   const dsn = process.env.SENTRY_DSN;
   if (!dsn) return;
   try {
-    const pkg = '@sentry/node';
-    const Sentry: any = await import(pkg);
-    Sentry.init({ dsn, environment: process.env.NODE_ENV, tracesSampleRate: 0 });
-  } catch {
-    console.warn('SENTRY_DSN is set but @sentry/node is not installed; error reporting disabled');
+    const Sentry: any = await import('@sentry/node');
+    Sentry.init({
+      dsn,
+      environment: process.env.NODE_ENV,
+      tracesSampleRate: 0,
+      sendDefaultPii: false,
+      maxBreadcrumbs: 20,
+      beforeSend: scrubSentryEvent,
+      beforeBreadcrumb: keepBreadcrumb,
+    });
+    (globalThis as any).__edudeenSentry = Sentry;
+  } catch (e: any) {
+    console.warn(`SENTRY_DSN is set but Sentry could not start (${e?.message ?? 'unknown'}); error reporting disabled`);
   }
 }
 
