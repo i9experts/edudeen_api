@@ -14,37 +14,63 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - Exit code 0 means today's post is already live: stop and report that.
    - Exit code 1 means continue.
    - If it fails with an authentication or permission error, stop. Report the exact error and that nothing was posted. The Page token may have expired.
-3. **Choose today's post type.**
-   - Product posts are the default. Use them on about six days out of seven, chosen at random and mixed through the week.
-   - **Friday:** a Jumu'ah quote post (`quote` layout, gold theme).
-   - Seasonal moments can replace a product post, but they should still feature matching products where possible.
-   - Seasonal moments: Ramadan and Eid, back to school, exam season, winter and summer holidays.
+3. **Choose today's format** from the owner-approved weekly mix (8 Dec 2026). Use the weekday in Asia/Karachi:
+
+   | Day | Format | Layout file |
+   |---|---|---|
+   | Mon, Wed, Sat | Product Highlight | `layouts/highlight.js` |
+   | Tue, Thu | Spotlight | `layouts/spotlight.js` |
+   | Fri | Jumu'ah quote | `quote` layout, gold theme |
+   | Sun, odd ISO week | This or That | `layouts/versus.js` |
+   | Sun, even ISO week | Top Shelf | `layouts/shelf.js` |
+
+   - Get the ISO week number with `date +%V`.
+   - A seasonal moment (Ramadan, Eid, back to school, exams, holidays) changes the theme of the hook and the products picked, never the format.
 4. **Pick the products.**
-   - Run `node publish.js recent 30 > out/recent.json`, then `node picks.js --exclude out/recent.json > out/pick.json`.
-   - `picks.js` reads the live catalogue (api.edudeen.com). It mostly returns the **latest listings**, and **top products** ranked by real sales, then wishlists and views. It rotates across collections (Quran & Tajweed, Islamic Studies, Arabic, Textbooks, Early Learning and others) and skips products already posted.
-   - It returns one of three modes:
-     - `single`: one featured product.
-     - `collection`: 3–4 new products from one collection, from different sellers where possible.
-     - `top`: top picks.
-   - If the pick repeats yesterday's collection, run it again with `--seed <another number>`.
-   - Use only products that look right: a real cover photo, a sensible title, nothing placeholder-like.
-5. **Design.** Write `out/<date>.json` (spec fields are documented at the top of `render.js`).
-   - `single`: the **`highlight` layout** (owner-approved design, 4 Dec 2026; see `layouts/highlight.js`). Fill it in like this:
-     - `eyebrow`: "Product Highlight", or "New Arrival" when listed in the last 7 days, or "Top Pick" if it has sales.
-     - `title`: the product name, tidied (fix casing and spacing; drop sizes or codes that make it long, e.g. "(Large)"). Keep it under about 45 characters.
-     - `description`: one sentence (at most 90 characters) on why it's worth having. Base it on the product's real details; never invent contents.
-     - `bullets`: 3–4 short facts (at most 30 characters each) taken from the product data: language or translation, format, level or age, category, and "Cash on delivery".
-     - `price`: "Rs 1,700" from the API (PKR). `seller`: the store name. `image`: the product photo. `cta`: "Shop now".
-     - Keep the default bottom band (Cash on Delivery · Trusted Sellers · Delivered to You).
-   - `collection` / `top`: `collection` layout, paper theme.
-     - Eyebrow: "New this week" or "Top picks".
-     - Title: e.g. "Islamic Studies picks" or "New Hadith books".
-     - Items: image, short name, price for each product.
+   - First run `node publish.js recent 30 > out/recent.json`. Then run the picker for today's format:
+     - Highlight and Spotlight: `node picks.js --exclude out/recent.json --mode single > out/pick.json`
+     - This or That: `node picks.js --exclude out/recent.json --mode collection --count 2 > out/pick.json`. The two products must come from the same collection.
+     - Top Shelf: `node picks.js --exclude out/recent.json --mode collection --count 5 > out/pick.json`. Use 3–5 products.
+   - `picks.js` reads the live catalogue (api.edudeen.com). It favours the **latest listings**, ranks **top products** by real sales (then wishlists and views), rotates across collections and skips products already posted.
+   - If the pick repeats yesterday's collection, or a product photo looks wrong, run it again with `--seed <another number>`.
+   - Use only products with a real cover photo and a sensible title, nothing placeholder-like.
+5. **Design.** Write `out/<date>.json`. The fields for each format are listed at the top of each layout file.
+   - **Every format:**
+     - Tidy product names (fix casing and spacing; drop sizes and codes). Keep them short.
+     - Prices come from the API, written as "Rs 1,700".
+     - Never invent what a book contains.
+   - **Highlight** (`"layout":"highlight"`):
+     - `eyebrow`: "New Arrival" (listed in the last 7 days), "Top Pick" (it has sales), or "Product Highlight".
+     - `title`: under about 45 characters.
+     - `description`: at most 90 characters.
+     - `bullets`: 3–4 facts from the product data, at most 30 characters each. Include "Cash on delivery".
+     - Also fill in `price`, `seller` and `image`, and set `cta` to "Shop now".
+   - **Spotlight** (`"layout":"spotlight"`):
+     - `hook`: a short, warm question that a parent, student or teacher would stop for. At most 50 characters, e.g. "Tonight's bedtime story: a Prophet's adventure?"
+     - `hookAccent`: the last few words of the hook, shown in gold.
+     - `kicker`: "New Arrival" or "Top Pick".
+     - Also fill in `title`, `price`, `seller` and `image`.
+   - **This or That** (`"layout":"versus"`):
+     - `eyebrow`: "This or That".
+     - `question`: e.g. "Which Seerah book would you gift your child?"
+     - `prompt`: "Comment".
+     - `items`: two entries, each with `image`, `name` and `price`.
+   - **Top Shelf** (`"layout":"shelf"`):
+     - `eyebrow`: "New this week".
+     - `title`: under 30 characters, on one line, e.g. "5 New Islamic Books for Kids".
+     - `subtitle`: one line.
+     - `items`: 3–5 entries, each with `image`, `name` and `price`.
    - Render it with `node render.js out/<date>.json out/<date>.png`.
-   - If the script reports `overflow: true` or exits 3, shorten the names or the title and render again.
-   - Open the PNG and check it: covers load, no clipped text, and the text reads well.
+   - If the script reports `overflow: true` or exits 3, shorten the text and render again.
+   - **Always open the PNG and check it** before publishing: covers load, no text overlaps or is clipped, and it looks polished.
 6. **Write the caption** to `out/<date>.txt`:
-   - English first: a hook line, 2–4 short lines, then a call to action.
+   - English first.
+     - Open with a hook: a question or a bold line.
+     - Follow with 2–4 short lines.
+     - End with an engagement ask that suits the format:
+       - This or That: "Comment A or B 👇"
+       - Top Shelf: "Save this for your next order 🔖" or "Which number would you pick?"
+       - Highlight and Spotlight: "Tag a parent who needs this" or "Order now", with the link.
    - Then a blank line and a short Urdu version (1–2 lines, natural Urdu, not word-for-word).
    - For product posts: say who each book or product is for and why it's worth having (from its title, author or publisher, and category; never invent contents). Name the seller and the price.
    - Then the link(s): the product page URL(s) from `pick.json` (`https://www.edudeen.com/product/<slug>`), with `?utm_source=facebook_instagram&utm_medium=social&utm_campaign=daily_post` added. For a collection, list each product with its link. The caption must contain `edudeen.com`. 
@@ -54,7 +80,7 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - If publishing fails, run `node publish.js posted-today` before trying again: never create a duplicate post.
 8. **Report** the Facebook post link, the headline and anything that went wrong.
 
-## Series rotation (for non-product days, or when no products are suitable)
+## Fallback topics (only when no suitable products are available today)
 
 | Day | Series | Layout |
 |---|---|---|
