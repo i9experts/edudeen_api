@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { blockedStoreIdsFor } from '../common/blocked-sellers.util';
 import { MAX_CATEGORY_DEPTH, getAncestorChain, getDescendantIds } from 'src/categories/category-tree.util';
 import { assertKindAllowed, effectiveCategoryRules, productKind } from 'src/categories/category-settings.util';
 import { isBadgeLive, couponScope, lineMatchesCoupon } from 'src/marketing/coupon-rules.util';
@@ -630,14 +631,18 @@ export class ProductsService {
    *  relying on product-creation-time gating alone. Intersects with any
    *  `storeId.$in` the query already has (e.g. a campaign's participating
    *  stores) instead of overwriting it. */
-  private async restrictToActiveStores(query: any): Promise<void> {
+  private async restrictToActiveStores(query: any, viewerId?: string | null): Promise<void> {
     // Every public listing needs this list; it changes only when a store is approved, suspended or deleted, so each
     // API instance keeps it for 30 s instead of paying a database round trip per request. Copied: the query owns it.
-    const activeIds: string[] = [...(await this.activeStoreIds.get('active', async () => (
+    let activeIds: string[] = [...(await this.activeStoreIds.get('active', async () => (
       await this.databaseService.repositories.storeModel
         .find({ status: 'active', isDelete: false }, { _id: 1 })
         .lean()
     ).map((s: any) => s._id.toString())))];
+
+    // A signed-in buyer never sees stores of sellers they blocked (per-viewer, so it is applied after the shared list).
+    const blockedStores = await blockedStoreIdsFor(this.databaseService, viewerId);
+    if (blockedStores.size) activeIds = activeIds.filter((id) => !blockedStores.has(id));
 
     if (query.storeId?.$in) {
       const existing = new Set(query.storeId.$in as string[]);
@@ -785,7 +790,7 @@ export class ProductsService {
       }
     }
 
-    await this.restrictToActiveStores(query);
+    await this.restrictToActiveStores(query, customerId);
 
     // Rating lives directly on `Product`, so it's a plain query clause —
     // unlike price (see below), it never needs the variants aggregation.
@@ -969,7 +974,7 @@ export class ProductsService {
       $and: [buildAllWordsFilter(term)],
     };
 
-    await this.restrictToActiveStores(query);
+    await this.restrictToActiveStores(query, customerId);
 
     const skip = (page - 1) * limit;
     const ranked = await this.rankByRelevance(query, term);
@@ -1030,7 +1035,7 @@ export class ProductsService {
       const filter: any = { status: 'active', isDelete: false, isTest: { $ne: true }, _id: { $ne: pid }, ...RAIL_HIDDEN_EXCLUDE };
       filter.categoryId = product.categoryId;
       if (product.educationLevel) { filter.educationLevel = product.educationLevel; basis = 'same_level'; }
-      await this.restrictToActiveStores(filter);
+      await this.restrictToActiveStores(filter, customerId);
       // Fetch a few extra so low-quality ones can drop to the end while the rail stays full.
       const extra = await productModel.find(filter).sort({ purchaseCount: -1, averageRating: -1 }).limit(max * 2).lean();
       picked = demoteLowQuality(await this.attachVariantsAndPricing(extra, customerId) as any[]).slice(0, max);
@@ -1297,7 +1302,7 @@ export class ProductsService {
       status: 'active',
       isDelete: false, isTest: { $ne: true },
     };
-    await this.restrictToActiveStores(query);
+    await this.restrictToActiveStores(query, customerId);
 
     const products = await productModel.find(query).lean();
 

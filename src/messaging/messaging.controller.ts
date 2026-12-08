@@ -217,6 +217,11 @@ export class MessagingController {
     return this.messagingService.blockUser(req.user.userId, req.user.role, dto);
   }
 
+  @Get('blocks')
+  listBlocks(@Req() req: any) {
+    return this.messagingService.listBlocks(req.user.userId);
+  }
+
   @Delete('block/:targetId')
   unblockUser(@Req() req: any, @Param('targetId') targetId: string) {
     return this.messagingService.unblockUser(req.user.userId, targetId);

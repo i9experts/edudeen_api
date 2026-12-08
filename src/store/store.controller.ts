@@ -115,9 +115,10 @@ export class StoreController {
 
   // Static segments ('public', 'public/top') must be declared before the
   // 'public/:slug' param route below, or they'd be swallowed by it.
+  @UseGuards(OptionalJwtAuthGuard)
   @Get('public')
-  async listPublicStores(@Query() query: any) {
-    return this.storeService.listPublicStores(query);
+  async listPublicStores(@Req() req: any, @Query() query: any) {
+    return this.storeService.listPublicStores(query, req.user?.userId ?? null);
   }
 
   @Get('public/top')

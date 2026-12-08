@@ -14,6 +14,7 @@ import { SendMessageDto } from './dto/send-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { BlockDto } from './dto/block.dto';
 import { ReportDto } from './dto/report.dto';
+import { notifyAdminsOfReport } from '../common/report-alert.util';
 import { MessagingGateway } from './messaging.gateway';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
@@ -676,8 +677,10 @@ export class MessagingService {
   async blockUser(blockerId: string, blockerRole: string, dto: BlockDto) {
     if (blockerId === dto.targetId) throw new BadRequestException('Cannot block yourself');
     const { userModel, sellerModel } = this.db.repositories;
-    const targetExists = (await userModel.exists({ _id: dto.targetId })) || (await sellerModel.exists({ _id: dto.targetId }));
-    if (!targetExists) throw new NotFoundException('User not found');
+    // Works by account id alone — no shared conversation required (App Store 1.2: block anyone from a listing / store page).
+    const isSeller = !!(await sellerModel.exists({ _id: dto.targetId }));
+    if (!isSeller && !(await userModel.exists({ _id: dto.targetId }))) throw new NotFoundException('User not found');
+    const targetRole = dto.targetRole ?? (isSeller ? 'seller' : 'user');
 
     const existing = await this.blkModel.findOne({ blockerId, targetId: dto.targetId });
     if (existing) throw new ConflictException('User is already blocked');
@@ -686,7 +689,7 @@ export class MessagingService {
       blockerId,
       blockerRole,
       targetId: dto.targetId,
-      targetRole: dto.targetRole,
+      targetRole,
       reason: dto.reason || null,
     });
 
@@ -695,6 +698,23 @@ export class MessagingService {
     await this.convModel.updateMany({ buyerId: blockerId, sellerId: dto.targetId }, { $set: { blockedByBuyer: true } });
     await this.convModel.updateMany({ sellerId: blockerId, buyerId: dto.targetId }, { $set: { blockedBySeller: true } });
     return block;
+  }
+
+  /** The people the current user has blocked, newest first — for the app's "Blocked users" screen. */
+  async listBlocks(blockerId: string) {
+    const rows: any[] = await this.blkModel.find({ blockerId }).sort({ createdAt: -1 }).limit(500).lean();
+    const ids = rows.map((r) => String(r.targetId));
+    const { userModel, sellerModel } = this.db.repositories;
+    const [users, sellers] = ids.length ? await Promise.all([
+      userModel.find({ _id: { $in: ids } }).select('name profileImage').lean(),
+      sellerModel.find({ _id: { $in: ids } }).select('name profileImage').lean(),
+    ]) : [[], []];
+    const people = new Map<string, any>();
+    for (const p of [...(users as any[]), ...(sellers as any[])]) people.set(String(p._id), p);
+    return rows.map((r) => {
+      const p = people.get(String(r.targetId));
+      return { targetId: String(r.targetId), targetRole: r.targetRole, name: p?.name ?? 'Deleted user', avatar: p?.profileImage ?? null, createdAt: r.createdAt };
+    });
   }
 
   async unblockUser(blockerId: string, targetId: string) {
@@ -733,6 +753,7 @@ export class MessagingService {
       reason: dto.reason,
       details: dto.details || null,
     });
+    notifyAdminsOfReport({ id: String((report as any)._id), targetType: dto.targetType, targetId: dto.targetId, reason: dto.reason, details: dto.details || null, reporterId, reporterRole });
     return report;
   }
 

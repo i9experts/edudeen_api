@@ -6,9 +6,11 @@ export class BlockDto {
   @IsMongoId()
   targetId: string;
 
-  @ApiProperty({ enum: ['user', 'seller'] })
+  /** Optional: when omitted the server works it out from the id (seller account → 'seller', otherwise 'user'). */
+  @ApiProperty({ enum: ['user', 'seller'], required: false })
+  @IsOptional()
   @IsEnum(['user', 'seller'])
-  targetRole: string;
+  targetRole?: string;
 
   @ApiProperty({ required: false, example: 'Spam messages' })
   @IsOptional()

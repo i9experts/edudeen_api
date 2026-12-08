@@ -66,6 +66,7 @@ import { AdminAnnouncementsModule } from './admin-announcements/admin-announceme
 import { AdminMarketplaceModule } from './admin-marketplace/admin-marketplace.module';
 import { AdminOrdersModule } from './admin-orders/admin-orders.module';
 import { AdminModerationModule } from './admin-moderation/admin-moderation.module';
+import { ReportsModule } from './reports/reports.module';
 import { AdminUsersModule } from './admin-users/admin-users.module';
 import { AdminExportsModule } from './admin-exports/admin-exports.module';
 import { AdminPendingModule } from './admin-pending/admin-pending.module';
@@ -179,6 +180,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     AdminMarketplaceModule,
     AdminOrdersModule,
     AdminModerationModule,
+    ReportsModule,
     AdminUsersModule,
     AdminExportsModule,
     AdminPendingModule,
