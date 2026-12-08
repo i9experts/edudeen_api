@@ -214,3 +214,8 @@ Follow-ups (not built):
 - Corrective ledger action for COD sales already credited (needs the exposure report first).
 - Admin-config field for the free-order cap (today an env var); an exact (not best-effort) daily cap.
 - Open decisions in `QA_REPORT.md` §4 (signed Cloudinary URLs, admin feature flags, CastError filter, helmet/Swagger).
+
+## Report alerts
+| Variable | What | Status |
+|---|---|---|
+| `ADMIN_REPORTS_EMAIL` | Comma-separated moderator addresses mailed when a listing, seller, review or message report is created. Empty = no email. | New (optional). |
