@@ -62,7 +62,7 @@ export class LeopardsCourier implements CourierAdapter {
 }
 
 /** PostEx merchant API (create-order v3). Env: POSTEX_API_TOKEN, POSTEX_PICKUP_ADDRESS_CODE, POSTEX_WEBHOOK_SECRET.
- * TODO(owner): PostEx labels need an authenticated download (token header), so labelUrl is null; print from the PostEx portal or add a proxy. */
+ * Airway bills need the token, so labelUrl is null and Edudeen serves the PDF (src/couriers/postex). PostEx has no webhooks: statuses are read hourly. */
 export class PostExCourier implements CourierAdapter {
   readonly id = 'postex' as const;
   readonly label = 'PostEx';
@@ -88,7 +88,10 @@ export class PostExCourier implements CourierAdapter {
       orderRefNumber: i.orderRef,
       orderType: 'Normal',
       transactionNotes: i.remarks ?? '',
-      pickupAddressCode: trim(this.env.POSTEX_PICKUP_ADDRESS_CODE) || undefined,
+      pickupAddressCode:
+        trim(i.pickupAddressCode ?? '') ||
+        trim(this.env.POSTEX_PICKUP_ADDRESS_CODE) ||
+        undefined,
     };
     try {
       const res = await this.http('https://api.postex.pk/services/integration/api/order/v3/create-order', {

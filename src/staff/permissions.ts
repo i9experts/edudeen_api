@@ -190,6 +190,10 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/activity-log(\/|$)/i, read: 'activity.view', write: 'activity.view' },
   { re: /^\/api\/admin\/platform-config(\/|$)/i, read: 'config.view', write: 'config.manage' },
   { re: /^\/api\/admin\/delivery-offer(\/|$)/i, read: 'config.view', write: 'config.manage' },
+  // PostEx: account setup is config; COD payouts are accounting; parcels, printing and retry/return are dispatch work.
+  { re: /^\/api\/admin\/postex\/(settings|cities)(\/|$)/i, read: 'config.view', write: 'config.manage' },
+  { re: /^\/api\/admin\/postex\/payouts(\/|$)/i, read: 'accounting.view', write: 'accounting.prepare' },
+  { re: /^\/api\/admin\/postex(\/|$)/i, read: 'dispatch.view', write: 'dispatch.manage' },
 ];
 
 /** Everything a signed-in person may always do (own session, uploads, notifications, own profile). */

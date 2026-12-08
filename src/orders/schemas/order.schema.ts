@@ -236,6 +236,52 @@ export class CourierShipment {
 
   @Prop({ type: Date, default: null })
   bookedAt: Date | null;
+
+  // Cash the courier collects at the door (PKR), as booked.
+  @Prop({ type: Number, default: 0 })
+  codAmount: number;
+
+  // Courier's own latest status text (PostEx: transactionStatus) and when it was last read.
+  @Prop({ type: String, default: null })
+  lastStatus: string | null;
+
+  @Prop({ type: Date, default: null })
+  lastCheckedAt: Date | null;
+
+  // Delivery attempt made (PostEx "Attempted"): waiting for a retry / return instruction.
+  @Prop({ type: Object, default: null })
+  attempt: {
+    reason: string | null;
+    at: Date;
+    advice: 'retry' | 'return' | null;
+    adviceAt: Date | null;
+    adviceBy: string | null;
+    remarks: string | null;
+  } | null;
+
+  // Booking cancelled at the courier (order cancelled in Edudeen).
+  @Prop({ type: Date, default: null })
+  cancelledAt: Date | null;
+
+  // Why the courier refused to cancel (parcel already picked up); the cancel is not retried.
+  @Prop({ type: String, default: null })
+  cancelError: string | null;
+
+  // Included in a PostEx load sheet (handed to the PostEx rider at the warehouse).
+  @Prop({ type: Date, default: null })
+  loadSheetAt: Date | null;
+
+  // COD cash paid out by the courier (PostEx payment-status).
+  @Prop({ type: Object, default: null })
+  payout: {
+    settled: boolean;
+    settlementDate: string | null;
+    cprNumber1: string | null;
+    cprNumber2: string | null;
+    upfrontPaymentDate: string | null;
+    reservePaymentDate: string | null;
+    checkedAt: Date;
+  } | null;
 }
 
 export const CourierShipmentSchema = SchemaFactory.createForClass(CourierShipment);
