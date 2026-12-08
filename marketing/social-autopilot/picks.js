@@ -2,7 +2,7 @@
 // Picks today's products to feature, from the live Edudeen catalogue (api.edudeen.com).
 // Mostly the latest listings, plus top products by real sales (then wishlists and views), rotating across collections.
 //
-// Usage: node picks.js [--exclude recent.json] [--mode single|collection|top] [--seed N]
+// Usage: node picks.js [--exclude recent.json] [--mode single|collection|top] [--count 2-6] [--seed N]
 //   --exclude  output of `node publish.js recent 30` (product links already posted are skipped)
 // Prints JSON: { mode, collection, headline_hint, products: [{ name, nameUr, author, publisher, store, url, image, price, currency, category, subcategory, listed, sold }] }
 require('./net');
@@ -16,6 +16,7 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => (
 let seed = Number(args.seed) || Date.now() % 100000;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+const COUNT = Math.min(6, Math.max(2, Number(args.count) || 4)); // products for collection/top posts
 
 async function get(path) {
   const res = await fetch(`${API}/${path}`);
@@ -95,15 +96,15 @@ const BOOKISH = ['Quran & Tajweed', 'Islamic Studies', 'Arabic Language', 'Islam
     chosen = [pick(fresh)];
     hint = `New on Edudeen: ${chosen[0].name}`;
   } else if (mode === 'top') {
-    chosen = top.slice(0, 4);
+    chosen = top.slice(0, COUNT);
     hint = 'Top picks on Edudeen this week';
   } else {
     const list = byCat[collection];
     // Prefer one product per store for variety, newest first.
     const seen = new Set();
     chosen = [];
-    for (const i of list) { if (chosen.length < 4 && !seen.has(i.store)) { chosen.push(i); seen.add(i.store); } }
-    for (const i of list) { if (chosen.length < 4 && !chosen.includes(i)) chosen.push(i); }
+    for (const i of list) { if (chosen.length < COUNT && !seen.has(i.store)) { chosen.push(i); seen.add(i.store); } }
+    for (const i of list) { if (chosen.length < COUNT && !chosen.includes(i)) chosen.push(i); }
     hint = `New in ${collection}`;
   }
   console.log(JSON.stringify({ mode, collection, headline_hint: hint, seed, products: chosen.map(({ score, id, ...rest }) => rest) }, null, 2));

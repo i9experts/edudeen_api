@@ -3,7 +3,7 @@
 // Usage: node render.js <spec.json> <out.png>
 //
 // Spec fields (all text is plain; no HTML):
-//   layout:   "highlight" (preferred product post, see layouts/highlight.js) | "hero" | "list" | "quote" | "product" | "collection"
+//   layout:   "highlight" | "spotlight" | "versus" | "shelf" (see layouts/*.js for their fields) | "hero" | "list" | "quote" | "product" | "collection"
 //   theme:    "navy" | "paper" | "gold"            (default navy)
 //   eyebrow:  small label above the title, e.g. "Shelf 9 of 154"
 //   title:    the main line (keep under ~60 characters)
@@ -123,7 +123,8 @@ ${body}
 <div class="foot"><img src="${img(t.logo)}" alt="Edudeen"><p class="cta">${esc(spec.cta || 'edudeen.com')}</p></div>
 </div></body></html>`;
 
-if (layout === 'highlight') html = require('./layouts/highlight')(spec, { esc, img, iconSvg });
+const CUSTOM = { highlight: './layouts/highlight', spotlight: './layouts/spotlight', versus: './layouts/versus', shelf: './layouts/shelf' };
+if (CUSTOM[layout]) html = require(CUSTOM[layout])(spec, { esc, img, iconSvg });
 
 (async () => {
   const proxy = process.env.HTTPS_PROXY || process.env.https_proxy;
@@ -135,7 +136,10 @@ if (layout === 'highlight') html = require('./layouts/highlight')(spec, { esc, i
   const overflow = await page.evaluate(() => {
     const left = document.querySelector('.left');
     if (left) return left.getBoundingClientRect().bottom > 1030;
-    const foot = document.querySelector('.foot').getBoundingClientRect().top;
+    const foot0 = document.querySelector('.foot');
+    if (!foot0 || !document.querySelector('.page > *:not(.foot):not(.deco):not(.deco2)')) return false;
+    if (document.querySelector('.rows, .side, .ribbon')) return false; // custom layouts are fixed-position; checked by eye
+    const foot = foot0.getBoundingClientRect().top;
     return [...document.querySelectorAll('.page > *:not(.foot):not(.deco):not(.deco2)')].some((el) => el.getBoundingClientRect().bottom > foot - 16);
   });
   await page.screenshot({ path: outFile, type: 'png' });
