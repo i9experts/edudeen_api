@@ -82,6 +82,7 @@ export class ProductVariantsService {
     if (!store) throw new NotFoundException('Store not found');
 
     assertPriceRules({ price: dto.price, compareAtPrice: dto.compareAtPrice, currency: store.baseCurrency });
+    if (Number(dto.price) <= 0) throw new BadRequestException('A physical product needs a price above 0. Free items are digital downloads.');
     assertStockRule(dto.stock, !!dto.unlimitedStock);
     const weight = cleanShippingWeight(dto.shippingWeight, true);
     const options = dto.options ?? [];
@@ -139,6 +140,9 @@ export class ProductVariantsService {
         compareAtPrice: dto.compareAtPrice !== undefined ? dto.compareAtPrice : (variant as any).compareAtPrice,
         currency: (ruleStore as any)?.baseCurrency,
       });
+      if (dto.price !== undefined && Number(dto.price) <= 0 && Number((variant as any).price) > 0) {
+        throw new BadRequestException('A physical product needs a price above 0. Free items are digital downloads.');
+      }
     }
 
     if (this.premium && (dto.price !== undefined || dto.compareAtPrice !== undefined)) {

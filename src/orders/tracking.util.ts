@@ -14,7 +14,8 @@ export interface CleanTracking {
   note: string | null;
 }
 
-const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+// Plain text only: HTML tags are removed so they can never reach an e-mail or a page as markup.
+const str = (v: unknown) => (typeof v === 'string' ? v.replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim() : '');
 
 /**
  * Validates the `tracking` object sent with status "shipped".

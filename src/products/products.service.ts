@@ -42,7 +42,7 @@ import { withWorkKey, assertBookVersionComplete, bookTypeOf, isSameEdition, VERS
 import { assertSellerStatus, parseScheduledAt, assertStringArray, assertText, cleanDigitalSettings, resolveSellerPublishStatus, sellerSkipsListingReview, cleanLearningMeta, cleanParcelMeta, cleanLicenseTiers, cleanDeliveryFormat } from './product-input.util';
 import { allocateSkus, cleanSku } from './sku.util';
 import { generateProductSlug, nextPreviousSlugs } from 'src/common/slug.util';
-import { assertClassRangeRule, assertTitleRule, normalizeTitle, productWarnings, listingReviewReasons, applyNeedsReview, NEEDS_REVIEW_FLAG } from './product-quality.util';
+import { assertClassRangeRule, assertTitleRule, stripHtmlTags, normalizeTitle, productWarnings, listingReviewReasons, applyNeedsReview, NEEDS_REVIEW_FLAG } from './product-quality.util';
 import { titleKey, titlesSimilar, samePrice } from './listing-duplicate.util';
 import { CONTACT_FLAG, scanImagesForContactInfo, scanListingText } from './contact-info.util';
 import { RedisService } from 'src/redis/redis.service';
@@ -1727,6 +1727,8 @@ export class ProductsService {
       }
       assertPriceRules({ price: v.price, compareAtPrice: v.compareAtPrice, currency: store.baseCurrency, priceLabel: 'Variant price' });
       assertValidPrice(v.price, 'Variant price');
+      // Physical goods ship to a buyer, so they always cost something. Free items are digital downloads.
+      if (Number(v.price) <= 0) throw new BadRequestException('A physical product needs a price above 0. Free items are digital downloads.');
       assertStockRule(v.stock, !!v.unlimitedStock);
       v.shippingWeight = cleanShippingWeight(v.shippingWeight, true);
       if (v.compareAtPrice !== undefined) assertValidPrice(v.compareAtPrice, 'compareAtPrice', { nullable: true });
@@ -1791,7 +1793,7 @@ export class ProductsService {
       ...this.qualityFields(quality.scan, quality.review),
       campaignIds,
       ...premiumFieldsFromBody(body),
-      description: description ?? null,
+      description: stripHtmlTags(description) ?? null,
       productType: 'physical',
       type: 'physical',
       categoryId,
@@ -1962,7 +1964,7 @@ export class ProductsService {
       ...this.qualityFields(quality.scan, quality.review),
       campaignIds,
       ...premiumFieldsFromBody(body),
-      description: description ?? null,
+      description: stripHtmlTags(description) ?? null,
       productType: finalProductType,
       type: 'digital',
       categoryId,
@@ -2248,7 +2250,7 @@ export class ProductsService {
       }
     }
     if (description !== undefined && description !== null) assertDescriptionRule(description);
-    if (description !== undefined) productUpdate.description = description === null ? null : assertText(description, 'description', 20000);
+    if (description !== undefined) productUpdate.description = description === null ? null : stripHtmlTags(assertText(description, 'description', 20000));
     let effectiveCategoryId = product.categoryId;
     if (body.categoryId !== undefined && body.categoryId !== null && body.categoryId !== '' && body.categoryId !== product.categoryId) {
       effectiveCategoryId = await this.resolveRootCategoryId(product.categoryId, body.categoryId);

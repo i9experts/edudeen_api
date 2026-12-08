@@ -5,14 +5,14 @@ import { holdBlockReason, sellerHoldView } from './order-hold.util';
 
 function build(orderOver: any = {}) {
   const order: any = {
-    _id: 'order-1',
+    _id: 'aaaaaaaaaaaaaaaaaaaaaaa1',
     orderNumber: 'ORD-1',
     userId: 'buyer-1',
     isPaid: true,
     paymentType: 'stripe',
     sellerOrders: [
       {
-        storeId: 'store-1',
+        storeId: 'bbbbbbbbbbbbbbbbbbbbbbb1',
         sellerId: 'seller-1',
         status: 'processing',
         fulfillmentType: 'physical',
@@ -26,7 +26,7 @@ function build(orderOver: any = {}) {
     findByIdAndUpdate: jest.fn().mockResolvedValue(order),
   };
   const storeModel: any = {
-    findOne: jest.fn().mockResolvedValue({ _id: 'store-1' }),
+    findOne: jest.fn().mockResolvedValue({ _id: 'bbbbbbbbbbbbbbbbbbbbbbb1' }),
   };
   const svc = new OrdersService(
     { repositories: { orderModel, storeModel } } as any,
@@ -43,8 +43,8 @@ function build(orderOver: any = {}) {
   return { svc, orderModel };
 }
 const ship = {
-  orderId: 'order-1',
-  storeId: 'store-1',
+  orderId: 'aaaaaaaaaaaaaaaaaaaaaaa1',
+  storeId: 'bbbbbbbbbbbbbbbbbbbbbbb1',
   status: 'shipped',
   tracking: { carrier: 'TCS', trackingNumber: '1' },
 };
@@ -76,7 +76,7 @@ describe('admin hold', () => {
       adminHold: { onHold: true },
       sellerOrders: [
         {
-          storeId: 'store-1',
+          storeId: 'bbbbbbbbbbbbbbbbbbbbbbb1',
           sellerId: 'seller-1',
           status: 'pending',
           fulfillmentType: 'physical',

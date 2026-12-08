@@ -297,6 +297,8 @@ export class ProductBulkService {
       const v = vs[0];
       const old = Number(v.price);
       const store = storeById.get(String(p.storeId));
+      // A typed price is never silently rounded: PKR prices are whole rupees (same rule as the Add/Edit form).
+      if (mode === 'set' && store?.baseCurrency === 'PKR' && !Number.isInteger(value)) { fail('Prices in PKR must be whole rupees (no decimals).', old); continue; }
       const to = computeNewPrice(old, mode, value, store?.baseCurrency);
       if (to === old) { items.push({ id, name: p.name, from: old, to, ok: true, unchanged: true }); continue; }
       if (to <= 0 && old !== 0) { fail(to < 0 ? "Price can't be negative." : 'Would make the product free. To give it away, set it to free in the Edit page.', old); continue; }

@@ -4,14 +4,14 @@ import { OrdersService } from './orders.service';
 
 function build(sellerOrder: any, orderOver: any = {}) {
   const order: any = {
-    _id: 'order-1',
+    _id: 'aaaaaaaaaaaaaaaaaaaaaaa1',
     orderNumber: 'ORD-1',
     userId: 'buyer-1',
     isPaid: false,
     paymentType: 'cash_on_delivery',
     sellerOrders: [
       {
-        storeId: 'store-1',
+        storeId: 'bbbbbbbbbbbbbbbbbbbbbbb1',
         sellerId: 'seller-1',
         status: 'pending',
         fulfillmentType: 'physical',
@@ -29,7 +29,7 @@ function build(sellerOrder: any, orderOver: any = {}) {
   const storeModel: any = {
     findOne: jest.fn((f: any) =>
       Promise.resolve(
-        f.sellerId && f.sellerId !== 'seller-1' ? null : { _id: 'store-1' },
+        f.sellerId && f.sellerId !== 'seller-1' ? null : { _id: 'bbbbbbbbbbbbbbbbbbbbbbb1' },
       ),
     ),
   };
@@ -52,8 +52,8 @@ function build(sellerOrder: any, orderOver: any = {}) {
 }
 
 const body = (over: any = {}) => ({
-  orderId: 'order-1',
-  storeId: 'store-1',
+  orderId: 'aaaaaaaaaaaaaaaaaaaaaaa1',
+  storeId: 'bbbbbbbbbbbbbbbbbbbbbbb1',
   status: 'shipped',
   tracking: { carrier: 'TCS', trackingNumber: '1' },
   ...over,
@@ -139,21 +139,21 @@ describe('markPaid on COD', () => {
     // Cash can only be marked collected once the parcel is shipped/delivered.
     const own = build({ fulfillmentMode: 'seller', status: 'shipped' });
     await expect(
-      own.svc.markPaid('order-1', { userId: 'seller-1', role: 'seller' }),
+      own.svc.markPaid('aaaaaaaaaaaaaaaaaaaaaaa1', { userId: 'seller-1', role: 'seller' }),
     ).resolves.toBeDefined();
 
     const platform = build({ fulfillmentMode: 'platform', status: 'shipped' });
     await expect(
-      platform.svc.markPaid('order-1', { userId: 'seller-1', role: 'seller' }),
+      platform.svc.markPaid('aaaaaaaaaaaaaaaaaaaaaaa1', { userId: 'seller-1', role: 'seller' }),
     ).rejects.toThrow(/confirmed by the Edudeen team/);
     expect(platform.orderModel.findOneAndUpdate).not.toHaveBeenCalled();
     expect(platform.finance.recordSaleDurable).not.toHaveBeenCalled();
 
     await expect(
-      platform.svc.markPaid('order-1', { userId: 'admin-1', role: 'admin' }),
+      platform.svc.markPaid('aaaaaaaaaaaaaaaaaaaaaaa1', { userId: 'admin-1', role: 'admin' }),
     ).resolves.toBeDefined();
     const args = platform.finance.recordSaleDurable.mock.calls[0][0];
-    expect([args.storeId, args.sellerId, args.orderId]).toEqual(['store-1', 'seller-1', 'order-1']);
+    expect([args.storeId, args.sellerId, args.orderId]).toEqual(['bbbbbbbbbbbbbbbbbbbbbbb1', 'seller-1', 'aaaaaaaaaaaaaaaaaaaaaaa1']);
     expect([args.paymentMethodType, args.fulfillmentMode]).toEqual(['cash_on_delivery', 'platform']); // payment type + the sub-order's snapshotted mode
   });
 });

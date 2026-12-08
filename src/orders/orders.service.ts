@@ -903,6 +903,10 @@ export class OrdersService {
     if (!orderId) throw new BadRequestException('orderId is required');
     if (!storeId) throw new BadRequestException('storeId is required');
     if (!status) throw new BadRequestException('status is required');
+    // A malformed id would otherwise reach Mongoose as a CastError (500).
+    if (!/^[0-9a-fA-F]{24}$/.test(String(orderId)) || !/^[0-9a-fA-F]{24}$/.test(String(storeId))) {
+      throw new BadRequestException('orderId and storeId must be valid ids');
+    }
 
     const validStatuses = ['processing', 'shipped', 'delivered', 'completed'];
     if (!validStatuses.includes(status)) {
