@@ -17,6 +17,7 @@ import { UploadService } from '../upload/upload.service';
 import { RedisService } from '../redis/redis.service';
 import { sniffKind } from '../common/file-signature.util';
 import { configuredHostedProviderIds, getHostedProvider } from '../payment/providers/hosted-providers.registry';
+import { CARD_UNAVAILABLE_MESSAGE, isStripeCheckoutEnabled } from '../payment/stripe-checkout.flag';
 import type { VerifiedCallback } from '../payment/providers/payment-provider.types';
 import { codDueFor } from '../dispatch/rider.util';
 import { TrustAdvance, TrustCase } from './trust.schemas';
@@ -86,7 +87,8 @@ export class TrustAdvanceService {
 
   async methods(currency = 'PKR'): Promise<AdvanceMethods> {
     const bank = !!(await this.adminConfig?.getPlatformTransferDetails().catch(() => null));
-    return { card: !!this.gateway?.stripeClient, hosted: configuredHostedProviderIds(currency) as string[], bank };
+    // Card (Stripe Checkout) is offered only while STRIPE_CHECKOUT_ENABLED=true; JazzCash/Easypaisa follow their own config flags.
+    return { card: isStripeCheckoutEnabled() && !!this.gateway?.stripeClient, hosted: configuredHostedProviderIds(currency) as string[], bank };
   }
   async anyMethod(currency = 'PKR'): Promise<boolean> {
     const m = await this.methods(currency);
@@ -244,6 +246,8 @@ export class TrustAdvanceService {
   }
 
   async payByCard(userId: string, orderId: string) {
+    // Same switch as the checkout card option. (confirmCard and the webhook stay open so an already-started session still settles.)
+    if (!isStripeCheckoutEnabled()) throw new BadRequestException(CARD_UNAVAILABLE_MESSAGE);
     const adv = await this.ownAdvance(userId, orderId);
     this.assertPayable(adv);
     const stripe: any = this.gateway?.stripeClient;

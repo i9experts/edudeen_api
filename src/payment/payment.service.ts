@@ -24,6 +24,7 @@ import { CommissionRulesService } from 'src/commission-rules/commission-rules.se
 import Stripe from 'stripe';
 import { orderPlacedEmail } from 'src/notifications/templates/notification-email.template';
 import { getHostedProvider } from './providers/hosted-providers.registry';
+import { CARD_UNAVAILABLE_MESSAGE, isStripeCheckoutEnabled } from './stripe-checkout.flag';
 import { evaluateCod, withCodFee } from './cod-rules.util';
 import { TrustService } from '../trust/trust.service';
 import { DeliveryOfferService } from '../delivery-offer/delivery-offer.service';
@@ -269,6 +270,8 @@ export class PaymentService {
   }
 
   async initiatePayment(userId: string, body: any) {
+    // Buyer card checkout is switched off unless STRIPE_CHECKOUT_ENABLED=true (other Stripe features are unaffected).
+    if (!isStripeCheckoutEnabled()) throw new BadRequestException(CARD_UNAVAILABLE_MESSAGE);
     const stripe = this.assertStripeConfigured();
 
     // For a mixed (digital + physical) cart the buyer can choose either
