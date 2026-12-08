@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { notifyAdminsOfReport } from '../common/report-alert.util';
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional,
   UnprocessableEntityException, HttpException, HttpStatus,
@@ -170,6 +171,7 @@ export class RatingSellerService {
         reason: REPORT_REASONS[cleaned.code], details: cleaned.text, riskLevel: 'medium',
       });
       await this.r.ratingModel.updateOne({ _id: reviewId }, { $set: { 'sellerReport.reportId': String(report._id) } });
+      notifyAdminsOfReport({ id: String(report._id), targetType: 'review', targetId: reviewId, reason: REPORT_REASONS[cleaned.code], details: cleaned.text, reporterId: sellerId, reporterRole: 'seller' });
       this.activity?.log({
         storeId: String(review.storeId), category: 'moderation', action: 'review_reported',
         description: `Review reported: ${REPORT_REASONS[cleaned.code]}`, actorId: sellerId, actorRole: 'seller',
@@ -209,6 +211,7 @@ export class RatingSellerService {
       if (err?.code === 11000) throw new ConflictException('You already reported this review');
       throw err;
     }
+    notifyAdminsOfReport({ id: String(report._id), targetType: 'review', targetId: String(reviewId), reason: REPORT_REASONS[cleaned.code], details: cleaned.text, reporterId: String(userId), reporterRole: 'user' });
     this.activity?.log({
       storeId: String(review.storeId ?? 'platform'), category: 'moderation', action: 'review_reported_by_buyer',
       description: `Review reported by a buyer: ${REPORT_REASONS[cleaned.code]}`, actorId: String(userId), actorRole: 'user',

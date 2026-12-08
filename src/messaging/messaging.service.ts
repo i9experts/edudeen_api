@@ -14,6 +14,7 @@ import { SendMessageDto } from './dto/send-message.dto';
 import { EditMessageDto } from './dto/edit-message.dto';
 import { BlockDto } from './dto/block.dto';
 import { ReportDto } from './dto/report.dto';
+import { notifyAdminsOfReport } from '../common/report-alert.util';
 import { MessagingGateway } from './messaging.gateway';
 import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
@@ -733,6 +734,7 @@ export class MessagingService {
       reason: dto.reason,
       details: dto.details || null,
     });
+    notifyAdminsOfReport({ id: String((report as any)._id), targetType: dto.targetType, targetId: dto.targetId, reason: dto.reason, details: dto.details || null, reporterId, reporterRole });
     return report;
   }
 
