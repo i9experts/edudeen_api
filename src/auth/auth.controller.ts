@@ -6,6 +6,7 @@ import { Throttle } from '@nestjs/throttler';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
+import { cleanDeviceId } from './devices.util';
 import { LogoutDto } from './dto/logout.dto';
 import { RegisterDto } from './dto/register.dto';
 import { SocialLoginDto } from './dto/social-login.dto';
@@ -39,14 +40,14 @@ export class AuthController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('login')
   async login(@Req() req: any, @Body() loginDto: LoginDto) {
-    return this.authService.login(loginDto, req.ip, req.headers['user-agent']);
+    return this.authService.login(loginDto, req.ip, req.headers['user-agent'], cleanDeviceId(req.headers['x-device-id']));
   }
 
   // ✅ Social login (Google / Facebook / Apple) — resolves to buyer or seller per dto.role (default 'user')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('social-login')
-  async socialLogin(@Body() socialLoginDto: SocialLoginDto) {
-    return this.authService.socialLogin(socialLoginDto);
+  async socialLogin(@Req() req: any, @Body() socialLoginDto: SocialLoginDto) {
+    return this.authService.socialLogin(socialLoginDto, req.ip, req.headers['user-agent'], cleanDeviceId(req.headers['x-device-id']));
   }
 
   // Exchanges a refresh token (typ: 'refresh') for a fresh access/refresh pair.
@@ -56,7 +57,7 @@ export class AuthController {
     // Body token (Bearer clients) first, else the HttpOnly cookie (web in cookie mode).
     const refreshToken = dto?.refreshToken || req.cookies?.[COOKIE_REFRESH];
     if (!refreshToken) throw new UnauthorizedException('Refresh token missing');
-    return this.authService.refresh(refreshToken, req.ip);
+    return this.authService.refresh(refreshToken, req.ip, req.headers['user-agent'], cleanDeviceId(req.headers['x-device-id']));
   }
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
@@ -69,8 +70,12 @@ export class AuthController {
   // limit here, that's brute-forceable well within the OTP's expiry window.
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('verifyOtp')
-  async verifyOtp(@Body() body: VerifyOtpBodyDto) {
-    return this.authService.verifyOtp(body.email, body.role, body.otp);
+  async verifyOtp(@Req() req: any, @Body() body: VerifyOtpBodyDto) {
+    return this.authService.verifyOtp(body.email, body.role, body.otp, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+      deviceId: cleanDeviceId(req.headers['x-device-id']),
+    });
   }
 
   @Throttle({ default: { limit: 5, ttl: 60_000 } })

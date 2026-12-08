@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsNumber, Min, IsOptional } from 'class-validator';
+import { IsString, IsNotEmpty, IsNumber, Min, IsOptional, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class RequestPayoutDto {
@@ -19,4 +19,10 @@ export class RequestPayoutDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  /** The seller's password, asked again before money moves (never stored). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  password?: string;
 }

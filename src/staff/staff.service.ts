@@ -6,8 +6,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomInt } from 'crypto';
 import { Admin, AdminDocument } from '../admin/admin.schema';
-import { encryptSeoCredential, decryptSeoCredential } from '../common/seo-token-encryption.util';
-import { encryptionKeyCandidates } from '../common/encryption-keys';
+import { seal, openSecret } from '../common/secret-seal';
 import {
   StaffRole, StaffRoleDocument, StaffInvite, StaffInviteDocument, StaffTask, StaffTaskDocument, StaffAudit, StaffAuditDocument,
   TASK_STATUSES, TASK_PRIORITIES, TASK_LINK_TYPES,
@@ -19,12 +18,7 @@ import { EmailService } from '../otp/services/email.service';
 
 const INVITE_TTL_MS = 48 * 3600_000;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const keys = () => encryptionKeyCandidates();
-export const seal = (plain: string) => encryptSeoCredential(plain, keys()[0]);
-export const openSecret = (enc: string): string => {
-  for (const k of keys()) { try { return decryptSeoCredential(enc, k); } catch { /* next key */ } }
-  throw new Error('undecryptable');
-};
+export { seal, openSecret };
 
 /** Pure: why this admin account may not sign in right now (null = fine). The wrong-code lock applies to owners too;
  *  suspension / invite / expiry only concern staff. */

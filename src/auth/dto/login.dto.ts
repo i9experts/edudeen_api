@@ -21,4 +21,10 @@ export class LoginDto {
   @IsString()
   @MaxLength(16)
   totp?: string;
+
+  /** Buyer/seller on a new device: the 6-digit code e-mailed to the account (only when device codes are switched on). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(12)
+  deviceCode?: string;
 }

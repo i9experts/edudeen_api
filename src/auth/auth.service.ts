@@ -26,6 +26,9 @@ import * as appleSignin from 'apple-signin-auth';
 import { RedisService } from '../redis/redis.service';
 import { ActivityLogService } from 'src/activity-log/activity-log.service';
 import { phoneChangeInvalidatesVerification } from 'src/phone-verification/phone-otp.util';
+import { DevicesService, SessionMeta } from './devices.service';
+import { deviceLabel } from './devices.util';
+import { Seller2faService } from './seller-2fa.service';
 
 @Injectable()
 export class AuthService {
@@ -39,6 +42,8 @@ export class AuthService {
 
     private readonly jwtService: JwtService,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly devices?: DevicesService,
+    @Optional() private readonly seller2fa?: Seller2faService,
   ) {}
 
   /** Deletes the Redis session key for this access token so `JwtAuthGuard` rejects it immediately, instead of waiting out its TTL. */
@@ -50,6 +55,8 @@ export class AuthService {
         const p: any = this.jwtService.verify(refreshToken);
         if (p?.typ === 'refresh' && p?.jti) {
           await this.redisService.del(`${p.role === 'admin' ? 'admin-rt' : 'rt'}:${p.jti}`);
+          // Drop it from the "signed-in devices" list too (best effort).
+          await this.devices?.revoke(p.role, String(p.sub), p.jti).catch(() => false);
         }
       } catch {
         // expired / malformed refresh token: nothing to revoke
@@ -200,7 +207,16 @@ export class AuthService {
    *  tokens (and from order download tokens, which share JWT_SECRET) so
    *  JwtStrategy can refuse anything that is not an access token.
    *  Admin refresh tokens carry a `jti` that is kept in Redis and burnt on use (rotation). */
-  async issueSession(account: any) {
+  async issueSession(account: any, meta?: SessionMeta): Promise<{ accessToken: string; refreshToken: string }> {
+    const { accessToken, refreshToken } = await this.issueSessionTracked(account, meta);
+    return { accessToken, refreshToken };
+  }
+
+  /** Same as issueSession, plus whether this sign-in came from a device the account never used before. */
+  async issueSessionTracked(
+    account: any,
+    meta?: SessionMeta,
+  ): Promise<{ accessToken: string; refreshToken: string; isNewDevice: boolean; deviceLabel: string }> {
     const isAdmin = account.role === 'admin';
     const accessTtl = isAdmin ? AuthService.ADMIN_ACCESS_TTL_SECONDS : AuthService.ACCESS_TTL_SECONDS;
     const base = {
@@ -226,7 +242,81 @@ export class AuthService {
       { expiresIn: AuthService.REFRESH_TTL_SECONDS },
     );
     await this.redisService.set(`${isAdmin ? 'admin-rt' : 'rt'}:${jti}`, account._id.toString(), AuthService.REFRESH_TTL_SECONDS);
-    return { accessToken, refreshToken };
+    // Buyer/seller sessions are listed under Account -> Security (device, place, last active). Admin sessions are not.
+    if (!isAdmin && this.devices) {
+      const rec = await this.devices.recordSession(account.role, String(account._id), jti, accessToken, meta ?? {});
+      return { accessToken, refreshToken, isNewDevice: rec.isNewDevice, deviceLabel: rec.label };
+    }
+    return { accessToken, refreshToken, isNewDevice: false, deviceLabel: '' };
+  }
+
+  /** Device codes are OFF unless env DEVICE_CODE_ENABLED=true (turn on only once mail delivery works on live). */
+  static deviceCodesEnabled() {
+    return String(process.env.DEVICE_CODE_ENABLED ?? '').toLowerCase() === 'true';
+  }
+
+  private static deviceCodeError(message: string, code: 'DEVICE_CODE_REQUIRED' | 'DEVICE_CODE_INVALID', extra: Record<string, unknown> = {}) {
+    return new UnauthorizedException({ statusCode: 401, message, error: 'Unauthorized', code, ...extra });
+  }
+
+  /** Returns true when the device was just proven with a code. Throws 401 {code} when a code is needed or wrong, and
+   *  503 when a needed code cannot be e-mailed (fail closed). Does nothing when device codes are off, Redis is down,
+   *  the device is known, or the account has no remembered device yet. */
+  private async gateNewDevice(account: any, role: string, deviceCode: string | undefined, meta: SessionMeta): Promise<boolean> {
+    if (!AuthService.deviceCodesEnabled() || !this.devices || !this.redisService.isConnected) return false;
+    const id = String(account._id);
+    const state = await this.devices.knownState(role, id, meta);
+    if (!state.hasAny || state.known) return false;
+
+    if (!deviceCode || !String(deviceCode).trim()) {
+      const sent = await this.devices.sendDeviceCode({
+        role,
+        accountId: id,
+        to: account.email,
+        name: account.name,
+        label: deviceLabel(meta.userAgent),
+      });
+      if (!sent) {
+        throw new ServiceUnavailableException("We couldn't e-mail your sign-in code right now. Please try again in a few minutes.");
+      }
+      throw AuthService.deviceCodeError('Enter the code we e-mailed you to sign in from this new device.', 'DEVICE_CODE_REQUIRED');
+    }
+
+    const result = await this.devices.checkDeviceCode(role, id, deviceCode);
+    if (result === 'ok') return true;
+    if (result === 'locked') {
+      throw AuthService.deviceCodeError('Too many wrong codes. Sign in again to get a new code.', 'DEVICE_CODE_INVALID', { locked: true });
+    }
+    if (result === 'missing') {
+      throw AuthService.deviceCodeError('That code has expired. Sign in again to get a new one.', 'DEVICE_CODE_INVALID', { expired: true });
+    }
+    throw AuthService.deviceCodeError('That code is not correct.', 'DEVICE_CODE_INVALID');
+  }
+
+  /** Sends the "new sign-in" alert (best effort, never throws) and writes the seller's security log entry. */
+  private async alertNewDevice(account: any, label: string, ip?: string, userAgent?: string) {
+    try {
+      if (account.role === 'seller') {
+        this.logSellerSecurityEvent(
+          String(account._id),
+          'security',
+          'new_device_login',
+          `Sign-in from a new device (${label}) at ${ip ?? 'unknown IP'}`,
+          ip,
+          userAgent,
+          true,
+        );
+      }
+      await this.devices?.sendNewDeviceEmail({
+        to: account.email,
+        role: account.role,
+        name: account.name,
+        label,
+        ip,
+      });
+    } catch {
+      // an alert must never break sign-in
+    }
   }
 
   static readonly MANAGE_SESSION_TTL_SECONDS = 60 * 60;
@@ -278,7 +368,7 @@ export class AuthService {
    *  not a refresh token, and any token issued before a suspend/reset
    *  (tokenVersion mismatch). Admin refresh tokens are single-use: the old one is burnt, and presenting one that
    *  was already used (or revoked) ends every session of that admin (tokenVersion bump). */
-  async refresh(refreshToken: string, ip?: string) {
+  async refresh(refreshToken: string, ip?: string, userAgent?: string, deviceId?: string) {
     let payload: any;
     try {
       payload = this.jwtService.verify(refreshToken);
@@ -323,7 +413,8 @@ export class AuthService {
       // The old one stays 60 s (a parallel tab may still hold it), then disappears: rotation without a race.
       await this.redisService.set(`rt:${payload.jti}`, account._id.toString(), 60);
     }
-    const tokens = await this.issueSession(account);
+    // prevJti: the refreshed session keeps its device and start time in the signed-in devices list.
+    const tokens = await this.issueSession(account, { ip, userAgent, deviceId, prevJti: payload.jti });
     return { success: true, message: 'Token refreshed', data: { token: tokens } };
   }
 
@@ -441,6 +532,12 @@ export class AuthService {
       if (seller && (seller.isDelete || seller.status === 'deleted' || seller.status === 'suspended')) {
         throw new UnauthorizedException('A seller account for this email is not available');
       }
+      // This path signs into the seller with the BUYER session, so it must not skip the seller's authenticator.
+      if (seller && (await this.seller2fa?.isEnabled(String(seller._id)))) {
+        throw new UnauthorizedException(
+          'This seller account is protected with an authenticator app. Sign in from the seller login with your password and code.',
+        );
+      }
       if (!seller) {
         seller = new sellerModel({ email: buyer.email, role: 'seller' });
         Object.assign(seller, {
@@ -511,7 +608,7 @@ export class AuthService {
     }
   }
 
-  async login(loginDto: LoginDto, ip?: string, userAgent?: string) {
+  async login(loginDto: LoginDto, ip?: string, userAgent?: string, deviceId?: string) {
     try {
       const { email, password, role } = loginDto;
 
@@ -608,6 +705,13 @@ export class AuthService {
           throw e;
         }
       }
+      // Buyer/seller on a device the account has never used: an e-mailed code is needed first (when switched on).
+      let deviceVerified = false;
+      // A seller who turned on the authenticator app must give its code (that already proves the person, so no e-mail code).
+      let twoFactorDone = false;
+      if (role === 'seller') twoFactorDone = !!(await this.seller2fa?.gateLogin(String(existingUser._id), loginDto.totp));
+      if (!isAdminLogin && !twoFactorDone) deviceVerified = await this.gateNewDevice(existingUser, role, loginDto.deviceCode, { ip, userAgent, deviceId });
+
       if (isAdminLogin) await this.redisService.del(AuthService.adminFailKey(email));
       else await this.redisService.del(AuthService.userFailKey(role, email));
 
@@ -626,7 +730,12 @@ export class AuthService {
       // tokenVersion is embedded so a suspend/deactivate action elsewhere
       // (which bumps the DB value) invalidates this token on its very next
       // request — see JwtAuthGuard's comparison against the current DB value.
-      const { accessToken: token, refreshToken } = await this.issueSession(existingUser);
+      const { accessToken: token, refreshToken, isNewDevice, deviceLabel } = await this.issueSessionTracked(
+        existingUser,
+        { ip, userAgent, deviceId },
+      );
+      // Not awaited: never slows or blocks sign-in. No alert when the person just proved the device with an e-mailed code.
+      if (isNewDevice && !deviceVerified) this.alertNewDevice(existingUser, deviceLabel, ip, userAgent);
 
       return {
         message: 'Login successful',
@@ -744,7 +853,7 @@ export class AuthService {
   }
 
   /** Social login resolves against the buyer (User) or seller (Seller) collection based on dto.role (default 'user') — same role-picks-the-model pattern as login()/signup(). */
-  async socialLogin(dto: SocialLoginDto) {
+  async socialLogin(dto: SocialLoginDto, ip?: string, userAgent?: string, deviceId?: string) {
     try {
       const { authProvider, socialId, userName, name, image, fcmToken, token, role } = dto;
 
@@ -831,7 +940,18 @@ export class AuthService {
         );
       }
 
-      const { accessToken, refreshToken } = await this.issueSession(account);
+      // A seller with an authenticator app on signs in with password + code only (a social sign-in cannot give a code here).
+      if (account.role === 'seller' && (await this.seller2fa?.isEnabled(String(account._id)))) {
+        throw new UnauthorizedException(
+          'This seller account is protected with an authenticator app. Sign in with your password and the 6-digit code.',
+        );
+      }
+      const { accessToken, refreshToken, isNewDevice, deviceLabel } = await this.issueSessionTracked(account, {
+        ip,
+        userAgent,
+        deviceId,
+      });
+      if (isNewDevice) this.alertNewDevice(account, deviceLabel, ip, userAgent);
 
       return {
         message: 'Social login successful',
@@ -908,7 +1028,7 @@ export class AuthService {
     }
   }
 
-  async verifyOtp(email: string, role: string, otp: string) {
+  async verifyOtp(email: string, role: string, otp: string, meta?: SessionMeta) {
     try {
       // Registration-verification only — activates a not-yet-verified
       // buyer/seller account. Admin accounts are always created
@@ -942,7 +1062,7 @@ export class AuthService {
       user.otpAttempts = 0;
       await user.save();
 
-      const { accessToken: token, refreshToken } = await this.issueSession(user);
+      const { accessToken: token, refreshToken } = await this.issueSession(user, meta);
 
       return {
         message: 'OTP verified successfully',

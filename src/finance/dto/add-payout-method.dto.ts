@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNotEmpty, IsEnum, IsOptional, IsBoolean, Length } from 'class-validator';
+import { IsString, IsNotEmpty, IsEnum, IsOptional, IsBoolean, Length, MaxLength } from 'class-validator';
 
 export class AddPayoutMethodDto {
   @ApiProperty({ enum: ['bank_transfer', 'jazzcash', 'easypaisa', 'paypal', 'stripe'] })
@@ -31,4 +31,7 @@ export class AddPayoutMethodDto {
 
   @ApiProperty({ required: false, default: false })
   @IsOptional() @IsBoolean() setAsDefault?: boolean;
+
+  /** The seller's password, asked again before payout details change (never stored). */
+  @IsOptional() @IsString() @MaxLength(200) password?: string;
 }

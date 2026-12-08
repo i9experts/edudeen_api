@@ -22,7 +22,7 @@ describe('UsersService.changePassword', () => {
     expect(acc.tokenVersion).toBe(3);
     expect(await bcrypt.compare('NewPassword2', acc.password)).toBe(true);
     // The fresh session must be minted from the account AFTER the bump.
-    expect(auth.issueSession).toHaveBeenCalledWith(expect.objectContaining({ tokenVersion: 3 }));
+    expect(auth.issueSession).toHaveBeenCalledWith(expect.objectContaining({ tokenVersion: 3 }), undefined);
     expect(res.data.token).toEqual({ accessToken: 'a', refreshToken: 'r' });
   });
 

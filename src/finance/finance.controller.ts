@@ -13,6 +13,8 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { IdempotencyInterceptor } from '../common/idempotency.interceptor';
 import { RequestPayoutDto } from './dto/request-payout.dto';
+import { ConfirmPasswordDto } from './dto/confirm-password.dto';
+import { PasswordConfirmService } from '../auth/password-confirm.service';
 import { AddPayoutMethodDto } from './dto/add-payout-method.dto';
 import { UpdatePayoutScheduleDto } from './dto/update-payout-schedule.dto';
 
@@ -22,7 +24,10 @@ import { UpdatePayoutScheduleDto } from './dto/update-payout-schedule.dto';
 @Roles('seller')
 @Controller('api/finance')
 export class FinanceController {
-  constructor(private readonly financeService: FinanceService) {}
+  constructor(
+    private readonly financeService: FinanceService,
+    private readonly passwordConfirm: PasswordConfirmService,
+  ) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
   // DASHBOARD
@@ -133,7 +138,9 @@ export class FinanceController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @UseInterceptors(IdempotencyInterceptor)
   @UsePipes(new ValidationPipe({ transform: true }))
-  requestPayout(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: RequestPayoutDto) {
+  async requestPayout(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: RequestPayoutDto) {
+    // Moving money needs the password again (a stolen session alone must not be enough).
+    await this.passwordConfirm.assertSellerPassword(req.user.userId, dto.password);
     return this.financeService.requestPayout(req.user.userId, storeId, dto);
   }
 
@@ -153,7 +160,8 @@ export class FinanceController {
 
   @Post(':storeId/payout-methods')
   @UsePipes(new ValidationPipe({ transform: true }))
-  addPayoutMethod(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: AddPayoutMethodDto) {
+  async addPayoutMethod(@Req() req: any, @Param('storeId') storeId: string, @Body() dto: AddPayoutMethodDto) {
+    await this.passwordConfirm.assertSellerPassword(req.user.userId, dto.password);
     return this.financeService.addPayoutMethod(req.user.userId, storeId, dto);
   }
 
@@ -164,23 +172,37 @@ export class FinanceController {
 
   // Static set-default route BEFORE /:methodId
   @Patch(':storeId/payout-methods/:methodId/default')
-  setDefault(@Req() req: any, @Param('storeId') storeId: string, @Param('methodId') methodId: string) {
+  async setDefault(
+    @Req() req: any,
+    @Param('storeId') storeId: string,
+    @Param('methodId') methodId: string,
+    @Body() body: ConfirmPasswordDto,
+  ) {
+    await this.passwordConfirm.assertSellerPassword(req.user.userId, body?.password);
     return this.financeService.setDefaultPayoutMethod(req.user.userId, storeId, methodId);
   }
 
   @Patch(':storeId/payout-methods/:methodId')
   @UsePipes(new ValidationPipe({ transform: true }))
-  updatePayoutMethod(
+  async updatePayoutMethod(
     @Req() req: any,
     @Param('storeId') storeId: string,
     @Param('methodId') methodId: string,
     @Body() dto: AddPayoutMethodDto,
   ) {
+    await this.passwordConfirm.assertSellerPassword(req.user.userId, dto.password);
     return this.financeService.updatePayoutMethod(req.user.userId, storeId, methodId, dto);
   }
 
   @Delete(':storeId/payout-methods/:methodId')
-  deletePayoutMethod(@Req() req: any, @Param('storeId') storeId: string, @Param('methodId') methodId: string) {
+  @UsePipes(new ValidationPipe({ transform: true }))
+  async deletePayoutMethod(
+    @Req() req: any,
+    @Param('storeId') storeId: string,
+    @Param('methodId') methodId: string,
+    @Body() body: ConfirmPasswordDto,
+  ) {
+    await this.passwordConfirm.assertSellerPassword(req.user.userId, body?.password);
     return this.financeService.deletePayoutMethod(req.user.userId, storeId, methodId);
   }
 

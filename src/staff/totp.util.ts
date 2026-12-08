@@ -58,5 +58,5 @@ export function verifyTotp(secret: string, code: string, now = Date.now()): bool
   });
 }
 
-export const otpauthUrl = (secret: string, email: string) =>
-  `otpauth://totp/${encodeURIComponent(`Edudeen Admin:${email}`)}?secret=${secret}&issuer=${encodeURIComponent('Edudeen Admin')}&algorithm=SHA1&digits=6&period=30`;
+export const otpauthUrl = (secret: string, email: string, issuer = 'Edudeen Admin') =>
+  `otpauth://totp/${encodeURIComponent(`${issuer}:${email}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;

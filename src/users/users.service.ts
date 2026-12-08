@@ -12,6 +12,7 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { DeleteAccountDto } from './dto/delete-account.dto';
 import { AuthService } from 'src/auth/auth.service';
+import { DevicesService, SessionMeta } from 'src/auth/devices.service';
 import { PremiumEntitlementsService } from 'src/premium/premium-entitlements.service';
 import { phoneChangeInvalidatesVerification } from 'src/phone-verification/phone-otp.util';
 
@@ -21,7 +22,26 @@ export class UsersService {
     private readonly db: DatabaseService,
     private readonly authService: AuthService,
     @Optional() private readonly premium?: PremiumEntitlementsService,
+    @Optional() private readonly devices?: DevicesService,
   ) {}
+
+  /** Signed-in devices of the caller ("Where you're signed in"). `currentAccessKey` marks this device. */
+  async listSessions(userId: string, role: string, currentAccessKey?: string) {
+    const data = this.devices ? await this.devices.list(role, userId, currentAccessKey) : [];
+    return { success: true, data };
+  }
+
+  /** Signs one other device out. The current device must use normal logout. */
+  async revokeSession(userId: string, role: string, sessionId: string, currentAccessKey?: string) {
+    if (!this.devices) throw new NotFoundException('Session not found');
+    const current = (await this.devices.list(role, userId, currentAccessKey)).find((s) => s.current);
+    if (current?.id === sessionId) {
+      throw new BadRequestException('This is the device you are using now. Use Log out to sign out here.');
+    }
+    const ok = await this.devices.revoke(role, userId, sessionId);
+    if (!ok) throw new NotFoundException('Session not found');
+    return { success: true, message: 'Device signed out' };
+  }
 
   private get userModel() {
     return this.db.repositories.userModel;
@@ -72,7 +92,7 @@ export class UsersService {
   // Buyers and sellers are separate Mongoose collections (see
   // auth.service.ts's login/editProfile/etc.) — change-password must branch
   // on role the same way, or it 404s for every seller/admin caller.
-  async changePassword(userId: string, role: string, dto: ChangePasswordDto) {
+  async changePassword(userId: string, role: string, dto: ChangePasswordDto, meta?: SessionMeta) {
     const { currentPassword, newPassword } = dto;
 
     let model;
@@ -104,7 +124,13 @@ export class UsersService {
     // tokenVersion) and hand back a fresh pair so this device stays logged in.
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
-    const token = await this.authService.issueSession(user);
+    // Every old token is dead now (tokenVersion): forget the old devices, then list this one again.
+    await this.devices?.clearSessions(role, String(userId)).catch(() => undefined);
+    const token = await this.authService.issueSession(user, meta);
+    // Tell the owner (best effort, not awaited): if it was not them, they can act at once.
+    if (role !== 'admin' && user.email) {
+      this.devices?.sendPasswordChangedEmail({ to: user.email, role, name: user.name }).catch(() => undefined);
+    }
 
     return {
       success: true,
@@ -114,7 +140,7 @@ export class UsersService {
   }
 
   /** Sign out every other device: bump tokenVersion (old tokens stop working) and give this device a fresh pair. */
-  async logoutOtherDevices(userId: string, role: string) {
+  async logoutOtherDevices(userId: string, role: string, meta?: SessionMeta) {
     const repos = this.db.repositories;
     const model: any = role === 'user' ? repos.userModel : role === 'seller' ? repos.sellerModel : role === 'admin' ? repos.adminModel : null;
     if (!model) throw new UnauthorizedException('Invalid user type');
@@ -122,7 +148,8 @@ export class UsersService {
     if (!user) throw new NotFoundException('User not found');
     user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
-    const token = await this.authService.issueSession(user);
+    await this.devices?.clearSessions(role, String(userId)).catch(() => undefined);
+    const token = await this.authService.issueSession(user, meta);
     return { success: true, message: 'Signed out of all other devices', data: { token } };
   }
 
