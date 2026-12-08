@@ -24,6 +24,7 @@ import { SOCIAL_LINK_KEYS } from './schemas/platform-config.schema';
 import { sanitizeSellerPage } from './seller-page.util';
 import { effectiveChatbot, sanitizeChatbot } from '../chatbot/chatbot.config';
 import { configuredHostedProviderIds } from '../payment/providers/hosted-providers.registry';
+import { isStripeCheckoutEnabled } from '../payment/stripe-checkout.flag';
 
 const PUBLIC_CONFIG_KEY = 'platform-config:public:v1';
 const PUBLIC_CONFIG_TTL_S = 30;
@@ -518,7 +519,7 @@ export class AdminConfigService {
     const secretKey = !!(process.env.STRIPE_SECRET_KEY ?? '').trim();
     const publishableKey = !!(process.env.STRIPE_PUBLISHABLE_KEY ?? '').trim();
     return {
-      card: secretKey && publishableKey,
+      card: isStripeCheckoutEnabled() && secretKey && publishableKey,
       cardKeys: { secretKey, publishableKey },
       bankTransfer: bank,
       jazzcash: hosted.includes('jazzcash'),

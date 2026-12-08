@@ -1,3 +1,4 @@
+process.env.STRIPE_CHECKOUT_ENABLED = 'true'; // these specs cover the card path (the buyer-card switch is off by default)
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/require-await -- mock-heavy tests */
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PaymentService } from './payment.service';

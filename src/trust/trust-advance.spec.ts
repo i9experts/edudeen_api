@@ -235,3 +235,43 @@ describe('TrustAdvanceService cancellations and refusals', () => {
     expect(m.credits[0]).toMatchObject({ storeId: 's2', amount: 800, kept: true });
   });
 });
+
+describe('COD advance: card option follows STRIPE_CHECKOUT_ENABLED', () => {
+  const saved = { f: process.env.STRIPE_CHECKOUT_ENABLED, j: process.env.JAZZCASH_MERCHANT_ID, jp: process.env.JAZZCASH_PASSWORD, js: process.env.JAZZCASH_INTEGRITY_SALT };
+  const restore = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  afterEach(() => {
+    restore('STRIPE_CHECKOUT_ENABLED', saved.f); restore('JAZZCASH_MERCHANT_ID', saved.j);
+    restore('JAZZCASH_PASSWORD', saved.jp); restore('JAZZCASH_INTEGRITY_SALT', saved.js);
+  });
+  const withJazzCash = () => { process.env.JAZZCASH_MERCHANT_ID = 'm'; process.env.JAZZCASH_PASSWORD = 'p'; process.env.JAZZCASH_INTEGRITY_SALT = 's'; };
+
+  it('flag off (default): no card, even with a Stripe client; hosted rails unchanged', async () => {
+    delete process.env.STRIPE_CHECKOUT_ENABLED;
+    withJazzCash();
+    const m = make();
+    const r = await m.svc.methods('PKR');
+    expect(r.card).toBe(false);
+    expect(r.hosted).toContain('jazzcash');
+    expect(await m.svc.anyMethod('PKR')).toBe(true);
+  });
+  it('flag off and nothing else configured: no method at all', async () => {
+    delete process.env.STRIPE_CHECKOUT_ENABLED;
+    const m = make();
+    expect((await m.svc.methods('PKR')).card).toBe(false);
+  });
+  it('flag off: payByCard is refused with 400 before reaching Stripe', async () => {
+    delete process.env.STRIPE_CHECKOUT_ENABLED;
+    const m = make();
+    await expect(m.svc.payByCard('u1', 'o1')).rejects.toMatchObject({ status: 400, message: 'Card payments are not available' });
+  });
+  it('flag on: card is offered when a Stripe client exists', async () => {
+    process.env.STRIPE_CHECKOUT_ENABLED = 'true';
+    const m = make();
+    expect((await m.svc.methods('PKR')).card).toBe(true);
+  });
+  it('flag on but no Stripe client: no card', async () => {
+    process.env.STRIPE_CHECKOUT_ENABLED = 'true';
+    const m = make({ gateway: { stripeClient: undefined } });
+    expect((await m.svc.methods('PKR')).card).toBe(false);
+  });
+});

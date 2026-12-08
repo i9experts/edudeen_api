@@ -23,6 +23,7 @@ import { SUPPORTED_CURRENCIES, FxSnapshot } from 'src/exchange-rate/schemas/exch
 import { GiftCardsService } from 'src/gift-cards/gift-cards.service';
 import { DiscountsService } from 'src/discounts/discounts.service';
 import { configuredHostedProviderIds } from 'src/payment/providers/hosted-providers.registry';
+import { buildAllowedPaymentMethods, isStripeCheckoutEnabled } from 'src/payment/stripe-checkout.flag';
 import { evaluateCod } from 'src/payment/cod-rules.util';
 import { TrustService } from '../trust/trust.service';
 import { DeliveryOfferService } from '../delivery-offer/delivery-offer.service';
@@ -877,15 +878,17 @@ export class CheckoutService {
         // 'stripe' and 'cash_on_delivery' as before — unless COD isn't
         // eligible (see codEligible above), in which case 'stripe' (pay
         // everything online) is always the safe fallback.
-        allowedPaymentMethods: finalTotal === 0
-          ? ['free'] // nothing to pay: confirm via POST /api/payment/free-checkout
-          : [
-              ...(hasDigital
-                ? withManualTransfer(hasPhysical && codOffered ? ['stripe', 'split'] : ['stripe'])
-                : withManualTransfer(codOffered ? ['stripe', 'cash_on_delivery'] : ['stripe'])),
-              // JazzCash / Easypaisa: only when configured via env AND the checkout is PKR.
-              ...configuredHostedProviderIds(checkoutCurrency),
-            ],
+        // 'stripe' / 'split' only when STRIPE_CHECKOUT_ENABLED=true (see payment/stripe-checkout.flag.ts).
+        // JazzCash / Easypaisa: only when configured via env AND the checkout is PKR.
+        allowedPaymentMethods: buildAllowedPaymentMethods({
+          finalTotal,
+          hasDigital,
+          hasPhysical,
+          codOffered,
+          manualTransferEnabled,
+          hostedProviderIds: configuredHostedProviderIds(checkoutCurrency),
+          stripeEnabled: isStripeCheckoutEnabled(),
+        }),
         summary: {
           subtotal,
           shippingFee,
