@@ -20,6 +20,12 @@ export function normalizeTitle(raw: unknown): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
+/** Descriptions are plain text: complete HTML tags (e.g. <script>) are removed before saving. Null/undefined pass through. */
+export function stripHtmlTags<T>(raw: T): T {
+  if (typeof raw !== 'string') return raw;
+  return raw.replace(/<[^>]*>/g, ' ').replace(/[ \t]{2,}/g, ' ').trim() as unknown as T;
+}
+
 export function assertTitleRule(raw: unknown): void {
   // Only an empty title is refused; a short one is saved with a quality warning (shortTitleWarning).
   if (String(raw ?? '').trim().length === 0) {
