@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { blockedIdsFor } from '../common/blocked-sellers.util';
 import { isValidObjectId } from 'mongoose';
 import { cleanCodEnabled, cleanShipFrom, cleanStoreProductTypes } from './store-settings.util';
 import { courierDeliveryEnabled } from 'src/checkout/courier-settings.util';
@@ -1107,7 +1108,7 @@ export class StoreService {
   // ── 3b. Public stores — browse / search ───────────────────────────────────
   // Backs both the buyer "Stores" browse screen and `api/search/stores`
   // (SearchService.searchStores delegates straight into this).
-  async listPublicStores(query: any) {
+  async listPublicStores(query: any, viewerId?: string | null) {
     const { storeModel, productModel } = this.databaseService.repositories;
 
     const page = Math.max(1, clampInt(query.page, 1, 1, 100000));
@@ -1115,6 +1116,9 @@ export class StoreService {
     const skip = (page - 1) * limit;
 
     const filter: any = { status: 'active', isDelete: false };
+    // A signed-in buyer does not see stores of sellers they blocked.
+    const blockedSellers = await blockedIdsFor(this.databaseService, viewerId);
+    if (blockedSellers.length) filter.sellerId = { $nin: blockedSellers };
     // A store with no live product is 'Not visible yet': it stays out of marketplace store search.
     filter._id = { $in: await productModel.distinct('storeId', { isDelete: false, status: 'active', isTest: { $ne: true } }) };
     // $or matches a migrated store (categoryIds contains it) and a not-yet-migrated one (only the legacy
@@ -1284,6 +1288,9 @@ export class StoreService {
       status: 'active',
     }).lean();
     if (!store) throw new NotFoundException('Store not found');
+    if (customerId && (await blockedIdsFor(this.databaseService, customerId)).includes(String((store as any).sellerId))) {
+      throw new NotFoundException('Store not found');
+    }
 
     // Bounded, and coerced from untrusted query values: limit was uncapped (?limit=100000 dumped the whole
     // catalog with a variant query per page), page could be negative (Mongo error) or huge (skip overflow),
