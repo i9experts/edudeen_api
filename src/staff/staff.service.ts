@@ -47,6 +47,11 @@ export class StaffService {
     @Optional() @InjectModel(StaffSettings.name) private readonly settingsModel?: Model<StaffSettingsDocument>,
   ) {}
 
+  /** Owner switch: e-mail code when a buyer/seller signs in from a new device. Default OFF. */
+  async deviceCodeRequired(): Promise<boolean> {
+    try { return !!((await this.settingsModel?.findOne().select('deviceCodeRequired').lean()) as any)?.deviceCodeRequired; } catch { return false; }
+  }
+
   private async emailCodeRequired(): Promise<boolean> {
     try { return !!((await this.settingsModel?.findOne().select('emailCodeRequired').lean()) as any)?.emailCodeRequired; } catch { return false; }
   }

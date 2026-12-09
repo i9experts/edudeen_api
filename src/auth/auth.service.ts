@@ -263,7 +263,11 @@ export class AuthService {
    *  503 when a needed code cannot be e-mailed (fail closed). Does nothing when device codes are off, Redis is down,
    *  the device is known, or the account has no remembered device yet. */
   private async gateNewDevice(account: any, role: string, deviceCode: string | undefined, meta: SessionMeta): Promise<boolean> {
-    if (!AuthService.deviceCodesEnabled() || !this.devices || !this.redisService.isConnected) return false;
+    if (!this.devices || !this.redisService.isConnected) return false;
+    // Owner switch (Admin -> Collaboration -> Security), OFF by default. The old env var no longer turns it on.
+    let on = false;
+    try { on = !!(await this.moduleRef?.get(StaffService, { strict: false })?.deviceCodeRequired()); } catch { on = false; }
+    if (!on) return false;
     const id = String(account._id);
     const state = await this.devices.knownState(role, id, meta);
     if (!state.hasAny || state.known) return false;

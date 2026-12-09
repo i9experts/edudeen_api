@@ -115,6 +115,8 @@ export class StaffSettings {
   @Prop({ default: 0 }) approvalThresholdPKR: number;
   /** Staff without an authenticator must enter an e-mailed 6-digit code at every sign-in. OFF by default; the owner turns it on. */
   @Prop({ default: false }) emailCodeRequired: boolean;
+  /** Buyers/sellers signing in from a new device must enter an e-mailed code. OFF by default. */
+  @Prop({ default: false }) deviceCodeRequired: boolean;
 }
 export type StaffSettingsDocument = StaffSettings & Document;
 export const StaffSettingsSchema = SchemaFactory.createForClass(StaffSettings);
