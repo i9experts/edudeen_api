@@ -10,7 +10,13 @@ import { TrustService } from '../trust/trust.service';
 import { cashAfterAdvance } from '../trust/trust.util';
 import { parseWeightKg } from 'src/products/price-rules.util';
 import { buildCouriers } from './courier.adapters';
-import type { CourierAdapter, CourierId, ShipmentInput } from './courier.types';
+import type {
+  CourierAdapter,
+  CourierEvent,
+  CourierId,
+  ShipmentInput,
+} from './courier.types';
+import { PostexSettingsService } from './postex/postex-settings.service';
 
 const safeEqual = (a: string, b: string) => {
   const x = Buffer.from(a);
@@ -27,6 +33,7 @@ export class CouriersService {
     private readonly ordersService: OrdersService,
     @Optional() private readonly shippingRates?: ShippingRatesService,
     @Optional() private readonly trust?: TrustService,
+    @Optional() private readonly postex?: PostexSettingsService,
   ) {}
 
   /** Delivery methods a seller may choose, each with a reason when it is not selectable. */
@@ -133,14 +140,34 @@ export class CouriersService {
       const sum = (so.items ?? []).reduce((n: number, i: any) => n + (parseWeightKg(byId.get(String(i.variantId))?.shippingWeight) ?? 0) * (i.quantity || 1), 0);
       weight = sum > 0 ? Math.round(sum * 1000) / 1000 : 0;
     }
+    // PostEx: every parcel leaves from the Edudeen warehouse, and the city must be one PostEx delivers to (its own spelling).
+    let city = String(a.city);
+    let pickupAddressCode: string | null = null;
+    let dropOff: string | null = null;
+    if (adapter.id === 'postex' && this.postex) {
+      const setup = await this.postex.get();
+      if (!setup.pickupAddressCode)
+        throw new BadRequestException(
+          'Edudeen has not chosen its PostEx warehouse yet. Please ask the Edudeen team.',
+        );
+      const m = await this.postex.cityFor(city);
+      if (!m.known)
+        throw new BadRequestException(
+          `PostEx does not deliver to "${city}" (or spells it differently). Ask the buyer to check the city, or ship this order another way.`,
+        );
+      city = m.city;
+      pickupAddressCode = setup.pickupAddressCode;
+      dropOff = setup.pickupAddress;
+    }
     const input: ShipmentInput = {
       orderRef: String(order.orderNumber ?? order._id),
       consignee: {
         name: a.recipientName,
         phone: a.phoneNumber,
         address: [a.addressLine1, a.addressLine2].filter(Boolean).join(', '),
-        city: a.city,
+        city,
       },
+      pickupAddressCode,
       pieces: Math.max(1, so.items.reduce((n: number, i: any) => n + (i.quantity || 1), 0)),
       weightKg: weight > 0 ? weight : 0.5,
       codAmount,
@@ -159,7 +186,13 @@ export class CouriersService {
       { _id: orderId },
       {
         $set: {
-          [`sellerOrders.${idx}.shipment`]: { courier: adapter.id, trackingNumber: res.trackingNumber, labelUrl: res.labelUrl ?? null, bookedAt: new Date() },
+          [`sellerOrders.${idx}.shipment`]: {
+            courier: adapter.id,
+            trackingNumber: res.trackingNumber,
+            labelUrl: res.labelUrl ?? null,
+            bookedAt: new Date(),
+            codAmount,
+          },
           [`sellerOrders.${idx}.tracking`]: { carrier: adapter.label, trackingNumber: res.trackingNumber, trackingUrl },
         },
         $push: {
@@ -168,7 +201,19 @@ export class CouriersService {
         },
       },
     );
-    return { success: true, data: { courier: adapter.id, carrier: adapter.label, trackingNumber: res.trackingNumber, trackingUrl, labelUrl: res.labelUrl ?? null, codAmount } };
+    return {
+      success: true,
+      data: {
+        courier: adapter.id,
+        carrier: adapter.label,
+        trackingNumber: res.trackingNumber,
+        trackingUrl,
+        labelUrl: res.labelUrl ?? null,
+        codAmount,
+        // PostEx: print the airway bill from Edudeen (GET /api/couriers/postex/airway-bill) and bring the parcel to the warehouse.
+        ...(adapter.id === 'postex' ? { airwayBill: true, dropOff } : {}),
+      },
+    };
   }
 
   async getLabel(sellerId: string, storeId: string, orderId: string) {
@@ -184,9 +229,22 @@ export class CouriersService {
     if (!adapter || !secret) throw new NotFoundException('Webhook not enabled');
     if (!presentedSecret || !safeEqual(presentedSecret, secret)) throw new ForbiddenException('Invalid webhook secret');
 
+    const applied = await this.applyEvents(adapter, adapter.parseWebhook(body));
+    return { success: true, data: { applied } };
+  }
+
+  /**
+   * Applies courier status events to the orders that carry those tracking numbers: tracking timeline, Trust & Safety
+   * outcome, and the order moves to shipped / delivered. Used by webhooks and by PostEx's scheduled status reads.
+   */
+  async applyEvents(
+    adapter: Pick<CourierAdapter, 'id' | 'label'>,
+    events: CourierEvent[],
+    opts: { refusedOnly?: boolean } = {},
+  ): Promise<number> {
     const { orderModel } = this.db.repositories;
     let applied = 0;
-    for (const ev of adapter.parseWebhook(body)) {
+    for (const ev of events) {
       const order: any = await orderModel.findOne({ 'sellerOrders.shipment.trackingNumber': ev.trackingNumber, isDelete: false });
       if (!order) continue;
       const idx = order.sellerOrders.findIndex((s: any) => s.shipment?.trackingNumber === ev.trackingNumber);
@@ -201,7 +259,12 @@ export class CouriersService {
       applied++;
 
       // Trust & Safety learns from refused / returned / undelivered COD parcels.
-      if (ev.status === 'failed' || ev.status === 'returned') {
+      // refusedOnly: a courier that retries (PostEx "Attempted") only counts an attempt the buyer refused.
+      if (
+        ev.status === 'returned' ||
+        (ev.status === 'failed' &&
+          (!opts.refusedOnly || /refus/i.test(ev.description ?? '')))
+      ) {
         void this.trust?.recordDeliveryOutcome(String(order._id), String(so._id), /refus/i.test(ev.description ?? '') ? 'refused' : ev.status === 'returned' ? 'returned' : 'failed', `courier:${adapter.id}`, ev.description ?? '');
       }
 
@@ -219,6 +282,6 @@ export class CouriersService {
         this.logger.warn(`Courier status could not advance order ${order._id}: ${e?.message}`);
       }
     }
-    return { success: true, data: { applied } };
+    return applied;
   }
 }

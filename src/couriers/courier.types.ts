@@ -16,6 +16,8 @@ export interface ShipmentInput {
   codAmount: number;
   description: string;
   remarks?: string;
+  /** Courier pickup address code (PostEx: the Edudeen warehouse). */
+  pickupAddressCode?: string | null;
 }
 
 export interface ShipmentResult {
