@@ -38,6 +38,14 @@ export class RefundRequestController {
     return this.refundRequestService.createRequest(req.user.userId, req.user.role, dto);
   }
 
+  // Buyer: every refund request I made (shown next to item returns on Account -> Returns & refunds).
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Get('mine')
+  async listMine(@Req() req: any) {
+    return this.refundRequestService.listMine(req.user.userId);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user', 'seller', 'admin')
   @Get('order/:orderId')

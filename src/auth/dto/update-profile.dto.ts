@@ -10,12 +10,15 @@ export class AuthUpdateProfileDto {
   @IsString()
   @IsNotEmpty({ message: 'Name cannot be empty' })
   @MaxLength(120)
+  @Matches(/^[^<>]*$/, { message: 'Name cannot contain < or >' })
   name?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()
   @MaxLength(40)
+  // Digits and the usual separators only (empty clears it); letters such as "abc" are not a phone number.
+  @Matches(/^[0-9+\-\s()]*$/, { message: 'Enter a valid phone number' })
   phone?: string;
 
   @ApiProperty({ required: false })

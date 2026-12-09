@@ -190,6 +190,16 @@ export class RefundRequestService {
 
   /** Buyer sees their own order's requests; a seller sees only the requests
    *  against their own sub-orders of it; an admin sees all. */
+  /** The buyer's own refund requests across every order (newest first, capped) — read-only. */
+  async listMine(userId: string) {
+    const items = await this.model
+      .find({ requestedBy: userId, requestedByRole: 'user', isDelete: false })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean();
+    return { success: true, data: items };
+  }
+
   async listForOrder(userId: string, role: 'user' | 'seller' | 'admin', orderId: string) {
     const order = await this.databaseService.repositories.orderModel
       .findOne({ _id: orderId, isDelete: false })
