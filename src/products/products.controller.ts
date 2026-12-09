@@ -179,9 +179,16 @@ export class productController implements OnModuleInit, OnModuleDestroy {
         audience: isAudience(queryString(audienceQuery)) ? (queryString(audienceQuery) as string) : undefined,
         age: ageQuery !== undefined && /^\d{1,2}$/.test(String(ageQuery)) ? Number(ageQuery) : undefined,
         featured: featuredQuery === '1' || featuredQuery === 'true',
-        classValue: CLASS_VALUES.includes(queryString(classQuery) as string) ? (queryString(classQuery) as string) : undefined,
-        // Optional end of a class band (?class=class-3&classTo=class-5 = classes 3 to 5).
-        classTo: CLASS_VALUES.includes(queryString(classToQuery) as string) ? (queryString(classToQuery) as string) : undefined,
+        // ?class=class-3 or several: ?class=class-1,class-2,class-3 (a product matches when it covers ANY of them).
+        classes: (() => {
+          const list = Array.from(new Set((queryString(classQuery) ?? '').split(',').map((s) => s.trim()).filter((s) => CLASS_VALUES.includes(s)))).slice(0, 18);
+          // Older links: ?class=class-3&classTo=class-5 = classes 3 to 5.
+          const to = queryString(classToQuery) as string | undefined;
+          if (list.length === 1 && to && CLASS_VALUES.includes(to) && CLASS_VALUES.indexOf(to) > CLASS_VALUES.indexOf(list[0])) {
+            return CLASS_VALUES.slice(CLASS_VALUES.indexOf(list[0]), CLASS_VALUES.indexOf(to) + 1);
+          }
+          return list;
+        })(),
         format: queryString(formatQuery) === 'course' ? (queryString(formatQuery) as string) : undefined,
       },
     );

@@ -5,8 +5,8 @@
  *   npm run fix:home-card-tiles          (dry-run)
  *   npm run fix:home-card-tiles:apply
  *
- * Class 1-3 -> /?class=class-1&classTo=class-3, Class 4-6 -> class-4..class-6, Class 7-10 -> class-7..class-10,
- * O-Levels stays /?class=o-level (one class). Needs the API + web that understand `classTo`.
+ * Class 1-3 -> /?class=class-1,class-2,class-3, Class 4-6 -> class-4,5,6, Class 7-10 -> class-7,8,9,10,
+ * O-Levels stays /?class=o-level (one class). Needs the API + web that understand a comma list in `class`.
  * Matches the card by exact title and each tile by its old OR new label (so it can be re-run);
  * changes ONLY `tiles.N.label` and `tiles.N.link` - the tile picture (imageUrl) is NOT touched.
  * Backs up the full card first and re-reads the live DB afterwards to verify.
@@ -18,9 +18,10 @@ import mongoose from 'mongoose';
 const CARD = 'Shop by class';
 // position in the card -> accepted current labels, and what it must become
 const TILES: { olds: string[]; label: string; link: string }[] = [
-  { olds: ['Class 1–2', 'Class 1–3'], label: 'Class 1–3', link: '/?class=class-1&classTo=class-3' },
-  { olds: ['Class 3–5', 'Class 4–6'], label: 'Class 4–6', link: '/?class=class-4&classTo=class-6' },
-  { olds: ['Class 6–8', 'Class 7–10'], label: 'Class 7–10', link: '/?class=class-7&classTo=class-10' },
+  // Several classes in ONE `class` param: each class becomes its own filter chip on the shop page.
+  { olds: ['Class 1–2', 'Class 1–3'], label: 'Class 1–3', link: '/?class=class-1,class-2,class-3' },
+  { olds: ['Class 3–5', 'Class 4–6'], label: 'Class 4–6', link: '/?class=class-4,class-5,class-6' },
+  { olds: ['Class 6–8', 'Class 7–10'], label: 'Class 7–10', link: '/?class=class-7,class-8,class-9,class-10' },
   { olds: ['O-Levels'], label: 'O-Levels', link: '/?class=o-level' },
 ];
 

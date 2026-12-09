@@ -31,7 +31,7 @@ import { sanitizeDigitalForPublicView } from './product-public-view.util';
 import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE, RAIL_HIDDEN_EXCLUDE, notHiddenFromRecommendations, demoteLowQuality } from './home-rail.util';
 import { publishedHighlights } from 'src/store-theme/featured-products.util';
 import { verifyStoreOwnershipStrict } from 'src/common/store-ownership.util';
-import { CLASS_VALUES, classFilter, classIndex } from './class-levels';
+import { classFilter, classIndex } from './class-levels';
 import { assertPriceRules, assertDescriptionRule, assertStockRule, cleanShippingWeight } from './price-rules.util';
 import { splitEditForReview, overlayPendingEdit } from './product-edit-review.util';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -665,7 +665,7 @@ export class ProductsService {
     sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'popularity',
     attributesFilter?: Record<string, string[]>,
     search?: string,
-    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classValue?: string; classTo?: string; format?: string },
+    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string },
   ): Promise<any> {
     const productModel = this.databaseService.repositories.productModel;
     const productVariantModel =
@@ -696,12 +696,9 @@ export class ProductsService {
     }
 
     // Exact class (class-3): the product's class range covers it, or it has no class data and its coarse level does.
-    if (learning?.classValue) {
-      const from = classIndex(learning.classValue);
-      const to = learning.classTo ? classIndex(learning.classTo) : from;
-      // A class band (class-3 .. class-5): any product that covers at least one class inside the band.
-      const classes = to > from ? CLASS_VALUES.slice(from, to + 1) : [learning.classValue];
-      const filters = classes.map((c) => classFilter(c)).filter((f): f is Record<string, any> => !!f);
+    // Several classes (class-1, class-2, class-3): the product covers at least one of them.
+    if (learning?.classes?.length) {
+      const filters = learning.classes.map((c) => classFilter(c)).filter((f): f is Record<string, any> => !!f);
       if (filters.length === 1) query.$and = [...(query.$and ?? []), filters[0]];
       else if (filters.length > 1) query.$and = [...(query.$and ?? []), { $or: filters }];
     }
