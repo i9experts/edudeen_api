@@ -61,3 +61,6 @@ config/firebase-service-account.json
 /stripe
 /stripe.exe
 .jest-cache
+
+# local backups written by fix scripts (e.g. fix:home-cards)
+/backups
