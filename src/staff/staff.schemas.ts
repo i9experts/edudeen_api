@@ -113,8 +113,6 @@ export class StaffSettings {
   /** Payouts and payment proofs below these amounts need no second person (0 = no limit). Refunds always wait. */
   @Prop({ default: 0 }) approvalThresholdUSD: number;
   @Prop({ default: 0 }) approvalThresholdPKR: number;
-  /** Staff without an authenticator must enter an e-mailed 6-digit code at every sign-in. OFF by default; the owner turns it on. */
-  @Prop({ default: false }) emailCodeRequired: boolean;
   /** Buyers/sellers signing in from a new device must enter an e-mailed code. OFF by default. */
   @Prop({ default: false }) deviceCodeRequired: boolean;
 }
