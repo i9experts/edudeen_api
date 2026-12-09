@@ -1,0 +1,74 @@
+[
+  {
+    "_id": "6b0abe88f2022ddd533a8da7",
+    "title": "Shop by class",
+    "layout": "grid4",
+    "tiles": [
+      {
+        "label": "Class 1–2",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795866962/uploads/images/pc9rt3qa7ddtlt2zhmsv.png",
+        "link": "/?class=class-1"
+      },
+      {
+        "label": "Class 3–5",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795866965/uploads/images/uwvsopfggz7o8ozwwqxp.png",
+        "link": "/?class=class-3"
+      },
+      {
+        "label": "Class 6–8",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795866973/uploads/images/vhoo426ptjpdkujpbntn.png",
+        "link": "/?class=class-6"
+      },
+      {
+        "label": "O-Levels",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795866976/uploads/images/xe1iclhjbutg433d8m4v.png",
+        "link": "/?class=o-level"
+      }
+    ],
+    "imageUrl": "",
+    "link": "/?category=textbooks",
+    "ctaLabel": "",
+    "status": "active",
+    "order": 0,
+    "createdAt": "2026-11-28T11:44:08.805Z",
+    "updatedAt": "2026-11-28T13:48:33.968Z",
+    "__v": 0,
+    "tint": "coral"
+  },
+  {
+    "_id": "6b0ac5b5f2022ddd533a8dad",
+    "title": "Islamic learning",
+    "layout": "grid4",
+    "tiles": [
+      {
+        "label": "Qur'an & Tajweed",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795867920/uploads/images/iervz6opocalliqaf2ep.png",
+        "link": "/?category=quran-and-tajweed"
+      },
+      {
+        "label": "Islamiyat",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795867959/uploads/images/favqolrpkut8tgobznin.png",
+        "link": "/?category=islamic-studies"
+      },
+      {
+        "label": "Arabic",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795868011/uploads/images/bdhrsnhuyltojd0kus6m.png",
+        "link": "/?category=arabic-language"
+      },
+      {
+        "label": "Duas & Sunnah",
+        "imageUrl": "https://res.cloudinary.com/riaqwfoz/image/upload/v1795868031/uploads/images/xjwpez9dia1syzdip6p7.png",
+        "link": "/?category=islamic-lifestyle-and-family"
+      }
+    ],
+    "imageUrl": "",
+    "link": "/?category=islamic-accessories-prayer-mats-rehal-tasbeeh",
+    "ctaLabel": "",
+    "status": "active",
+    "order": 1,
+    "createdAt": "2026-11-28T12:14:45.821Z",
+    "updatedAt": "2026-11-28T13:48:20.287Z",
+    "__v": 0,
+    "tint": "peach"
+  }
+]
