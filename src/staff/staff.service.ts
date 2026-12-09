@@ -8,7 +8,7 @@ import { createHash, randomBytes, randomInt } from 'crypto';
 import { Admin, AdminDocument } from '../admin/admin.schema';
 import { seal, openSecret } from '../common/secret-seal';
 import {
-  StaffRole, StaffRoleDocument, StaffInvite, StaffInviteDocument, StaffTask, StaffTaskDocument, StaffAudit, StaffAuditDocument,
+  StaffSettings, StaffSettingsDocument, StaffRole, StaffRoleDocument, StaffInvite, StaffInviteDocument, StaffTask, StaffTaskDocument, StaffAudit, StaffAuditDocument,
   TASK_STATUSES, TASK_PRIORITIES, TASK_LINK_TYPES,
 } from './staff.schemas';
 import { PERMISSIONS, ROLE_TEMPLATES, effectivePermissions, sanitizePermissions } from './permissions';
@@ -44,7 +44,12 @@ export class StaffService {
     @InjectModel(StaffAudit.name) private readonly auditModel: Model<StaffAuditDocument>,
     private readonly jwt: JwtService,
     @Optional() private readonly email?: EmailService,
+    @Optional() @InjectModel(StaffSettings.name) private readonly settingsModel?: Model<StaffSettingsDocument>,
   ) {}
+
+  private async emailCodeRequired(): Promise<boolean> {
+    try { return !!((await this.settingsModel?.findOne().select('emailCodeRequired').lean()) as any)?.emailCodeRequired; } catch { return false; }
+  }
 
   // ── Roles ───────────────────────────────────────────────────────────────────
   async ensureTemplates() {
@@ -251,7 +256,11 @@ export class StaffService {
     if (!a.isStaff && !a.totpEnabled) return; // an owner who has not turned on two-step sign-in
     const blocked = staffBlockReason(a as any) ?? (a.isStaff ? accessWindowViolation(a as any, ip) : null);
     if (blocked) throw new UnauthorizedException(blocked);
-    if (!a.totpEnabled || !a.totpSecretEnc) { await this.emailCodeGate(a, totp, ip); return; }
+    if (!a.totpEnabled || !a.totpSecretEnc) {
+      if (await this.emailCodeRequired()) { await this.emailCodeGate(a, totp, ip); return; }
+      a.lastLoginAt = new Date(); a.lastLoginIp = ip ?? null; await a.save();
+      return;
+    }
     if (!totp) throw new UnauthorizedException({ message: 'Enter the 6-digit code from your authenticator app.', code: 'TOTP_REQUIRED' });
     const clean = String(totp).trim();
     const step = matchTotpStep(openSecret(a.totpSecretEnc), clean);

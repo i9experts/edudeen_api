@@ -59,11 +59,12 @@ export class StaffExtrasService {
   // ── Safety settings (owner) ─────────────────────────────────────────────────
   async getSettings() {
     const s = (await this.settingsModel.findOne().lean()) ?? { approvalsEnabled: true, approvalKinds: APPROVAL_ROUTES.map((r) => r.key) };
-    return { approvalsEnabled: s.approvalsEnabled !== false, approvalKinds: [...new Set([...(s.approvalKinds ?? []), ...REQUIRED_APPROVAL_KEYS])], approvalThresholdUSD: (s as any).approvalThresholdUSD ?? 0, approvalThresholdPKR: (s as any).approvalThresholdPKR ?? 0, available: APPROVAL_ROUTES.map((r) => ({ key: r.key, label: r.label })) };
+    return { approvalsEnabled: s.approvalsEnabled !== false, approvalKinds: [...new Set([...(s.approvalKinds ?? []), ...REQUIRED_APPROVAL_KEYS])], approvalThresholdUSD: (s as any).approvalThresholdUSD ?? 0, approvalThresholdPKR: (s as any).approvalThresholdPKR ?? 0, emailCodeRequired: !!(s as any).emailCodeRequired, available: APPROVAL_ROUTES.map((r) => ({ key: r.key, label: r.label })) };
   }
-  async saveSettings(dto: { approvalsEnabled?: boolean; approvalKinds?: string[]; approvalThresholdUSD?: number; approvalThresholdPKR?: number }) {
+  async saveSettings(dto: { approvalsEnabled?: boolean; approvalKinds?: string[]; approvalThresholdUSD?: number; approvalThresholdPKR?: number; emailCodeRequired?: boolean }) {
     const known = new Set(APPROVAL_ROUTES.map((r) => r.key));
     const set: any = {};
+    if (typeof dto.emailCodeRequired === 'boolean') set.emailCodeRequired = dto.emailCodeRequired;
     if (typeof dto.approvalsEnabled === 'boolean') set.approvalsEnabled = dto.approvalsEnabled;
     if (Array.isArray(dto.approvalKinds)) set.approvalKinds = [...new Set([...dto.approvalKinds.filter((k) => known.has(k)), ...REQUIRED_APPROVAL_KEYS])];
     for (const k of ['approvalThresholdUSD', 'approvalThresholdPKR'] as const) {
