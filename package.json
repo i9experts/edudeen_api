@@ -31,6 +31,8 @@
     "seed:categories": "node --env-file=.env --experimental-strip-types src/scripts/seed-education-categories.ts",
     "fix:home-cards": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-cards.ts",
     "fix:home-cards:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-cards.ts --apply",
+    "fix:home-card-tiles": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-card-tiles.ts",
+    "fix:home-card-tiles:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-card-tiles.ts --apply",
     "fix:slugs":"node --env-file=.env --experimental-strip-types src/scripts/fix-product-slugs.ts",
     "fix:slugs:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-product-slugs.ts --apply",
     "seed:categories:apply": "node --env-file=.env --experimental-strip-types src/scripts/seed-education-categories.ts --apply",

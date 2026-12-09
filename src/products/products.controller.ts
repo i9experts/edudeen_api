@@ -112,6 +112,7 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     @Query('age') ageQuery?: string,
     @Query('featured') featuredQuery?: string,
     @Query('class') classQuery?: string,
+    @Query('classTo') classToQuery?: string,
     @Query('exact') exactQuery?: string,
     @Query('format') formatQuery?: string,
   ) {
@@ -179,6 +180,8 @@ export class productController implements OnModuleInit, OnModuleDestroy {
         age: ageQuery !== undefined && /^\d{1,2}$/.test(String(ageQuery)) ? Number(ageQuery) : undefined,
         featured: featuredQuery === '1' || featuredQuery === 'true',
         classValue: CLASS_VALUES.includes(queryString(classQuery) as string) ? (queryString(classQuery) as string) : undefined,
+        // Optional end of a class band (?class=class-3&classTo=class-5 = classes 3 to 5).
+        classTo: CLASS_VALUES.includes(queryString(classToQuery) as string) ? (queryString(classToQuery) as string) : undefined,
         format: queryString(formatQuery) === 'course' ? (queryString(formatQuery) as string) : undefined,
       },
     );
@@ -186,7 +189,7 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     const userId = req.user?.userId ?? null;
     return this.cachedBrowse(
       !userId && !searchQuery,
-      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, formatQuery },
+      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery },
       () => this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run),
     );
   }
