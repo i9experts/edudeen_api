@@ -112,14 +112,17 @@ describe('contact info in the listing text', () => {
     expect(res.message).toMatch(/contact details/);
     expect(res.data.contactFlag).toBeTruthy();
   });
-  it('a clean listing is untouched and a short title is refused', async () => {
+  it('a clean listing is untouched, a short title is saved with a warning and an empty one is refused', async () => {
     const svc = makeSvc();
     await svc.addPhysicalProduct('s1', body({}, { status: 'active', coverStyle: 'book', images: ['https://img.test/a.jpg', 'https://img.test/b.jpg'] }));
     expect(svc.databaseService.repositories.productModel.create.mock.calls[0][0].flags).toEqual([]);
     // Publishing without any photo is refused; a draft without one is fine.
     await expect(makeSvc().addPhysicalProduct('s1', body({}, { status: 'active', coverStyle: 'book' }))).rejects.toThrow(/at least 1 photo/);
     await makeSvc().addPhysicalProduct('s1', body({}, { status: 'draft' }));
-    await expect(makeSvc().addPhysicalProduct('s1', body({}, { name: 'Abacus' }))).rejects.toThrow(/at least 10 characters/);
+    // Short titles are allowed since 50760d4: saved, with a quality warning (15-character advice).
+    const short: any = await makeSvc().addPhysicalProduct('s1', body({}, { name: 'Abacus' }));
+    expect(short.data.warnings.join(' ')).toMatch(/Short title/);
+    await expect(makeSvc().addPhysicalProduct('s1', body({}, { name: '   ' }))).rejects.toThrow(/title/i);
   });
   it('capitalises the title and builds the slug from the full title', async () => {
     const svc = makeSvc();

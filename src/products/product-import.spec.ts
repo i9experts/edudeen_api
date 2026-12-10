@@ -48,10 +48,10 @@ describe('validateImportRow (same rules as the single-product form)', () => {
     expect((r.body?.variants as any[])[0]).toMatchObject({ price: 1500, compareAtPrice: 1800, stock: 5, shippingWeight: '0.6 kg' });
     expect(r.body?.tags).toEqual(['a', 'b']);
   });
-  it('title too short, missing description, bad price and missing weight all report their own field', () => {
+  it('missing description, bad price and missing weight report their own field (a short title is allowed)', () => {
     const r = validateImportRow('physical', { title: 'Abacus', description: '', price: 'Rs 1,500', shipping_weight: '' }, 'PKR', 5);
     expect(r.ok).toBe(false);
-    expect(r.errors.map((e) => e.field).sort()).toEqual(['description', 'price', 'shipping_weight', 'title']);
+    expect(r.errors.map((e) => e.field).sort()).toEqual(['description', 'price', 'shipping_weight']);
     expect(r.row).toBe(5);
   });
   it('compare-at must be above the price; PKR decimals are refused', () => {
