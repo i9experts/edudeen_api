@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { SmartSearchService } from 'src/ai-studio/features/smart-search.service';
+import { ImageSearchService } from 'src/ai-studio/features/image-search.service';
 import { DatabaseService } from 'src/database/databaseservice';
 import { ProductsService } from 'src/products/products.service';
 import { StoreService } from 'src/store/store.service';
@@ -22,7 +23,28 @@ export class SearchService {
     // Phase 5: optional AI fallback for zero-result searches (EN / Urdu / Roman Urdu -> filters). Absent/unavailable AI = plain search only.
     @Optional() private readonly smartSearch?: SmartSearchService,
     @Optional() private readonly growth?: GrowthTrackingService,
+    @Optional() private readonly imageSearch?: ImageSearchService,
   ) {}
+
+  /** Photo search: Claude describes the picture, the catalogue is scored against that, best match first. Photo is never stored. */
+  async searchByImage(buffer: Buffer, mimeType: 'image/jpeg' | 'image/png' | 'image/webp', userId: string | null, viewerId: string | null, rateKey: string | null) {
+    const empty = { total: 0, products: [] as any[] };
+    if (!this.imageSearch) return { success: true, available: false, message: 'Search by photo is not available right now.', data: empty };
+    const out = await this.imageSearch.search(buffer, mimeType, userId, rateKey);
+    if (!out.ok && out.reason === 'limit') {
+      throw new HttpException({ success: false, message: 'You have used all your photo searches for today. Please try again tomorrow, or search by typing.' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (!out.ok) {
+      const message = out.reason === 'unreadable' ? 'We could not read this photo. Try a clearer one.' : 'Search by photo is not available right now.';
+      return { success: true, available: out.reason === 'unreadable', message, data: empty };
+    }
+    const reading = { kind: out.reading.kind, title: out.reading.titleText, subject: out.reading.subject, classLevel: out.reading.classLevel, keywords: out.terms };
+    if (out.notLearning) return { success: true, available: true, message: 'This does not look like a book or learning item.', reading, data: empty };
+    const shaped = out.ranked.length ? await this.productsService.getShapedProductsByIds(out.ranked.map((r) => r.id), viewerId) : [];
+    const byId = new Map<string, any>(shaped.map((p: any) => [String(p._id ?? p.id), p]));
+    const products = out.ranked.map((r) => byId.get(r.id)).filter(Boolean);
+    return { success: true, available: true, reading, data: { total: products.length, products } };
+  }
 
   private get r() {
     return this.databaseService.repositories;

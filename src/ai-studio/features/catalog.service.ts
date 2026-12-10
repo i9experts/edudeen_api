@@ -111,6 +111,18 @@ export class AiCatalogService {
     return cards.slice(0, limit);
   }
 
+  /** Raw live products matching ANY of the keywords (name/tags/description/category), popular first: candidates for image-search scoring. */
+  async keywordCandidates(keywords: string[], limit = 150): Promise<any[]> {
+    const kws = normalizeFilters({ keywords }).keywords;
+    if (!kws.length) return [];
+    const stores = await this.r.storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean();
+    const re = new RegExp(kws.map(escapeRe).join('|'), 'i');
+    const cats: any[] = await this.r.categoryModel.find({ name: re, isDelete: false }, { _id: 1 }).limit(10).lean();
+    const filter = buildProductFilter({ keywords: kws }, stores.map((s: any) => s._id.toString()), cats.map((c) => c._id.toString()));
+    const rows: any[] = await this.r.productModel.find(filter).select('name nameUr tags description author publisher').sort({ purchaseCount: -1, viewCount: -1 }).limit(limit).lean();
+    return rows.map((p) => ({ ...p, id: p._id.toString(), description: String(p.description ?? '').slice(0, 1500) }));
+  }
+
   /** Ids of active, buyable products that satisfy the structured filters (keywords ignored): the bounded candidate set for semantic ranking. */
   async candidateIds(f: SearchFilters, limit = 1500): Promise<string[]> {
     const stores = await this.r.storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean();

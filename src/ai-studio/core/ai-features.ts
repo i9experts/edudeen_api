@@ -30,6 +30,7 @@ export const AI_FEATURE_DEFS = {
   ask_data:          { label: 'Admin ask-your-data',       group: 'platform', credits: 0 },
   voice_search:      { label: 'Voice search (browser speech to text)', group: 'platform', credits: 0 },
   semantic_search:   { label: 'Semantic search (embeddings)', group: 'platform', credits: 0 },
+  image_search:      { label: 'Search by photo (Claude vision)', group: 'platform', credits: 0 },
   // --- Phase 5 follow-ups ---
   quiz_generator:    { label: 'Quiz generator',            group: 'studio',   credits: 8 },
   // --- Marketing ---

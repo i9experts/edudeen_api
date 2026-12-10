@@ -21,6 +21,7 @@ import { AiFlagsService } from './core/ai-flags.service';
 import { AiPublicController, AiSellerController, AiAdminController } from './ai-features.controller';
 import { AiCatalogService } from './features/catalog.service';
 import { SmartSearchService } from './features/smart-search.service';
+import { ImageSearchService } from './features/image-search.service';
 import { AssistantService } from './features/assistant.service';
 import { ReviewsAiService } from './features/reviews-ai.service';
 import { TranslateService } from './features/translate.service';
@@ -81,8 +82,9 @@ import { AiCronService } from './core/ai-cron.service';
     CodRiskService, InsightsService, HelpBotService, StudioExtrasService, ModerationAiService, AskDataService,
     // Phase 5 follow-ups: embeddings/semantic search, quiz + PDF draft products, TTS adapter, opt-in weekly digest, AI cron jobs
     EmbeddingService, SemanticIndexService, QuizService, TtsService, WeeklyDigestService, AiCronService,
+    ImageSearchService,
   ],
   // The scheduler recovers stale credit holds (see SchedulerService.recoverStaleAiStudioHolds).
-  exports: [AiStudioCreditsService, AiService, AiFlagsService, SmartSearchService, HelpBotService],
+  exports: [AiStudioCreditsService, AiService, AiFlagsService, SmartSearchService, HelpBotService, ImageSearchService],
 })
 export class AiStudioModule {}

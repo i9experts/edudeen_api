@@ -1,7 +1,11 @@
 /* eslint-disable prettier/prettier */
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { clampInt, queryString } from '../products/product-public-view.util';
-import { Body, Controller, Delete, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
+import { memoryStorage } from 'multer';
+import { assertRasterImage } from '../common/file-signature.util';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from 'src/auth/guards/optional-jwt-auth.guard';
 import { SearchService } from './search.service';
@@ -23,6 +27,21 @@ export class SearchController {
     // suggest=1 = search-as-you-type preview: don't save half-typed terms to the buyer's history.
     const userId = query.suggest === '1' ? null : req.user?.userId ?? null;
     return this.searchService.searchProducts(queryString(query.q, 100) ?? '', page, limit, userId, req.user?.userId ?? null, query.exact === '1', query.suggest !== '1');
+  }
+
+  /**
+   * Search by photo (guests allowed). The browser sends a small JPEG/PNG/WebP; the server checks the real bytes, asks Claude to
+   * describe it (key stays server-side) and returns the best-matching products first. The photo is not stored.
+   */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 8, ttl: 60_000 } })
+  @Post('by-image')
+  @UseInterceptors(FileInterceptor('image', { storage: memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  searchByImage(@Req() req: any, @UploadedFile() file?: { buffer?: Buffer }) {
+    if (!file?.buffer?.length) throw new BadRequestException('Please choose a photo.');
+    const mime = assertRasterImage(file) as 'image/jpeg' | 'image/png' | 'image/webp';
+    const userId = req.user?.userId ?? null;
+    return this.searchService.searchByImage(file.buffer, mime, userId, userId, req.ip ?? null);
   }
 
   /** Public: popular search terms across all buyers (for the search box). */
