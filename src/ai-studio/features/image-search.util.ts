@@ -53,6 +53,11 @@ export function searchTermsFromReading(r: ImageReading): string[] {
   return [...new Set(out.map((t) => t.slice(0, 40)).filter((t) => t.length >= 2))].slice(0, 14);
 }
 
+/** The printed-title words (3+ letters), used to ask the database for products that contain ALL of them first. */
+export function titleWordsOf(r: ImageReading): string[] {
+  return [...new Set(words(r.titleText))].slice(0, 6);
+}
+
 export interface ScorableProduct { name?: string; nameUr?: string | null; tags?: string[]; description?: string; author?: string | null; publisher?: string | null }
 
 /**

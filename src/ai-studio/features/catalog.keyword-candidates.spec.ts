@@ -1,35 +1,59 @@
 import { AiCatalogService } from './catalog.service';
 
-describe('AiCatalogService.keywordCandidates', () => {
-  const chain = (rows: any[], spy: (f: any) => void) => ({
-    find: (f: any) => { spy(f); return { select: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) }; },
+/** Chainable mongoose-like query that resolves to `rows`. */
+const q = (rows: any[]) => { const o: any = {}; for (const m of ['select', 'sort', 'limit', 'maxTimeMS']) o[m] = () => o; o.lean = async () => rows; return o; };
+
+function make(textRows: (search: string) => any[], regexRows: any[] = []) {
+  const finds: any[] = [];
+  const productModel = {
+    find: (filter: any) => { finds.push(filter); return filter.$text ? q(textRows(filter.$text.$search)) : q(regexRows); },
+  };
+  const db: any = { repositories: {
+    storeModel: { find: () => ({ lean: async () => [{ _id: 's1' }] }) },
+    categoryModel: { find: () => ({ limit: () => ({ lean: async () => [] }) }) },
+    productModel,
+  } };
+  return { svc: new AiCatalogService(db), finds };
+}
+const P = (id: string, extra: any = {}) => ({ _id: id, name: id, storeId: 's1', description: '', ...extra });
+
+describe('AiCatalogService.keywordCandidates (text index)', () => {
+  it('asks for products containing ALL title words first, then any word without generic ones', async () => {
+    const { svc, finds } = make((s) => (s.startsWith('"') ? [P('both')] : [P('both'), P('other')]));
+    const out = await svc.keywordCandidates(['social', 'studies', 'class', 'geography'], 5, ['social', 'studies', 'geography']);
+    expect(finds[0].$text.$search).toBe('"social" "studies" "geography"');
+    expect(finds[1].$text.$search).toBe('social studies geography'); // "class" is generic, left out
+    expect(out.map((p) => p.id)).toEqual(['both', 'other']); // AND matches first, no duplicates
   });
 
-  it('looks at name/tag matches first and only then fills with description-only matches', async () => {
-    const filters: any[] = [];
-    const nameHit = { _id: 'a1', name: 'Social Studies & Geography Class 1', tags: [], description: 'x' };
-    const descHit = { _id: 'b2', name: 'Unrelated', tags: [], description: 'mentions social studies' };
-    let call = 0;
-    const productModel = { find: (f: any) => { filters.push(f); const rows = call++ === 0 ? [nameHit] : [descHit]; return { select: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) }; } };
+  it('never filters by popularity or by a list of all stores in the query', async () => {
+    const { svc, finds } = make(() => Array.from({ length: 30 }, (_, i) => P('p' + i)));
+    await svc.keywordCandidates(['maths'], 50, []);
+    expect(finds).toHaveLength(1);
+    expect(JSON.stringify(finds[0])).not.toMatch(/storeId|purchaseCount/);
+  });
+
+  it('falls back to regex lookups when the text index finds too little (partial words)', async () => {
+    const { svc, finds } = make(() => [], [P('r1')]);
+    const out = await svc.keywordCandidates(['mathematic'], 10, []);
+    expect(finds.some((f) => f.$or)).toBe(true);
+    expect(out.map((p) => p.id)).toContain('r1');
+  });
+
+  it('drops rows of stores that are not active', async () => {
+    const { svc } = make(() => [P('ok'), P('gone', { storeId: 'dead' })]);
+    const out = await svc.keywordCandidates(['maths'], 10, []);
+    expect(out.map((p) => p.id)).toEqual(['ok']);
+  });
+
+  it('survives a text-index failure (index still building) through the fallback', async () => {
+    const finds: any[] = [];
     const db: any = { repositories: {
       storeModel: { find: () => ({ lean: async () => [{ _id: 's1' }] }) },
       categoryModel: { find: () => ({ limit: () => ({ lean: async () => [] }) }) },
-      productModel,
+      productModel: { find: (f: any) => { finds.push(f); if (f.$text) { const o: any = {}; for (const m of ['sort', 'limit', 'maxTimeMS']) o[m] = () => o; o.lean = async () => { throw new Error('text index required'); }; return o; } return q([P('r1')]); } },
     } };
-    const out = await new AiCatalogService(db).keywordCandidates(['social', 'studies'], 5);
-    expect(out.map((p) => p.id)).toEqual(['a1', 'b2']);
-    // tier 1 never searches descriptions; tier 2 only does, and skips what tier 1 already found
-    expect(JSON.stringify(filters[0].$or)).not.toMatch(/description/);
-    expect(filters[1].$or.every((c: any) => 'description' in c)).toBe(true);
-    expect(filters[1]._id.$nin).toEqual(['a1']);
-  });
-
-  it('skips the description pass when the name pass already filled the list', async () => {
-    let calls = 0;
-    const rows = [{ _id: 'a', name: 'n' }, { _id: 'b', name: 'n' }];
-    const productModel = { find: () => { calls++; return { select: () => ({ sort: () => ({ limit: () => ({ lean: async () => rows }) }) }) }; } };
-    const db: any = { repositories: { storeModel: { find: () => ({ lean: async () => [{ _id: 's' }] }) }, categoryModel: { find: () => ({ limit: () => ({ lean: async () => [] }) }) }, productModel } };
-    await new AiCatalogService(db).keywordCandidates(['social'], 2);
-    expect(calls).toBe(1);
+    const out = await new AiCatalogService(db).keywordCandidates(['maths'], 10, []);
+    expect(out.map((p) => p.id)).toContain('r1'); // (the mock ignores $nin, a real database does not repeat rows)
   });
 });

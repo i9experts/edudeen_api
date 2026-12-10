@@ -24,6 +24,11 @@ export interface SearchFilters {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Pure: sanitise filters coming from the model (or the user) into the strict shape we query with. */
+/** Below this many text-index hits the regex fallback also runs (partial words, tiny catalogues). */
+const TEXT_ENOUGH = 20;
+/** Words that appear in thousands of listings and say nothing about WHICH book it is. */
+const GENERIC_TERMS = new Set(['class', 'grade', 'level', 'book', 'books', 'guide', 'edition', 'for', 'the', 'and', 'with', 'new']);
+
 export function normalizeFilters(raw: any): SearchFilters {
   const f: SearchFilters = { keywords: [] };
   const kws = Array.isArray(raw?.keywords) ? raw.keywords : typeof raw?.keywords === 'string' ? raw.keywords.split(/\s+/) : [];
@@ -111,34 +116,71 @@ export class AiCatalogService {
     return cards.slice(0, limit);
   }
 
-  /** Raw live products matching ANY of the keywords (name/tags/description/category), popular first: candidates for image-search scoring. */
-  async keywordCandidates(keywords: string[], limit = 300): Promise<any[]> {
+  /**
+   * Raw live products that best match ANY of the keywords, best first: candidates for image-search scoring.
+   * Stage 1 = MongoDB weighted text index (`product_text_search`: name > tags > author > description), ranked by relevance
+   * INSIDE the database, so the cost does not grow with catalogue size (the cut is by relevance, never by popularity).
+   * Stage 2 (only when the index finds fewer than `TEXT_ENOUGH` rows, i.e. partial words / tiny catalogues): bounded regex
+   * lookup on name/tags, then descriptions. Store status is checked on the returned rows only, never by loading every store.
+   */
+  async keywordCandidates(keywords: string[], limit = 300, titleWords: string[] = []): Promise<any[]> {
     const kws = normalizeFilters({ keywords }).keywords;
     if (!kws.length) return [];
-    const stores = await this.r.storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean();
-    const re = new RegExp(kws.map(escapeRe).join('|'), 'i');
-    const cats: any[] = await this.r.categoryModel.find({ name: re, isDelete: false }, { _id: 1 }).limit(10).lean();
-    const storeIds = stores.map((s: any) => s._id.toString());
-    const base = { status: 'active', isDelete: false, isTest: { $ne: true }, storeId: { $in: storeIds } };
-    const sel = 'name nameUr tags description author publisher';
-    const sort = { purchaseCount: -1, viewCount: -1 } as const;
-    // Tier 1: the word is in the NAME / tags / category. Common words ("social", "studies", "class") sit in thousands of
-    // descriptions, so a popularity-sorted cut of description matches would push the real product out of the candidate list.
-    const nameOrs: any[] = [];
-    for (const k of kws) { const re = new RegExp(escapeRe(k), 'i'); nameOrs.push({ name: re }, { nameUr: re }, { tags: re }); }
-    if (cats.length) nameOrs.push({ categoryId: { $in: cats.map((c) => c._id.toString()) } });
-    const first: any[] = await this.r.productModel.find({ ...base, $or: nameOrs }).select(sel).sort(sort).limit(limit).lean();
-    let rows = first;
-    // Tier 2: fill what is left with description-only matches.
-    if (first.length < limit) {
-      const descOrs = kws.map((k) => ({ description: new RegExp(escapeRe(k), 'i') }));
-      const seen = first.map((p) => p._id);
-      const more: any[] = await this.r.productModel.find({ ...base, _id: { $nin: seen }, $or: descOrs }).select(sel).sort(sort).limit(limit - first.length).lean();
-      rows = [...first, ...more];
-    }
-    return rows.map((p) => ({ ...p, id: p._id.toString(), description: String(p.description ?? '').slice(0, 1500) }));
-  }
+    const sel = 'name nameUr tags description author publisher storeId';
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true } };
 
+    const terms = [...new Set(kws.join(' ').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length >= 2))].slice(0, 24);
+    const textFind = async (search: string): Promise<any[]> => {
+      try {
+        return await this.r.productModel
+          .find({ ...base, $text: { $search: search } }, { name: 1, nameUr: 1, tags: 1, description: 1, author: 1, publisher: 1, storeId: 1, score: { $meta: 'textScore' } })
+          .sort({ score: { $meta: 'textScore' } })
+          .limit(limit)
+          .maxTimeMS(5000)
+          .lean();
+      } catch { return []; /* index still building or unavailable: the fallback below covers it */ }
+    };
+    let rows: any[] = [];
+    // 1) Products whose text contains EVERY printed-title word (quoted words are AND-ed by MongoDB). The text score has no
+    //    rarity weighting, so common words ("class", "social") would otherwise outrank the one product that has them all.
+    const must = [...new Set(titleWords.map((w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')).filter((w) => w.length >= 3))].slice(0, 6);
+    if (must.length >= 2) rows = await textFind(must.map((w) => `"${w}"`).join(' '));
+    // 2) Any of the words, generic ones left out, ranked by relevance.
+    const distinct = terms.filter((w) => !GENERIC_TERMS.has(w));
+    if (distinct.length && rows.length < limit) {
+      const seenIds = new Set(rows.map((p) => String(p._id)));
+      rows = [...rows, ...(await textFind(distinct.join(' '))).filter((p) => !seenIds.has(String(p._id)))].slice(0, limit);
+    }
+    if (rows.length < TEXT_ENOUGH) {
+      const sort = { purchaseCount: -1, viewCount: -1 } as const;
+      const re = new RegExp(kws.map(escapeRe).join('|'), 'i');
+      const cats: any[] = await this.r.categoryModel.find({ name: re, isDelete: false }, { _id: 1 }).limit(10).lean();
+      const nameOrs: any[] = [];
+      for (const k of kws) { const r = new RegExp(escapeRe(k), 'i'); nameOrs.push({ name: r }, { nameUr: r }, { tags: r }); }
+      if (cats.length) nameOrs.push({ categoryId: { $in: cats.map((c) => c._id.toString()) } });
+      const seen: any[] = rows.map((p) => p._id);
+      const first: any[] = await this.r.productModel.find({ ...base, _id: { $nin: seen }, $or: nameOrs }).select(sel).sort(sort).limit(limit).maxTimeMS(4000).lean();
+      rows = [...rows, ...first];
+      if (rows.length < limit) {
+        const descOrs = kws.map((k) => ({ description: new RegExp(escapeRe(k), 'i') }));
+        const more: any[] = await this.r.productModel.find({ ...base, _id: { $nin: rows.map((p) => p._id) }, $or: descOrs }).select(sel).sort(sort).limit(limit - rows.length).maxTimeMS(4000).lean();
+        rows = [...rows, ...more];
+      }
+    }
+
+    // Only products of ACTIVE stores (one small lookup for the stores that actually appear in the result).
+    const storeIds = [...new Set(rows.map((p) => String(p.storeId ?? '')).filter(Boolean))];
+    const rowsWithStore: any[] = rows;
+    let activeStores = new Set<string>();
+    if (storeIds.length) {
+      const ok: any[] = await this.r.storeModel.find({ _id: { $in: storeIds }, status: 'active', isDelete: false }, { _id: 1 }).lean();
+      activeStores = new Set(ok.map((s) => String(s._id)));
+    }
+    return rowsWithStore
+      .filter((p) => !p.storeId || activeStores.has(String(p.storeId)))
+      .slice(0, limit)
+      .map((p) => ({ ...p, id: p._id.toString(), description: String(p.description ?? '').slice(0, 1500) }));
+  }
   /** Ids of active, buyable products that satisfy the structured filters (keywords ignored): the bounded candidate set for semantic ranking. */
   async candidateIds(f: SearchFilters, limit = 1500): Promise<string[]> {
     const stores = await this.r.storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean();

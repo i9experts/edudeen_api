@@ -527,6 +527,15 @@ ProductSchema.index({ createdByStaffId: 1 }, { partialFilterExpression: { create
 // Products hidden because they ran out of stock (small set; the stock sync looks them up every minute).
 ProductSchema.index({ pausedByStockAt: 1 }, { partialFilterExpression: { pausedByStockAt: { $type: 'date' } } });
 
+// Weighted text index for search by photo (ai-studio image-search): relevance-ranked over the WHOLE catalogue, so it keeps
+// working at millions of products. `default_language: 'none'` = no stemming / stop words (Urdu, Roman Urdu, English alike).
+// `language_override` MUST point at a field no product has: Product.language ('ur' | 'en' | 'ar' | 'mixed') would
+// otherwise be read by MongoDB as a text-language override and reject the write.
+ProductSchema.index(
+  { name: 'text', nameUr: 'text', originalTitle: 'text', tags: 'text', author: 'text', publisher: 'text', description: 'text' },
+  { name: 'product_text_search', default_language: 'none', language_override: '_textLangUnused', weights: { name: 10, nameUr: 10, originalTitle: 6, tags: 5, author: 3, publisher: 2, description: 1 } },
+);
+
 ProductSchema.index({ curricula: 1 });
 ProductSchema.index({ audiences: 1 });
 ProductSchema.index({ sellerId: 1 });

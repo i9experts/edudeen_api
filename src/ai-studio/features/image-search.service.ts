@@ -5,7 +5,7 @@ import { RedisService } from 'src/redis/redis.service';
 import { AiService } from '../core/ai.service';
 import { AiFlagsService } from '../core/ai-flags.service';
 import { AiCatalogService } from './catalog.service';
-import { IMAGE_SEARCH_SCHEMA, ImageReading, normalizeReading, rankByReading, searchTermsFromReading } from './image-search.util';
+import { IMAGE_SEARCH_SCHEMA, ImageReading, normalizeReading, rankByReading, searchTermsFromReading, titleWordsOf } from './image-search.util';
 
 const CACHE_TTL_S = 24 * 3600;
 
@@ -83,7 +83,7 @@ export class ImageSearchService {
     if (!reading.isLearningProduct && !reading.titleText) return { ok: true, reading, terms: [], ranked: [], notLearning: true };
     const terms = searchTermsFromReading(reading);
     if (!terms.length) return { ok: true, reading, terms, ranked: [], notLearning: false };
-    const candidates = await this.catalog.keywordCandidates(terms, 150);
+    const candidates = await this.catalog.keywordCandidates(terms, 300, titleWordsOf(reading));
     return { ok: true, reading, terms, ranked: rankByReading(candidates, reading, 48), notLearning: false };
   }
 }
