@@ -197,7 +197,9 @@ const RULES: Rule[] = [
 ];
 
 /** Everything a signed-in person may always do (own session, uploads, notifications, own profile). */
-const BASE_ALLOW = [/^\/api\/auth(\/|$)/i, /^\/api\/upload(\/|$)/i, /^\/api\/notifications(\/|$)/i, /^\/api\/users(\/|$)/i];
+const BASE_ALLOW = [/^\/api\/auth(\/|$)/i, /^\/api\/upload(\/|$)/i, /^\/api\/notifications(\/|$)/i, /^\/api\/users(\/|$)/i,
+  // Search by photo is a POST only because it carries a file; it just reads the catalogue (same as a normal search).
+  /^\/api\/search\/by-image$/i];
 
 /** The permission a STAFF token needs for this request; `null` = allowed; `DENY` = never. */
 export function permissionForRequest(method: string, rawPath: string): string | null {

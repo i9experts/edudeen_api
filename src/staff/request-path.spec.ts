@@ -69,3 +69,11 @@ describe('maintenance path matching', () => {
     expect(blockingScope(m, 'GET', '/API/Admin/x')).toBeNull();
   });
 });
+
+describe('staff and search by photo', () => {
+  it('lets any staff member use photo search, but not other unlisted writes', () => {
+    expect(permissionForRequest('POST', '/api/search/by-image')).toBeNull();
+    expect(permissionForRequest('POST', '/API/search/by-image/')).toBeNull();
+    expect(permissionForRequest('POST', '/api/search/other')).toBe(DENY);
+  });
+});
