@@ -41,4 +41,23 @@ describe('image-search util', () => {
   it('scores nothing for an unrelated product', () => {
     expect(scoreProduct({ name: 'Football', tags: [], description: '' }, reading)).toBe(0);
   });
+
+  it('matches whole class numbers: "class 5" is not "class 59" or "class 50"', () => {
+    const r = normalizeReading({ isLearningProduct: true, kind: 'book', titleText: '', classLevel: 'class 5', keywords: ['class 5'] });
+    const hit = scoreProduct({ name: 'Maths Workbook Class 5', tags: [], description: '' }, r);
+    expect(hit).toBeGreaterThan(0);
+    expect(scoreProduct({ name: 'Maths Workbook Class 5 Part 2', tags: [], description: '' }, r)).toBeGreaterThan(0);
+    expect(scoreProduct({ name: 'Popular Class 59 Guide', tags: [], description: '' }, r)).toBe(0);
+    expect(scoreProduct({ name: 'Practice Class 50', tags: ['class 500'], description: 'class 5000' }, r)).toBe(0);
+  });
+
+  it('still matches the start of a longer word (maths -> mathematics)', () => {
+    const r = normalizeReading({ isLearningProduct: true, kind: 'book', titleText: '', subject: 'math', keywords: ['math'] });
+    expect(scoreProduct({ name: 'Mathematics Practice Book', tags: [], description: '' }, r)).toBeGreaterThan(0);
+  });
+
+  it('does not match a word hidden in the middle of another word', () => {
+    const r = normalizeReading({ isLearningProduct: true, kind: 'book', titleText: '', keywords: ['art'] });
+    expect(scoreProduct({ name: 'Smart Notebook', tags: [], description: '' }, r)).toBe(0);
+  });
 });

@@ -47,6 +47,16 @@ export function normalizeReading(raw: any): ImageReading {
 const norm = (s: unknown) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 const words = (s: string) => norm(s).split(' ').filter((w) => w.length >= 3);
 
+/**
+ * Does the (already normalised) text contain `needle` at the START of a word? A needle that ends in a digit must also end
+ * its word, so "class 5" matches "class 5 maths" but not "class 59" or "class 50".
+ */
+function hasTerm(hay: string, needle: string): boolean {
+  if (!needle) return false;
+  const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(^| )' + esc + (/\d$/.test(needle) ? '( |$)' : '')).test(hay);
+}
+
 /** Search words used to fetch candidates: title words + subject + class + keywords (all lowercase, <= 14). */
 export function searchTermsFromReading(r: ImageReading): string[] {
   const out = [...words(r.titleText), ...words(r.authorText), ...words(r.subject), ...(r.classLevel ? [r.classLevel] : []), ...r.keywords];
@@ -72,21 +82,21 @@ export function scoreProduct(p: ScorableProduct, r: ImageReading): number {
   let s = 0;
   const title = norm(r.titleText);
   if (title.length >= 4) {
-    if (name.includes(title) || (name.length >= 4 && title.includes(name))) s += 12;
+    if (hasTerm(name, title) || (name.length >= 4 && title.includes(name))) s += 12;
     const tw = words(r.titleText);
-    if (tw.length) s += 6 * (tw.filter((w) => name.includes(w)).length / tw.length);
+    if (tw.length) s += 6 * (tw.filter((w) => hasTerm(name, w)).length / tw.length);
   }
   const aw = words(r.authorText);
-  if (aw.length) s += 4 * (aw.filter((w) => author.includes(w) || name.includes(w)).length / aw.length);
+  if (aw.length) s += 4 * (aw.filter((w) => hasTerm(author, w) || hasTerm(name, w)).length / aw.length);
   for (const k of r.keywords.map(norm).filter(Boolean)) {
-    if (name.includes(k)) s += 3;
-    else if (tags.includes(k)) s += 2;
-    else if (desc.includes(k)) s += 1;
+    if (hasTerm(name, k)) s += 3;
+    else if (hasTerm(tags, k)) s += 2;
+    else if (hasTerm(desc, k)) s += 1;
   }
   const sub = norm(r.subject);
-  if (sub && (name.includes(sub) || tags.includes(sub))) s += 3;
+  if (sub && (hasTerm(name, sub) || hasTerm(tags, sub))) s += 3;
   const cls = norm(r.classLevel);
-  if (cls && (name.includes(cls) || tags.includes(cls))) s += 2;
+  if (cls && (hasTerm(name, cls) || hasTerm(tags, cls))) s += 2;
   return Math.round(s * 100) / 100;
 }
 
