@@ -112,14 +112,30 @@ export class AiCatalogService {
   }
 
   /** Raw live products matching ANY of the keywords (name/tags/description/category), popular first: candidates for image-search scoring. */
-  async keywordCandidates(keywords: string[], limit = 150): Promise<any[]> {
+  async keywordCandidates(keywords: string[], limit = 300): Promise<any[]> {
     const kws = normalizeFilters({ keywords }).keywords;
     if (!kws.length) return [];
     const stores = await this.r.storeModel.find({ status: 'active', isDelete: false }, { _id: 1 }).lean();
     const re = new RegExp(kws.map(escapeRe).join('|'), 'i');
     const cats: any[] = await this.r.categoryModel.find({ name: re, isDelete: false }, { _id: 1 }).limit(10).lean();
-    const filter = buildProductFilter({ keywords: kws }, stores.map((s: any) => s._id.toString()), cats.map((c) => c._id.toString()));
-    const rows: any[] = await this.r.productModel.find(filter).select('name nameUr tags description author publisher').sort({ purchaseCount: -1, viewCount: -1 }).limit(limit).lean();
+    const storeIds = stores.map((s: any) => s._id.toString());
+    const base = { status: 'active', isDelete: false, isTest: { $ne: true }, storeId: { $in: storeIds } };
+    const sel = 'name nameUr tags description author publisher';
+    const sort = { purchaseCount: -1, viewCount: -1 } as const;
+    // Tier 1: the word is in the NAME / tags / category. Common words ("social", "studies", "class") sit in thousands of
+    // descriptions, so a popularity-sorted cut of description matches would push the real product out of the candidate list.
+    const nameOrs: any[] = [];
+    for (const k of kws) { const re = new RegExp(escapeRe(k), 'i'); nameOrs.push({ name: re }, { nameUr: re }, { tags: re }); }
+    if (cats.length) nameOrs.push({ categoryId: { $in: cats.map((c) => c._id.toString()) } });
+    const first: any[] = await this.r.productModel.find({ ...base, $or: nameOrs }).select(sel).sort(sort).limit(limit).lean();
+    let rows = first;
+    // Tier 2: fill what is left with description-only matches.
+    if (first.length < limit) {
+      const descOrs = kws.map((k) => ({ description: new RegExp(escapeRe(k), 'i') }));
+      const seen = first.map((p) => p._id);
+      const more: any[] = await this.r.productModel.find({ ...base, _id: { $nin: seen }, $or: descOrs }).select(sel).sort(sort).limit(limit - first.length).lean();
+      rows = [...first, ...more];
+    }
     return rows.map((p) => ({ ...p, id: p._id.toString(), description: String(p.description ?? '').slice(0, 1500) }));
   }
 
