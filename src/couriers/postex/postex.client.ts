@@ -52,9 +52,17 @@ export class PostexClient {
 
   /** Cities PostEx delivers to (guide 3.1). */
   async deliveryCities(): Promise<string[]> {
-    const j = await this.call('GET', '/v2/get-operational-city?operationalCityType=Delivery');
-    const list: any[] = Array.isArray(j?.dist) ? j.dist : [];
-    return [...new Set(list.filter((c) => String(c?.isDeliveryCity) !== 'false').map((c) => String(c?.operationalCityName ?? '').trim()).filter(Boolean))].sort();
+    const read = (j: any): string[] => {
+      const raw = j?.dist ?? j?.data ?? j;
+      const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.cities) ? raw.cities : [];
+      return [...new Set(list
+        .filter((c) => typeof c === 'string' || (c?.isDeliveryCity !== false && String(c?.isDeliveryCity) !== 'false'))
+        .map((c) => (typeof c === 'string' ? c : String(c?.operationalCityName ?? c?.cityName ?? c?.name ?? '')).trim())
+        .filter(Boolean))].sort();
+    };
+    const typed = read(await this.call('GET', '/v2/get-operational-city?operationalCityType=Delivery'));
+    // Some accounts answer the filtered call with an empty list: ask for every operational city instead.
+    return typed.length ? typed : read(await this.call('GET', '/v2/get-operational-city'));
   }
 
   /** Pickup / return addresses on the account (guide 3.2). */

@@ -76,6 +76,14 @@ describe('PostexClient', () => {
     expect(init.headers.token).toBe('tok');
   });
 
+  it('falls back to every operational city when the delivery filter returns none', async () => {
+    const fetcher = jest.fn()
+      .mockResolvedValueOnce(res({ statusCode: '200', dist: [] }))
+      .mockResolvedValueOnce(res({ statusCode: '200', dist: [{ operationalCityName: 'Quetta' }, 'Hyderabad'] }));
+    expect(await new PostexClient('tok', fetcher).deliveryCities()).toEqual(['Hyderabad', 'Quetta']);
+    expect(fetcher.mock.calls[1][0]).toMatch(/get-operational-city$/);
+  });
+
   it('returns PDFs as buffers and PostEx errors as PostexError', async () => {
     const pdf = new PostexClient('tok', jest.fn().mockResolvedValue(res(null, 200, 'application/pdf')));
     expect((await pdf.airwayBills(['A1'])).toString()).toContain('%PDF');

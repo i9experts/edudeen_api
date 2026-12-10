@@ -81,7 +81,7 @@ export class PostexAdminController {
 
   @Get('cities')
   async cities(@Query('refresh') refresh?: string) {
-    return { success: true, data: await this.settings.cities(refresh === '1') };
+    return { success: true, data: refresh === '1' ? await this.settings.refreshCities() : await this.settings.cities() };
   }
 
   @Get('parcels')
