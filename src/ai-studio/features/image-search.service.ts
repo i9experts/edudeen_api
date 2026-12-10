@@ -5,6 +5,7 @@ import { RedisService } from 'src/redis/redis.service';
 import { AiService } from '../core/ai.service';
 import { AiFlagsService } from '../core/ai-flags.service';
 import { AiCatalogService } from './catalog.service';
+import { ImageSearchBudgetService } from './image-search-budget.service';
 import { IMAGE_SEARCH_SCHEMA, ImageReading, normalizeReading, rankByReading, searchTermsFromReading, titleWordsOf } from './image-search.util';
 
 const CACHE_TTL_S = 24 * 3600;
@@ -33,6 +34,7 @@ export class ImageSearchService {
     private readonly flags: AiFlagsService,
     private readonly catalog: AiCatalogService,
     @Optional() private readonly redis?: RedisService,
+    @Optional() private readonly budget?: ImageSearchBudgetService,
   ) {}
 
   get available(): boolean { return this.ai.isAvailable(); }
@@ -40,6 +42,8 @@ export class ImageSearchService {
   async search(buffer: Buffer, mimeType: 'image/jpeg' | 'image/png' | 'image/webp', userId: string | null, rateKey: string | null): Promise<ImageSearchOutcome> {
     if (!this.ai.isAvailable()) return { ok: false, reason: 'unavailable' };
     if (!(await this.flags.isEnabled('image_search'))) return { ok: false, reason: 'disabled' };
+    // Monthly money limit reached (the switch itself is turned off right after the call that crossed it).
+    if (this.budget && (await this.budget.isOver())) return { ok: false, reason: 'disabled' };
 
     // Daily cap per person (account when signed in, else IP). Every upload counts, cached or not. Fails open without Redis
     // (the per-minute throttle on the route still applies).
@@ -71,6 +75,7 @@ export class ImageSearchService {
           }],
         });
         reading = normalizeReading(r.json);
+        void this.budget?.afterCall(); // may switch the feature off + alert the owner when this call used up the month's limit
         try { await this.redis?.set(key, JSON.stringify(reading), CACHE_TTL_S); } catch { /* ignore */ }
       } catch (e) {
         const status = (e as any)?.getStatus?.();

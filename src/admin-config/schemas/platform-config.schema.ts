@@ -44,6 +44,9 @@ export class AiConfig {
   // storeOverrides: { [storeId]: ['feature_key' | '__all'] } disables features for one store.
   @Prop({ type: Object, default: {} }) featureFlags: Record<string, boolean>;
   @Prop({ type: Object, default: {} }) storeOverrides: Record<string, string[]>;
+  // "Search by photo" money guard: { monthlyLimitUsd (default 2), autoOff (default true), autoOffMonth 'YYYY-MM', autoOffAt }.
+  // Read/written only through ImageSearchBudgetService.
+  @Prop({ type: Object, default: {} }) imageSearchBudget: Record<string, any>;
 }
 export const AiConfigSchema = SchemaFactory.createForClass(AiConfig);
 

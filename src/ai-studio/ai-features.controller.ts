@@ -4,7 +4,8 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { IsBoolean, IsIn, IsInt, IsMongoId, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ImageSearchBudgetService } from './features/image-search-budget.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -35,6 +36,11 @@ import { TtsService } from './providers/tts.service';
 class FlagDto {
   @IsString() @MaxLength(40) feature: string;
   @IsBoolean() enabled: boolean;
+}
+class ImageSearchBudgetDto {
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.5) @Max(1000) monthlyLimitUsd?: number;
+  @IsOptional() @IsBoolean() autoOff?: boolean;
+  @IsOptional() @IsBoolean() enable?: boolean;
 }
 class StoreOverrideDto {
   @IsMongoId() storeId: string;
@@ -272,8 +278,27 @@ export class AiAdminController {
   constructor(
     private readonly ai: AiService, private readonly flags: AiFlagsService, private readonly db: DatabaseService,
     private readonly activityLog: ActivityLogService, private readonly moderation: ModerationAiService, private readonly askData: AskDataService,
-    private readonly semantic: SemanticIndexService,
+    private readonly semantic: SemanticIndexService, private readonly imageBudget: ImageSearchBudgetService,
   ) {}
+
+  /** Search by photo: this month's estimated spend, the monthly limit and whether the guard switched the feature off. */
+  @Get('image-search-budget')
+  async imageSearchBudget() {
+    return { success: true, data: await this.imageBudget.status() };
+  }
+
+  /** Change the monthly limit / auto-off, and optionally turn the feature on or off (on is refused while the limit is still reached). */
+  @Put('image-search-budget')
+  async setImageSearchBudget(@Req() req: any, @Body() dto: ImageSearchBudgetDto) {
+    await this.imageBudget.update(dto);
+    const parts = [
+      dto.monthlyLimitUsd !== undefined ? `monthly limit $${dto.monthlyLimitUsd}` : null,
+      dto.autoOff !== undefined ? `auto-off ${dto.autoOff ? 'on' : 'off'}` : null,
+      dto.enable !== undefined ? `feature ${dto.enable ? 'turned on' : 'turned off'}` : null,
+    ].filter(Boolean).join(', ');
+    await this.audit(req, 'image_search_budget_updated', `Search by photo budget: ${parts || 'no change'}`);
+    return { success: true, data: await this.imageBudget.status() };
+  }
 
   /** Semantic-search index state (needs VOYAGE_API_KEY; otherwise `available:false`). */
   @Get('embeddings/status')
@@ -318,8 +343,12 @@ export class AiAdminController {
   @Put('flags')
   async setFlag(@Req() req: any, @Body() dto: FlagDto) {
     if (dto.feature !== '__all' && !isAiFeatureKey(dto.feature)) throw new HttpException({ success: false, message: 'Unknown AI feature' }, HttpStatus.BAD_REQUEST);
+    // Switching photo search on while this month's limit is still reached would just trip it off again: say why instead.
+    if (dto.feature === 'image_search' && dto.enabled) await this.imageBudget.assertCanEnable();
     await this.db.repositories.platformConfigModel.findOneAndUpdate({}, { $set: { [`aiConfig.featureFlags.${dto.feature}`]: dto.enabled } }, { upsert: true, setDefaultsOnInsert: true });
+    if (dto.feature === 'image_search' && dto.enabled) await this.db.repositories.platformConfigModel.updateOne({}, { $unset: { 'aiConfig.imageSearchBudget.autoOffMonth': '', 'aiConfig.imageSearchBudget.autoOffAt': '' } });
     this.flags.invalidate();
+    this.imageBudget.invalidate();
     await this.audit(req, 'ai_feature_toggled', `AI feature ${dto.feature} ${dto.enabled ? 'enabled' : 'disabled'} platform-wide`);
     return { success: true, message: 'Saved' };
   }

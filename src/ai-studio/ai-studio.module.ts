@@ -22,6 +22,8 @@ import { AiPublicController, AiSellerController, AiAdminController } from './ai-
 import { AiCatalogService } from './features/catalog.service';
 import { SmartSearchService } from './features/smart-search.service';
 import { ImageSearchService } from './features/image-search.service';
+import { ImageSearchBudgetService } from './features/image-search-budget.service';
+import { EmailService } from '../otp/services/email.service';
 import { AssistantService } from './features/assistant.service';
 import { ReviewsAiService } from './features/reviews-ai.service';
 import { TranslateService } from './features/translate.service';
@@ -82,7 +84,7 @@ import { AiCronService } from './core/ai-cron.service';
     CodRiskService, InsightsService, HelpBotService, StudioExtrasService, ModerationAiService, AskDataService,
     // Phase 5 follow-ups: embeddings/semantic search, quiz + PDF draft products, TTS adapter, opt-in weekly digest, AI cron jobs
     EmbeddingService, SemanticIndexService, QuizService, TtsService, WeeklyDigestService, AiCronService,
-    ImageSearchService,
+    ImageSearchService, ImageSearchBudgetService, EmailService,
   ],
   // The scheduler recovers stale credit holds (see SchedulerService.recoverStaleAiStudioHolds).
   exports: [AiStudioCreditsService, AiService, AiFlagsService, SmartSearchService, HelpBotService, ImageSearchService],
