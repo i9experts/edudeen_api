@@ -112,6 +112,15 @@ export class PostexSettingsService {
   }
 
   /** PostEx's delivery cities (cached for a day; a failed refresh keeps the last list). */
+  /** Admin "Refresh from PostEx": shows PostEx's own error instead of an empty list. */
+  async refreshCities(): Promise<string[]> {
+    let list: string[];
+    try { list = await this.client().deliveryCities(); } catch (e: any) { throw new BadRequestException(`PostEx: ${e?.message ?? 'could not read cities'}`); }
+    if (!list.length) throw new BadRequestException('PostEx answered, but its city list was empty. Ask PostEx to enable delivery cities on this account.');
+    await this.patch({ cities: list, citiesAt: new Date() });
+    return list;
+  }
+
   async cities(force = false): Promise<string[]> {
     const s = await this.get();
     const fresh = s.citiesAt && Date.now() - new Date(s.citiesAt).getTime() < DAY;

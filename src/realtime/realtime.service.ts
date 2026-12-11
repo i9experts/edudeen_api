@@ -7,7 +7,7 @@ const IGNORED = new Set(['auth', 'realtime', 'health', 'upload', 'webhooks-test'
 
 /** A write on one of these also changes the listed topics (the screens that show the result). */
 const ALIASES: Record<string, string[]> = {
-  payment: ['orders', 'finance', 'notifications'],
+  payment: ['orders', 'finance', 'notifications', 'wallet'],
   checkout: ['orders', 'finance', 'cart'],
   webhooks: ['orders', 'finance', 'premium'],
   stripe: ['orders', 'finance'],
@@ -50,7 +50,7 @@ const PUBLIC_TOPICS = new Set(['catalog', 'products', 'config', 'banners', 'spot
 /** Everything a signed-in user's private screens may show; sent to a user when they receive a notification. */
 export const PRIVATE_TOPICS = [
   'orders', 'finance', 'returns', 'refunds', 'customers', 'analytics', 'marketing', 'messaging', 'messages', 'cart', 'wishlist',
-  'premium', 'reviews', 'plans', 'users', 'payouts', 'loyalty', 'product-questions', 'promotions', 'children', 'store',
+  'premium', 'reviews', 'plans', 'users', 'payouts', 'loyalty', 'product-questions', 'promotions', 'children', 'store', 'wallet',
 ];
 
 const HEX24 = /^[0-9a-f]{24}$/;

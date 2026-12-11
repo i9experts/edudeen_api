@@ -91,7 +91,7 @@ export class AdminModerationService {
       this.r.productModel.find({ _id: { $in: listingIds } }, { name: 1, sellerId: 1 }),
       this.r.sellerModel.find({ _id: { $in: sellerReportTargetIds } }, { name: 1 }),
       reviewIds.length
-        ? this.r.ratingModel.find({ _id: { $in: reviewIds } }, { rating: 1, comments: { $slice: 1 }, isDelete: 1, orderId: 1 }).lean<any[]>()
+        ? this.r.ratingModel.find({ _id: { $in: reviewIds } }, { rating: 1, comments: { $slice: 1 }, isDelete: 1, orderId: 1, media: 1, video: 1 }).lean<any[]>()
         : Promise.resolve([] as any[]),
     ]);
     const reviewById = new Map(reviews.map((rv) => [String(rv._id), rv]));
@@ -123,6 +123,10 @@ export class AdminModerationService {
         itemLabel: `${stars}review ${snippet}${review.isDelete ? ' — already removed' : ''}`,
         sellerName: null,
         orderId: review.orderId ?? null,
+        reviewMedia: {
+          photos: Array.isArray(review.media) ? review.media.filter((m: unknown) => typeof m === 'string') : [],
+          video: review.video?.url ? { url: review.video.url, posterUrl: review.video.posterUrl ?? null } : null,
+        },
       };
     });
   }

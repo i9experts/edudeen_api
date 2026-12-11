@@ -57,6 +57,18 @@ export class PaymentController {
     return this.paymentService.freeCheckout(userId, body);
   }
 
+  // Pays the WHOLE order from the buyer's wallet credit (same currency as the checkout). Server re-checks the balance
+  // with an atomic guarded debit; nothing is charged when the order cannot be placed.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @UseInterceptors(IdempotencyInterceptor)
+  @Post('wallet')
+  async walletPayment(@Req() req: any, @Body() body: any) {
+    const { userId } = req.user;
+    return this.paymentService.walletPayment(userId, body);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Get('status')

@@ -90,6 +90,7 @@ import { RetentionModule } from './retention/retention.module';
 import { EmailAlertsModule } from './email-alerts/email-alerts.module';
 import { ChildrenModule } from './children/children.module';
 import { PremiumModule } from './premium/premium.module';
+import { WalletModule } from './wallet/wallet.module';
 import { StaffModule } from './staff/staff.module';
 import { AdminStoresModule } from './admin-stores/admin-stores.module';
 import { StoreTeamModule } from './store-team/store-team.module';
@@ -199,6 +200,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     EmailAlertsModule,
     ChildrenModule,
     PremiumModule,
+    WalletModule,
     StaffModule,
     AdminStoresModule,
     StoreTeamModule,

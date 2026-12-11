@@ -118,6 +118,8 @@ export class DeliveryOfferService {
 
   /** The popup's facts for this checkout (null when the offer is off). */
   async checkoutView(checkout: any) {
+    // Pickup-point orders have their own flat fee and no cash/advance part: the free-delivery popup never applies.
+    if (checkout?.deliveryType === 'pickup') return null;
     const { s, city, e } = await this.eligibilityFor(checkout);
     if (!s.enabled) return null;
     const lines: any[] = (checkout.shippingByStore as any[]) ?? [];

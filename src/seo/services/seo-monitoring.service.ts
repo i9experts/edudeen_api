@@ -5,6 +5,7 @@ import { DatabaseService } from 'src/database/databaseservice';
 import { SeoIntegrationsService } from './seo-integrations.service';
 
 import { clampInt } from 'src/common/query-safety.util';
+import { SITE_ORIGIN } from '../site-origin';
 const FLUSH_INTERVAL_MS = 10_000;
 const MAX_BUFFER_SIZE = 5_000; // oldest-drop safety valve under extreme load
 
@@ -205,8 +206,8 @@ export class SeoMonitoringService implements OnModuleInit, OnModuleDestroy {
       this.db.repositories.storeModel.find({ status: 'active', isDelete: false }).sort({ followersCount: -1 }).limit(limit * 0.3).select('slug').lean(),
     ]);
     return [
-      ...(topProducts as any[]).map((p) => `https://edudeen.com/product/${p.slug}`),
-      ...(topStores as any[]).map((s) => `https://edudeen.com/${s.slug}`),
+      ...(topProducts as any[]).map((p) => `${SITE_ORIGIN}/product/${p.slug}`),
+      ...(topStores as any[]).map((s) => `${SITE_ORIGIN}/shop/${s.slug}`),
     ];
   }
 

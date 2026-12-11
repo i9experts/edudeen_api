@@ -4,6 +4,7 @@ import { DatabaseService } from 'src/database/databaseservice';
 import { ActivityLogService } from 'src/activity-log/activity-log.service';
 import { UpdatePlatformSeoSettingsDto } from '../dto/update-platform-seo-settings.dto';
 import { UpsertSeoRuleDto } from '../dto/seo-rule.dto';
+import { SITE_ORIGIN } from '../site-origin';
 
 const SINGLETON_KEY = 'global';
 
@@ -27,14 +28,14 @@ const DEFAULT_ORGANIZATION_SCHEMA = {
   '@context': 'https://schema.org',
   '@type': 'Organization',
   name: 'Edudeen',
-  url: 'https://edudeen.com',
+  url: SITE_ORIGIN,
 };
 
 const DEFAULT_WEBSITE_SCHEMA = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
   name: 'Edudeen',
-  url: 'https://edudeen.com',
+  url: SITE_ORIGIN,
 };
 
 /**
@@ -149,6 +150,6 @@ export class PlatformSeoService {
     // Rows saved with the old one-line default (or nothing) get the full default; an admin-edited body is kept as is.
     const stored = (settings.robotsTxtBody ?? '').trim();
     const body = !stored || stored === 'User-agent: *\nDisallow: /api/' ? DEFAULT_ROBOTS_BODY : settings.robotsTxtBody;
-    return `${body.replace(/\s+$/, '')}\n\nSitemap: https://edudeen.com/sitemap.xml\n`;
+    return `${body.replace(/\s+$/, '')}\n\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`;
   }
 }

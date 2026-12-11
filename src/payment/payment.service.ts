@@ -33,6 +33,7 @@ import { ShippingRatesService } from 'src/checkout/shipping-rates.service';
 import { ShippingQuoteService } from 'src/checkout/shipping-quote.service';
 import type { CodCollector } from 'src/checkout/courier-settings.util';
 import type { HostedRedirect, VerifiedCallback } from './providers/payment-provider.types';
+import { WalletService } from '../wallet/wallet.service';
 
 /** The id of the Order that actually holds this store's items (a checkout yields up to two Orders —
  *  digital and physical — and a gift card / reward voucher belongs to ONE store). Falls back to the
@@ -71,6 +72,7 @@ export class PaymentService {
     @Optional() private readonly trust?: TrustService,
     @Optional() private readonly trustAdvance?: TrustAdvanceService,
     @Optional() private readonly deliveryOffer?: DeliveryOfferService,
+    @Optional() private readonly wallet?: WalletService,
   ) {
     const secretKey = this.configService
       .get<string>('STRIPE_SECRET_KEY')
@@ -340,6 +342,8 @@ export class PaymentService {
     // creation already hides 'split' as an option when this would fail, but
     // this endpoint doesn't trust that client-side state alone.
     if (useSplit) {
+      if ((checkout as any).deliveryType === 'pickup')
+        throw new BadRequestException('Part cash on delivery is not available for pickup-point orders. Please pay the full amount online.');
       const physicalStoreIds = [...new Set(physicalItems.map((i: any) => i.storeId))];
       const codDisabledStores = await this.codBlockedStores(physicalStoreIds as string[]);
       if (codDisabledStores.length > 0) {
@@ -1668,6 +1672,172 @@ export class PaymentService {
     };
   }
 
+  // ── Buyer wallet (store credit) ─────────────────────────────────────────────────────────────────────────────────────
+  // The wallet pays the WHOLE order (no partial payments). It is a payment method, not a discount: item prices, fees and
+  // seller credit are untouched, and the orders are created exactly like a paid card order (isPaid), so sellers are
+  // credited on fulfilment the same way. Serialised per buyer (like free checkout) so two taps cannot both pass the
+  // balance check.
+  private readonly walletTails = new Map<string, Promise<unknown>>();
+
+  async walletPayment(userId: string, body: any) {
+    const prev = this.walletTails.get(userId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(() => this.walletPaymentInner(userId, body));
+    const tail = run.catch(() => undefined);
+    this.walletTails.set(userId, tail);
+    void tail.then(() => { if (this.walletTails.get(userId) === tail) this.walletTails.delete(userId); });
+    return run;
+  }
+
+  private async walletPaymentInner(userId: string, body: any) {
+    const { checkoutId, currency } = body ?? {};
+    if (!checkoutId) throw new BadRequestException('checkoutId is required');
+    if (!this.wallet) throw new BadRequestException('Wallet payments are not available right now');
+
+    const { checkoutModel, paymentTransactionModel, orderModel, addressModel, productVariantModel, cartModel } =
+      this.databaseService.repositories;
+
+    const checkout = await checkoutModel.findOne({ _id: checkoutId, userId, isDelete: false });
+    if (!checkout) throw new NotFoundException('Checkout not found');
+    if (checkout.status === 'completed') throw new BadRequestException('Checkout already completed');
+    if (checkout.status === 'cancelled') throw new BadRequestException('Checkout is cancelled');
+    if (checkout.status === 'expired') throw new BadRequestException('Checkout has expired');
+    if (checkout.expiredAt && checkout.expiredAt < new Date()) {
+      await checkoutModel.findByIdAndUpdate(checkout._id, { status: 'expired' });
+      throw new BadRequestException('Checkout has expired');
+    }
+    if (!WalletService.isSupportedCurrency(checkout.currency)) {
+      throw new BadRequestException('Your wallet cannot pay for this order — please choose another payment method.');
+    }
+    if (currency && String(currency).toUpperCase() !== String(checkout.currency).toUpperCase()) {
+      throw new BadRequestException('The wallet currency does not match this order — please refresh and try again.');
+    }
+    const total = this.round(checkout.totalAmount ?? 0);
+    if (!(total > 0)) {
+      throw new BadRequestException('There is nothing to pay for this order — if it is free, confirm it without a payment.');
+    }
+
+    await this.assertStoresStillActive(checkout);
+    await this.assertAppliedCouponStillValid(checkout);
+    await this.assertFreeLinesAllowed(userId, checkout);
+    for (const item of checkout.items as any[]) {
+      const variant = await productVariantModel.findOne({ _id: item.variantId, isDelete: false });
+      if (!variant) throw new BadRequestException(`Item not available: ${item.name}`);
+      const listPrice = Math.max(item.originalPrice ?? item.price ?? 0, item.priceBeforeCoupon ?? 0, item.priceBeforeGiftCard ?? 0);
+      if (variant.price > listPrice) {
+        throw new BadRequestException(`The price of "${item.name}" has changed — please start a new checkout.`);
+      }
+      if (item.type === 'physical' && !variant.unlimitedStock && variant.stock < item.quantity) {
+        throw new BadRequestException(`Insufficient stock for ${item.name}. Available: ${variant.stock}, required: ${item.quantity}`);
+      }
+    }
+    await this.assertGiftCardStillCovers(checkout);
+
+    // Cheap early answer; the atomic guarded debit below is what really prevents overspending.
+    const balance = await this.wallet.balanceOf(userId, checkout.currency);
+    if (Math.round(balance * 100) < Math.round(total * 100)) {
+      throw new BadRequestException('Your wallet balance is not enough for this order — please choose another payment method.');
+    }
+
+    const claimed: any = await this.claimCheckoutForPlacement(checkoutId, userId);
+    // One key per placement attempt: a failed attempt that was undone must not make a later retry look "already paid".
+    const attempt = new Date(claimed?.orderPlacementStartedAt ?? Date.now()).getTime();
+    const payKey = `wallet-order-${checkoutId}-${attempt}`;
+    const undoKey = `wallet-order-undo-${checkoutId}-${attempt}`;
+
+    let debited = false;
+    try {
+      const res = await this.wallet.debit(userId, checkout.currency, total, payKey, 'order_payment', {
+        checkoutId: String(checkoutId), note: 'Paid for an order with wallet credit',
+      });
+      if (res.insufficient) {
+        throw new BadRequestException('Your wallet balance is not enough for this order — please choose another payment method.');
+      }
+      debited = res.applied === true || res.already === true;
+    } catch (err) {
+      await this.releaseCheckoutPlacementClaim(checkoutId);
+      throw err;
+    }
+
+    let orders: any[];
+    try {
+      await checkoutModel.findByIdAndUpdate(checkoutId, { paymentType: 'wallet', status: 'payment_pending' });
+      const paid = { paymentType: 'wallet', isPaid: true };
+      orders = await this.createOrder(userId, checkout, orderModel, addressModel, paid, paid);
+    } catch (err) {
+      await this.releaseCheckoutPlacementClaim(checkoutId);
+      if (debited) {
+        // Put the money back; if even that fails the buyer's credit is stuck, which an admin must see.
+        try {
+          await this.wallet.credit(userId, checkout.currency, total, undoKey, 'order_refund', {
+            checkoutId: String(checkoutId), note: 'The order could not be placed - credit returned',
+          });
+        } catch (undoErr: any) {
+          await this.activityLogService
+            .log({
+              category: 'finance',
+              action: 'wallet_undo_failed',
+              description: `Wallet debit of ${total} ${checkout.currency} for checkout ${checkoutId} could not be returned after the order failed: ${undoErr?.message}`,
+              actorId: 'system', actorRole: 'system', isSecurityAlert: true, targetId: String(userId), targetType: 'user',
+            })
+            .catch(() => undefined);
+        }
+      }
+      throw err;
+    }
+    await this.cancelPendingCardIntents(checkoutId);
+
+    // Link the ledger row to the order(s) (best effort - display only).
+    try { await this.wallet.attachOrder(payKey, String(orders[0]?._id ?? '')); } catch { /* display only */ }
+
+    await paymentTransactionModel.create({
+      userId,
+      checkoutId: checkout._id.toString(),
+      orderIds: orders.map((o: any) => o._id.toString()),
+      paymentType: 'wallet',
+      amount: total,
+      currency: checkout.currency,
+      fxSnapshots: checkout.fxSnapshots,
+      status: 'completed',
+      stripePaymentIntentId: null,
+      stripeClientSecret: null,
+      paidAt: new Date(),
+    });
+
+    await checkoutModel.findByIdAndUpdate(checkoutId, { status: 'completed' });
+    await this.removeCheckedOutItemsFromCart(userId, checkout, cartModel);
+
+    return {
+      success: true,
+      message: 'Order placed successfully',
+      data: { orders: orders.map((o: any) => this.formatOrder(o)) },
+    };
+  }
+
+  /** Returns money to the buyer's wallet for a refund / cancellation / return of a WALLET-paid order. Idempotent per
+   *  `refKey`; never throws (the refund flow must not break) - a failure is logged for follow-up and `false` returned. */
+  async refundWalletForItems(order: any, amount: number, refKey: string): Promise<boolean> {
+    try {
+      if (!order || order.paymentType !== 'wallet') return false;
+      const value = this.round(Number(amount) || 0);
+      if (!(value > 0) || !this.wallet) return false;
+      const res = await this.wallet.credit(String(order.userId), order.currency, value, `wallet-refund-${refKey}`, 'order_refund', {
+        orderId: String(order._id), note: `Refund for order #${order.orderNumber ?? order._id}`,
+      });
+      return res.applied === true || res.already === true;
+    } catch (err: any) {
+      await this.activityLogService
+        .log({
+          storeId: order?.sellerOrders?.[0]?.storeId ?? 'platform',
+          category: 'finance',
+          action: 'wallet_refund_failed',
+          description: `Could not return ${amount} ${order?.currency} to the buyer's wallet for order ${order?._id} (${refKey}): ${err?.message}`,
+          actorId: 'system', actorRole: 'system', isSecurityAlert: true, targetId: String(order?._id ?? ''), targetType: 'order',
+        })
+        .catch(() => undefined);
+      return false;
+    }
+  }
+
   /**
    * Stores that cannot take COD: the seller opted out (Store.codEnabled === false), or has not set up Shipping yet
    * (same rule as the seller checklist). Server-side gate; the checkout `cod.available` flag only mirrors it.
@@ -1716,6 +1886,11 @@ export class PaymentService {
     if (hasDigital)
       throw new BadRequestException(
         'Cash on Delivery is not available for digital products',
+      );
+    // Server-side rule (a crafted request must not get around the offer list): no COD for pickup-point orders.
+    if ((checkout as any).deliveryType === 'pickup')
+      throw new BadRequestException(
+        'Cash on Delivery is not available when you collect from a pickup point. Please pay online.',
       );
 
     // Per-seller opt-out — a store can disable COD on its own listings.
@@ -2015,6 +2190,8 @@ export class PaymentService {
       currency: order.currency,
       deliveryAddress: order.shippingAddress ?? null,
       shippingEstimate: order.shippingEstimate ?? null,
+      deliveryType: order.deliveryType ?? null,
+      pickupPoint: order.pickupPoint ?? null,
       items: allItems,
       summary: {
         subtotal: order.subtotal,
@@ -2163,6 +2340,20 @@ export class PaymentService {
           zipCode: address.zipCode,
           country: typeof address.country === 'string' && /^[A-Za-z]{2}$/.test(address.country) ? address.country.toUpperCase() : null,
         };
+        // Pickup order: the parcel goes to the POINT; only the buyer's name + phone come from the saved address.
+        const pp = (checkout as any).deliveryType === 'pickup' ? (checkout as any).pickupPoint : null;
+        if (pp) {
+          shippingAddress = {
+            recipientName: address.recipientName,
+            phoneNumber: address.phoneNumber,
+            addressLine1: pp.address,
+            addressLine2: `Pickup point: ${pp.name}`,
+            city: pp.city,
+            state: pp.province || address.state,
+            zipCode: address.zipCode,
+            country: shippingAddress.country,
+          };
+        }
       }
     }
 
@@ -2408,6 +2599,9 @@ export class PaymentService {
         sellerOrders,
         shippingAddress,
         shippingEstimate: checkout.shippingEstimate ?? null,
+        ...((checkout as any).deliveryType === 'pickup'
+          ? { deliveryType: 'pickup', pickupPoint: (checkout as any).pickupPoint ?? null }
+          : {}),
         subtotal,
         shippingFee,
         taxAmount: 0,

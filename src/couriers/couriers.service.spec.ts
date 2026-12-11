@@ -58,6 +58,35 @@ describe('CouriersService', () => {
     fetchMock.mockRestore();
   });
 
+  describe('pickup orders (hold at a courier office)', () => {
+    const pickupOrder = (courier: string | null) => baseOrder({
+      paymentType: 'stripe', isPaid: true, deliveryType: 'pickup',
+      pickupPoint: { id: 'p1', name: 'PostEx Center Gulshan', address: 'Block 13-A, Gulshan', city: 'Karachi', province: 'Sindh', phone: '', hours: '', ...(courier ? { courier } : {}) },
+    });
+
+    it('refuses to book an order collected at an Edudeen partner point', async () => {
+      const { svc } = make(pickupOrder(null));
+      await expect(svc.createShipment('sel1', { orderId: 'o1', storeId: 's1', courier: 'postex' })).rejects.toThrow(/Edudeen pickup point/);
+    });
+
+    it("only the office's own courier may be used", async () => {
+      const { svc } = make(pickupOrder('postex'));
+      await expect(svc.createShipment('sel1', { orderId: 'o1', storeId: 's1', courier: 'leopards' })).rejects.toThrow(/must be booked with that courier/);
+    });
+
+    it("books to the office (not the buyer's home), no cash to collect", async () => {
+      const { svc } = make(pickupOrder('postex'));
+      const fetchMock = jest.spyOn(global, 'fetch' as any).mockResolvedValue({ status: 200, json: async () => ({ statusCode: '200', dist: { trackingNumber: 'PX7' } }) } as any);
+      const res = await svc.createShipment('sel1', { orderId: 'o1', storeId: 's1' }); // courier omitted -> the office's courier
+      expect(res.data).toMatchObject({ courier: 'postex', trackingNumber: 'PX7', codAmount: 0 });
+      const sent = String((fetchMock.mock.calls[0][1] as any).body);
+      expect(sent).toContain('HOLD AT OFFICE');
+      expect(sent).toContain('Karachi');
+      expect(sent).not.toContain('Lahore');
+      fetchMock.mockRestore();
+    });
+  });
+
   it("'self' / unset stores may book any courier; requiredCourier rules", () => {
     const { svc } = make(baseOrder());
     expect(svc.requiredCourier({ deliveryMethod: 'self' }, { shippingCourier: { courier: 'tcs' } })).toBeNull();

@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { ApiProperty } from '@nestjs/swagger';
-import { IsString, IsNumber, Min, Max, IsOptional, IsArray, IsIn, MaxLength, ArrayMaxSize } from 'class-validator';
+import { IsString, IsNumber, Min, Max, IsOptional, IsArray, IsIn, IsObject, MaxLength, ArrayMaxSize } from 'class-validator';
 
 export class EditReviewDto {
 
@@ -24,6 +24,11 @@ export class EditReviewDto {
   @MaxLength(1000, { each: true })
   @ArrayMaxSize(4)
   media?: string[];
+
+  @ApiProperty({ required: false, description: 'One short review video {url, posterUrl?}; null removes it' })
+  @IsOptional()
+  @IsObject()
+  video?: { url?: string; posterUrl?: string } | null;
 
   @ApiProperty({ required: false, enum: ['home', 'classroom', 'school'] })
   @IsOptional()

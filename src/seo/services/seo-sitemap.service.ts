@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DatabaseService } from 'src/database/databaseservice';
@@ -8,8 +8,9 @@ import { SITEMAP_URL_LIMIT_PER_CHUNK, SitemapType } from '../schemas/seo-sitemap
 
 import { STATIC_PAGES } from './seo-prerender.service';
 import { buildBrowseCombos } from './browse-combos.util';
+import { SITE_ORIGIN } from '../site-origin';
 
-const PLATFORM_ORIGIN = 'https://edudeen.com';
+const PLATFORM_ORIGIN = SITE_ORIGIN;
 
 /**
  * Chunked sitemap generation — see architecture plan Refinement #7. Each
@@ -20,7 +21,7 @@ const PLATFORM_ORIGIN = 'https://edudeen.com';
  * HTTP request) since a full-catalog rebuild can take real time.
  */
 @Injectable()
-export class SeoSitemapService {
+export class SeoSitemapService implements OnApplicationBootstrap {
   constructor(
     private readonly db: DatabaseService,
     @InjectQueue(QUEUE_NAMES.SEO_SITEMAP) private readonly sitemapQueue: Queue,
@@ -28,10 +29,24 @@ export class SeoSitemapService {
 
   /** Called by the admin/seller "regenerate" endpoint and by the daily cron — always queues, never runs inline. */
   async enqueueRegenerate(scope: { type?: SitemapType; storeId?: string } = {}): Promise<{ queued: true }> {
+    // BullMQ silently ignores add() when a job with the same id is still kept (completed jobs are kept), so a fixed id
+    // meant only the very first rebuild ever ran. The minute bucket still merges double clicks / several instances.
     await this.sitemapQueue.add(SEO_SITEMAP_REGENERATE_JOB, scope, {
-      jobId: `regen-${scope.type ?? 'all'}-${scope.storeId ?? 'platform'}`,
+      jobId: `regen-${scope.type ?? 'all'}-${scope.storeId ?? 'platform'}-${Math.floor(Date.now() / 60_000)}`,
     });
     return { queued: true };
+  }
+
+  /** After a deploy or restart: rebuild at once when the sitemap is missing or more than a day old. */
+  async onApplicationBootstrap() {
+    if (process.env.NODE_ENV === 'test') return;
+    try {
+      const latest: any = await this.db.repositories.seoSitemapCacheModel.findOne({}).sort({ generatedAt: -1 }).select('generatedAt').lean();
+      const at = latest?.generatedAt ? new Date(latest.generatedAt).getTime() : 0;
+      if (Date.now() - at > 24 * 3600_000) await this.enqueueRegenerate();
+    } catch {
+      // Never block start-up on the sitemap; the daily cron tries again.
+    }
   }
 
   async getStatus() {

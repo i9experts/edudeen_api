@@ -31,7 +31,9 @@ import { sanitizeDigitalForPublicView } from './product-public-view.util';
 import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE, RAIL_HIDDEN_EXCLUDE, notHiddenFromRecommendations, demoteLowQuality } from './home-rail.util';
 import { publishedHighlights } from 'src/store-theme/featured-products.util';
 import { verifyStoreOwnershipStrict } from 'src/common/store-ownership.util';
-import { classFilter, classIndex } from './class-levels';
+import { classFilter, classIndex, canonicalClass } from './class-levels';
+import { createHash } from 'crypto';
+import { buildProfile, profileIsEmpty, topKeys, recencyWeight, pickRecommended, reasonFor, type SignalProduct } from './recommended.util';
 import { assertPriceRules, assertDescriptionRule, assertStockRule, cleanShippingWeight } from './price-rules.util';
 import { splitEditForReview, overlayPendingEdit } from './product-edit-review.util';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -1268,6 +1270,103 @@ export class ProductsService {
     // Over-ask: some candidates may belong to a store that has since gone offline.
     const products = filterRailEligible(await this.getShapedProductsByIds(ids.slice(0, lim * 3), customerId ?? null)).slice(0, lim);
     return { success: true, data: { products } };
+  }
+
+  /**
+   * "Recommended for you" (rule-based, no AI): products related to what this buyer viewed, saved and bought, plus a
+   * search-term and class hint. Signed-in buyers use their stored history; guests send the ids from their own
+   * browser (`guestViewedIds`). Nothing relevant = empty list (the web hides the rail; never random products).
+   * Candidate ids are cached per buyer for 10 min, products are re-shaped per request. Fails soft.
+   */
+  async getRecommended(opts: { userId?: string | null; guestViewedIds?: string[]; classHint?: string | null; limit?: number }) {
+    const empty = { success: true, data: { products: [] as any[], reason: null as string | null, reasonKind: null as string | null } };
+    try {
+      const userId = opts.userId ?? null;
+      const lim = Math.min(24, Math.max(1, Math.floor(opts.limit ?? 12) || 12));
+      // The browser remembers viewed products by SLUG (ObjectIds are accepted too); anything else is dropped.
+      const rawGuest = [...new Set((opts.guestViewedIds ?? []).filter((x) => typeof x === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(x)))].slice(0, 20);
+      let guestIds = rawGuest.filter((x) => isValidObjectId(x));
+      const guestSlugs = rawGuest.filter((x) => !isValidObjectId(x));
+      if (!opts.userId && guestSlugs.length) { // signed-in buyers never use the guest list
+        const rows: any[] = await this.databaseService.repositories.productModel.find({ slug: { $in: guestSlugs }, isDelete: false }).select('_id').limit(20).lean();
+        guestIds = [...guestIds, ...rows.map((r) => String(r._id))];
+      }
+      const classHint = canonicalClass(opts.classHint ?? null);
+      if (!userId && !guestIds.length && !classHint) return empty;
+
+      const key = userId
+        ? `reco:v1:u:${userId}:${classHint ?? '-'}`
+        : `reco:v1:g:${createHash('sha1').update(`${[...guestIds].sort().join(',')}|${classHint ?? ''}`).digest('hex').slice(0, 24)}`;
+
+      // Cached value = [`#kind|label`, ...ids] so the reason survives the ids-only cache helper.
+      const cached = await this.cachedShelfIds(key, async () => {
+        const { productModel, recentlyViewedModel, wishListModel, orderModel, recentSearchModel } = this.databaseService.repositories as any;
+        let viewedIds: string[] = guestIds;
+        let wishIds: string[] = [];
+        let boughtIds: string[] = [];
+        let queries: string[] = [];
+        if (userId) {
+          const [rv, wl, ords, rs] = await Promise.all([
+            recentlyViewedModel.find({ userId }).sort({ updatedAt: -1 }).limit(30).select('productId').lean(),
+            wishListModel.find({ userId }).sort({ createdAt: -1 }).limit(20).select('productId').lean(),
+            orderModel.find({ userId, isPaid: true }).sort({ createdAt: -1 }).limit(10).select('sellerOrders.items.productId').lean(),
+            recentSearchModel.find({ userId }).sort({ updatedAt: -1 }).limit(5).select('query').lean(),
+          ]);
+          viewedIds = rv.map((r: any) => String(r.productId));
+          wishIds = wl.map((r: any) => String(r.productId));
+          boughtIds = ords.flatMap((o: any) => (o.sellerOrders ?? []).flatMap((so: any) => (so.items ?? []).map((i: any) => String(i.productId))));
+          queries = rs.map((r: any) => String(r.query ?? ''));
+        }
+        const kinds: Array<[string[], number]> = [[viewedIds, 1], [wishIds, 2], [boughtIds, 1.5]];
+        const weightOf = new Map<string, number>();
+        for (const [ids, kw] of kinds) {
+          ids.forEach((id, i) => { if (isValidObjectId(id)) weightOf.set(id, (weightOf.get(id) ?? 0) + recencyWeight(i, kw)); });
+        }
+        const signalIds = [...weightOf.keys()].slice(0, 60);
+        const signalDocs: any[] = signalIds.length
+          ? await productModel.find({ _id: { $in: signalIds } }).select('categoryId subCategoryId classFrom classTo educationLevel').lean()
+          : [];
+        const signals: SignalProduct[] = signalDocs.map((d) => ({ ...d, weight: weightOf.get(String(d._id)) ?? 0 }));
+        const profile = buildProfile(signals, { searchQueries: queries, classHint });
+        if (profileIsEmpty(profile)) return [];
+
+        const or: any[] = [];
+        const cats = topKeys(profile.categories, 3);
+        const subs = topKeys(profile.subCategories, 4);
+        if (cats.length) or.push({ categoryId: { $in: cats } });
+        if (subs.length) or.push({ subCategoryId: { $in: subs } });
+        const clsKeys = new Set(topKeys(profile.classes, 2));
+        if (profile.classHint) clsKeys.add(profile.classHint);
+        for (const c of clsKeys) { const f = classFilter(c); if (f) or.push(f); }
+        if (!or.length) return [];
+
+        const exclude = [...new Set([...viewedIds, ...wishIds, ...boughtIds])].filter((id) => isValidObjectId(id));
+        const query: any = {
+          status: 'active', isDelete: false, isTest: { $ne: true }, isListedOnEdudeen: { $ne: false },
+          ...RAIL_QUERY_EXCLUDE, ...RAIL_HIDDEN_EXCLUDE,
+          _id: { $nin: exclude },
+          $or: or,
+        };
+        await this.restrictToActiveStores(query, userId);
+        const candidates: any[] = await productModel.find(query)
+          .sort({ purchaseCount: -1, averageRating: -1, _id: -1 }).limit(120)
+          .select('name storeId categoryId subCategoryId classFrom classTo educationLevel purchaseCount averageRating').lean();
+        const ids = pickRecommended(profile, candidates, exclude, 40);
+        if (!ids.length) return [];
+        const r = reasonFor(profile, viewedIds.length > 0);
+        return [`#${r.kind}|${r.label}`, ...ids];
+      });
+
+      const head = cached[0]?.startsWith('#') ? cached[0] : null;
+      const ids = head ? cached.slice(1) : cached;
+      if (!ids.length) return empty;
+      const shaped = demoteLowQuality(notHiddenFromRecommendations(filterRailEligible(await this.getShapedProductsByIds(ids.slice(0, lim * 2), userId)) as any[])).slice(0, lim);
+      if (!shaped.length) return empty;
+      const [kind, ...labelParts] = (head ?? '#activity|Recommended for you').slice(1).split('|');
+      return { success: true, data: { products: shaped.map((p) => this.sanitizeDigitalForPublicView(p)), reason: labelParts.join('|'), reasonKind: kind } };
+    } catch {
+      return empty;
+    }
   }
 
   /** Free downloads: digital products with a 0 price, then paid ones that offer a free sample file (flagged `freeKind`). */

@@ -1,7 +1,8 @@
 /* eslint-disable prettier/prettier */
 import { Injectable } from '@nestjs/common';
+import { SITE_ORIGIN } from '../site-origin';
 
-const PLATFORM_ORIGIN = 'https://edudeen.com';
+const PLATFORM_ORIGIN = SITE_ORIGIN;
 
 /**
  * Pure, stateless JSON-LD builder — no DB access, no caching, just data-in/

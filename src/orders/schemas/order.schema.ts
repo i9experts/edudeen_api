@@ -565,6 +565,14 @@ export class Order {
   @Prop({ type: String, default: null })
   shippingEstimate: string | null;
 
+  // 'pickup' = the buyer collects from a pickup point; `shippingAddress` is then the POINT's address with the buyer's
+  // name + phone, and `pickupPoint` is the snapshot taken at checkout. null / absent = home delivery (all older orders).
+  @Prop({ type: String, enum: ['pickup'], default: null })
+  deliveryType: 'pickup' | null;
+
+  @Prop({ type: Object, default: null })
+  pickupPoint: { id: string; name: string; address: string; city: string; province: string; phone: string; hours: string } | null;
+
   @Prop({ required: true, default: 0 })
   subtotal: number;
 
@@ -649,7 +657,7 @@ export class Order {
   @Prop({ required: true })
   totalAmount: number;
 
-  @Prop({ enum: ['cash_on_delivery', 'stripe', 'manual_bank_transfer', 'jazzcash', 'easypaisa', 'free'], required: true })
+  @Prop({ enum: ['cash_on_delivery', 'stripe', 'manual_bank_transfer', 'jazzcash', 'easypaisa', 'free', 'wallet'], required: true })
   paymentType: string;
 
   // 'pending_verification' — manual bank-transfer order awaiting an admin to

@@ -31,7 +31,11 @@ describe('staff permission decisions are path-spelling independent', () => {
     same('GET', ['/api/admin/unknown', '/API/ADMIN/unknown/'], DENY);
     same('GET', ['/api/products/x', '/API/products/x'], null);
   });
-  it('malformed encoding is denied', () => expect(permissionForRequest('GET', '/api/%E0%A4%A')).toBe(DENY));
+  it('pickup points follow the config rights', () => {
+    same('GET', ['/api/admin/pickup-points', '/API/admin/pickup-points/'], 'config.view');
+    same('POST', ['/api/admin/pickup-points', '/api/admin/pickup-points/abc'], 'config.manage');
+  });
+  it('malformed encoding is denied',() => expect(permissionForRequest('GET', '/api/%E0%A4%A')).toBe(DENY));
 
   it('approval gate matches every spelling', () => {
     for (const p of ['/api/admin/finance/payouts/ID/approve', '/api/admin/finance/payouts/ID/approve/', '/API/admin/finance/payouts/ID/Approve', '//api//admin//finance//payouts//ID//approve'])

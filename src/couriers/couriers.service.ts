@@ -107,7 +107,16 @@ export class CouriersService {
 
     const { order, idx, so, store } = await this.loadSellerOrder(sellerId, storeId, orderId);
     // Store method / quoted courier decides the courier; the seller cannot book a different one.
-    const required = this.requiredCourier(store, so);
+    // A pickup order is sent to a courier OFFICE the buyer chose (hold at office), so that courier is the only choice.
+    const pickup = order.deliveryType === 'pickup' ? (order.pickupPoint as any) : null;
+    const pickupCourier: CourierId | null =
+      pickup?.courier === 'tcs' || pickup?.courier === 'leopards' || pickup?.courier === 'postex' ? pickup.courier : null;
+    if (pickup && !pickupCourier) {
+      throw new BadRequestException(
+        'This order is collected at an Edudeen pickup point, not a courier office. Hand it over there and enter the tracking details yourself.',
+      );
+    }
+    const required = pickupCourier ?? this.requiredCourier(store, so);
     const courierId = body.courier || required;
     if (!courierId) throw new BadRequestException('orderId, storeId and courier are required');
     if (required && body.courier && body.courier !== required) {
@@ -120,7 +129,10 @@ export class CouriersService {
     if (so.shipment?.trackingNumber) throw new BadRequestException('A shipment is already booked for this order');
     if (isOnHold(order)) throw new BadRequestException("This order is on hold by the Edudeen team — don't book a courier yet");
     const a = order.shippingAddress;
-    if (!a?.addressLine1 || !a?.city || !a?.phoneNumber) throw new BadRequestException('The delivery address is incomplete');
+    if (pickup) {
+      // The parcel goes to the office; the buyer's address only supplies the name and phone the office will ask for.
+      if (!a?.recipientName || !a?.phoneNumber) throw new BadRequestException("The buyer's name or phone number is missing");
+    } else if (!a?.addressLine1 || !a?.city || !a?.phoneNumber) throw new BadRequestException('The delivery address is incomplete');
 
     // Per-package paid state wins on a multi-seller COD order (this package may already be collected).
     const isCod = order.paymentType === 'cash_on_delivery' && !order.isPaid && so.isPaid !== true;
@@ -141,7 +153,7 @@ export class CouriersService {
       weight = sum > 0 ? Math.round(sum * 1000) / 1000 : 0;
     }
     // PostEx: every parcel leaves from the Edudeen warehouse, and the city must be one PostEx delivers to (its own spelling).
-    let city = String(a.city);
+    let city = String(pickup ? pickup.city : a.city);
     let pickupAddressCode: string | null = null;
     let dropOff: string | null = null;
     if (adapter.id === 'postex' && this.postex) {
@@ -164,7 +176,9 @@ export class CouriersService {
       consignee: {
         name: a.recipientName,
         phone: a.phoneNumber,
-        address: [a.addressLine1, a.addressLine2].filter(Boolean).join(', '),
+        address: pickup
+          ? `HOLD AT OFFICE - ${[pickup.name, pickup.address].filter(Boolean).join(', ')}`.slice(0, 250)
+          : [a.addressLine1, a.addressLine2].filter(Boolean).join(', '),
         city,
       },
       pickupAddressCode,
@@ -172,7 +186,7 @@ export class CouriersService {
       weightKg: weight > 0 ? weight : 0.5,
       codAmount,
       description: so.items.map((i: any) => i.name).join(', ').slice(0, 150),
-      remarks: `Edudeen order ${order.orderNumber ?? ''}`.trim(),
+      remarks: `${pickup ? 'Hold at office - customer will collect. ' : ''}Edudeen order ${order.orderNumber ?? ''}`.trim(),
     };
 
     const res = await adapter.createShipment(input);

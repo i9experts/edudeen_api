@@ -30,6 +30,11 @@ describe('staff rights for exports, pending counts and held FX rates', () => {
     expect(permissionForRequest('POST', '/api/admin/pending-counts')).toBe(DENY);
   });
 
+  it('buyer wallet credit has no staff rule: owner only (default deny)', () => {
+    expect(permissionForRequest('POST', '/api/admin/wallet/credit')).toBe(DENY);
+    expect(permissionForRequest('GET', '/api/admin/wallet/abc')).toBe(DENY);
+  });
+
   it('held FX rates have no staff rule: owner only (default deny)', () => {
     expect(permissionForRequest('GET', '/api/admin/fx/held')).toBe(DENY);
     expect(permissionForRequest('POST', '/api/admin/fx/held/abc/confirm')).toBe(DENY);

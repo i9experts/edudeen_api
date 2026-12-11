@@ -4,6 +4,7 @@ import { DatabaseService } from 'src/database/databaseservice';
 import { RedisService } from 'src/redis/redis.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
 import { SeoSchemaGeneratorService } from './seo-schema-generator.service';
+import { SITE_ORIGIN } from '../site-origin';
 
 export type SeoEntityType = 'product' | 'category' | 'store';
 
@@ -22,7 +23,7 @@ export interface ResolvedSeoMeta {
   jsonLd: Record<string, any>[];
 }
 
-const PLATFORM_ORIGIN = 'https://edudeen.com';
+const PLATFORM_ORIGIN = SITE_ORIGIN;
 const CACHE_TTL_SECONDS = 600; // 10 min — same order of magnitude as analytics-cache.util's convention
 const META_DESCRIPTION_MAX = 155;
 const DEFAULT_DESCRIPTION = 'Edudeen is an education marketplace: worksheets, books, digital downloads and courses for home and classroom from verified sellers.';
