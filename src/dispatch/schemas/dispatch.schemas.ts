@@ -66,6 +66,8 @@ export class DispatchJob {
   @Prop({ type: Number, default: 0 }) amount: number;
   @Prop({ type: String, default: null }) currency: string | null;
   @Prop({ type: String, default: null }) buyerCity: string | null;
+  /** Buyer collects from a pickup point (office name + courier). null / absent = home delivery (all older jobs). */
+  @Prop({ type: Object, default: null }) pickupPoint: { name: string; city: string | null; courier: string | null } | null;
 
   @Prop({ type: String, enum: DISPATCH_STATUSES, default: 'new', index: true })
   status: DispatchStatus;

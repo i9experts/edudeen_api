@@ -127,7 +127,7 @@ export class DispatchService {
     const orders: any[] = await this.db.repositories.orderModel
       .find({ _id: { $in: orderIds } })
       .select(
-        'orderNumber paymentType isPaid orderStatus isDelete shippingAddress currency sellerOrders',
+        'orderNumber paymentType isPaid orderStatus isDelete shippingAddress currency sellerOrders deliveryType pickupPoint',
       )
       .lean();
     return this.createForOrderDocs(orders);
@@ -172,6 +172,14 @@ export class DispatchService {
             ) || 0,
           currency: o.currency ?? null,
           buyerCity: o.shippingAddress?.city ?? null,
+          pickupPoint:
+            o.deliveryType === 'pickup' && o.pickupPoint?.name
+              ? {
+                  name: String(o.pickupPoint.name).slice(0, 120),
+                  city: o.pickupPoint.city ? String(o.pickupPoint.city).slice(0, 60) : null,
+                  courier: o.pickupPoint.courier ? String(o.pickupPoint.courier).slice(0, 20) : null,
+                }
+              : null,
           status: 'new' as DispatchStatus,
           history: [{ action: 'created', at: new Date(), actorRole: 'system' }],
         };
@@ -206,7 +214,7 @@ export class DispatchService {
         'sellerOrders.status': { $in: ['pending', 'processing'] },
       })
       .select(
-        'orderNumber paymentType isPaid orderStatus isDelete shippingAddress currency sellerOrders',
+        'orderNumber paymentType isPaid orderStatus isDelete shippingAddress currency sellerOrders deliveryType pickupPoint',
       )
       .limit(2000)
       .lean();
@@ -964,6 +972,7 @@ export class DispatchService {
       amount: r.amount ?? 0,
       currency: r.currency ?? null,
       buyerCity: r.buyerCity ?? null,
+      pickupPoint: r.pickupPoint ?? null,
       status: r.status,
       createdAt: r.createdAt,
       acknowledgedAt: r.acknowledgedAt ?? null,
