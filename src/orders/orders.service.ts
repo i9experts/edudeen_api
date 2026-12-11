@@ -26,6 +26,8 @@ import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
 import { isPackagePaid } from './package-paid.util';
 import { cancelBlockReason } from './order-action-rules.util';
+import { cleanReturnShipment, cleanDeliveryFailed, MAX_DELIVERY_ATTEMPTS } from './return-shipment.util';
+import { deliveryIssueBlockedReason } from '../admin-orders/order-actions.util';
 import {
   buyerOrderStatus, buyerFeedbackFlags, isNotReceivedOpen, confirmReceivedBlockReason, notReceivedBlockReason, cleanNotReceivedReason,
 } from './order-delivery.util';
@@ -187,6 +189,9 @@ export class OrdersService {
             returnReason: item.returnReason ?? null,
             returnRejectReason: item.returnRejectReason ?? null,
             returnRequestedAt: item.returnRequestedAt ?? null,
+            // The buyer's return parcel (carrier + tracking number) and whether the seller already received it.
+            returnShipment: item.returnShipment ?? null,
+            returnFollowUp: item.returnFollowUp ?? null,
             // Would a review of this line be accepted? Same rule as RatingService.addReview (paid +
             // delivered, or paid + not refunded for digital). Computed from the data already loaded here,
             // so it costs no extra query.
@@ -817,6 +822,9 @@ export class OrdersService {
         status: so.status,
         cancelReason: so.cancelReason ?? null,
         cancelledAt: so.cancelledAt ?? null,
+        // Failed delivery attempts recorded on this package (by the seller or the Edudeen team).
+        deliveryAttempts: so.deliveryAttempts ?? 0,
+        deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({ kind: d.kind, reason: d.reason ?? null, note: d.note ?? null, rescheduledFor: d.rescheduledFor ?? null, at: d.at ?? null })),
         // Buyer feedback on delivery (record only).
         buyerConfirmedAt: so.buyerConfirmedAt ?? null,
         notReceived: so.notReceivedAt
@@ -2110,6 +2118,111 @@ export class OrdersService {
       targetType: 'order',
     });
     return { success: true, message: 'Updated', data: { followUp: step } };
+  }
+
+  /**
+   * The buyer records the parcel they sent back (carrier + tracking number) after an APPROVED item return.
+   * Record only: no status change, no money. Allowed until the seller marks the item received; the buyer may
+   * correct it meanwhile (each save is added to the trail).
+   */
+  async sendReturnBack(userId: string, orderId: string, body: any) {
+    const { storeId, itemId } = body ?? {};
+    if (!storeId || !isValidObjectId(String(storeId))) throw new BadRequestException('storeId is required');
+    if (!itemId || !isValidObjectId(String(itemId))) throw new BadRequestException('itemId is required');
+    const shipment = cleanReturnShipment(body);
+    const { orderModel } = this.databaseService.repositories;
+
+    const order: any = await orderModel.findOne({ _id: orderId, userId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const soIndex = (order.sellerOrders ?? []).findIndex((s: any) => String(s.storeId) === String(storeId));
+    if (soIndex === -1) throw new NotFoundException('Package not found in this order');
+    const so = order.sellerOrders[soIndex];
+    const itemIndex = (so.items ?? []).findIndex((i: any) => String(i._id) === String(itemId));
+    if (itemIndex === -1) throw new NotFoundException('Item not found');
+    const item = so.items[itemIndex];
+    if (item.returnStatus !== 'approved') throw new BadRequestException('You can add tracking once the return is approved');
+    if (item.type === 'digital') throw new BadRequestException('Digital items have nothing to send back');
+    if (item.returnFollowUp) throw new BadRequestException('The seller has already confirmed this return');
+
+    const base = `sellerOrders.${soIndex}.items.${itemIndex}`;
+    const now = new Date();
+    const updated = await orderModel.findOneAndUpdate(
+      { _id: orderId, userId, isDelete: false, [`${base}.returnStatus`]: 'approved', [`${base}.returnFollowUp`]: null },
+      {
+        $set: { [`${base}.returnShipment`]: { ...shipment, sentAt: now } },
+        $push: { [`${base}.returnHistory`]: trailEntry('return_sent', userId, 'user', `${shipment.carrier} ${shipment.trackingNumber}`, now) },
+      },
+    );
+    if (!updated) throw new BadRequestException('This return can no longer be updated');
+
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'return_sent',
+      description: `Buyer sent back an item of order #${order.orderNumber ?? orderId} via ${shipment.carrier} ${shipment.trackingNumber}`,
+      actorId: userId, actorRole: 'user', targetId: orderId, targetType: 'order',
+    });
+    this.notificationsService
+      .notify({
+        recipientId: String(so.sellerId),
+        recipientRole: 'seller',
+        type: NOTIFICATION_TYPES.RETURN_SHIPPED,
+        title: 'Buyer sent the item back',
+        body: `Order #${order.orderNumber ?? orderId}: the buyer sent the item back via ${shipment.carrier} (${shipment.trackingNumber}). Mark it received when it arrives.`,
+        data: { orderId, orderNumber: order.orderNumber, storeId: so.storeId, link: `/store/${so.storeId}/returns` },
+      })
+      .catch(() => {});
+    return { success: true, message: 'Tracking saved', data: { returnShipment: { ...shipment, sentAt: now } } };
+  }
+
+  /**
+   * Seller reports that THEIR OWN delivery attempt failed (a parcel they deliver themselves). Record + tell the
+   * buyer only: it moves no money, changes no status, and does NOT feed the buyer's trust score (only the Edudeen
+   * team's own delivery records do). Parcels Edudeen's couriers carry stay with the admin.
+   */
+  async sellerDeliveryFailed(sellerId: string, orderId: string, body: any) {
+    const { storeId } = body ?? {};
+    if (!storeId || !isValidObjectId(String(storeId))) throw new BadRequestException('storeId is required');
+    const { reason, note } = cleanDeliveryFailed(body);
+    const { orderModel, storeModel } = this.databaseService.repositories;
+    await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
+
+    const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const idx = (order.sellerOrders ?? []).findIndex((s: any) => String(s.storeId) === String(storeId));
+    if (idx === -1) throw new NotFoundException('No orders found for this store');
+    const so = order.sellerOrders[idx];
+    if (so.fulfillmentType === 'physical' && so.fulfillmentMode === 'platform') {
+      throw new ForbiddenException('This parcel is delivered by Edudeen - its delivery problems are handled by the Edudeen team');
+    }
+    const blocked = deliveryIssueBlockedReason(so, 'failed_attempt');
+    if (blocked) throw new BadRequestException(blocked);
+    if ((so.deliveryAttempts ?? 0) >= MAX_DELIVERY_ATTEMPTS) {
+      throw new BadRequestException('Too many failed attempts were reported for this parcel. Please contact Edudeen support.');
+    }
+
+    const entry = { kind: 'failed_attempt', reason, note, rescheduledFor: null, by: sellerId, at: new Date() };
+    // Conditional on the package still being shipped, so a parallel "delivered" cannot be mixed with a failure.
+    const res = await orderModel.updateOne(
+      { _id: orderId, [`sellerOrders.${idx}._id`]: so._id, [`sellerOrders.${idx}.status`]: 'shipped' },
+      { $push: { [`sellerOrders.${idx}.deliveryIssues`]: entry }, $inc: { [`sellerOrders.${idx}.deliveryAttempts`]: 1 } },
+    );
+    if (res.modifiedCount === 0) throw new BadRequestException('Only a shipped package can have a delivery problem');
+
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'delivery_failed_by_seller',
+      description: `Seller reported a failed delivery for order #${order.orderNumber ?? orderId}: ${reason}`,
+      actorId: sellerId, actorRole: 'seller', targetId: orderId, targetType: 'order',
+    });
+    this.notificationsService
+      .notify({
+        recipientId: order.userId,
+        recipientRole: 'user',
+        type: NOTIFICATION_TYPES.ORDER_UPDATED,
+        title: 'We could not deliver your order',
+        body: `The seller could not deliver order #${order.orderNumber ?? orderId} (${reason}). They will contact you to try again - please keep your phone on.`,
+        data: { orderId, orderNumber: order.orderNumber, status: 'delivery_failed', link: `/account/orders/${orderId}` },
+      })
+      .catch(() => {});
+    return { success: true, message: 'Delivery problem recorded', data: { attempts: (so.deliveryAttempts ?? 0) + 1 } };
   }
 
   /** The buyer's own order + the one package they mean (storeId is only needed when several stores are in it). */

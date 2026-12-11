@@ -13,6 +13,7 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -92,6 +93,15 @@ export class RefundRequestController {
   @Patch(':id/follow-up')
   async followUp(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: FollowUpDto) {
     return this.refundRequestService.followUp(req.user.userId, req.user.role, id, dto.step, dto.note);
+  }
+
+  // The buyer records the carrier + tracking number of the parcel they sent back after approval. Record only.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post(':id/return-shipment')
+  async returnShipment(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: any) {
+    return this.refundRequestService.sendReturnBack(req.user.userId, id, body);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

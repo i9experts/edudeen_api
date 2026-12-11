@@ -250,6 +250,32 @@ export class OrdersController {
     return this.ordersService.reportNotReceived(req.user.userId, orderId, body);
   }
 
+  /** Buyer records the carrier + tracking number of the parcel they sent back (approved item return). Record only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('return-shipment/:orderId')
+  async sendReturnBack(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.sendReturnBack(req.user.userId, orderId, body);
+  }
+
+  /** Seller reports their own delivery attempt failed (body: storeId, reason, note?). Record + notify only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('delivery-failed/:orderId')
+  async sellerDeliveryFailed(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.sellerDeliveryFailed(req.user.userId, orderId, body);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Post('return-request/:orderId')

@@ -22,6 +22,7 @@ import { escapeRegex } from 'src/common/query-safety.util';
 import { CreateRefundRequestDto, AdminRefundQueryDto } from './dto/refund-request.dto';
 import { cleanRefundEvidence, REFUND_REASON_CODES } from './refund-evidence.util';
 import { cleanFollowUpNote, cleanRejectReason, requiredPreviousFollowUp, trailEntry } from './return-trail.util';
+import { cleanReturnShipment } from '../orders/return-shipment.util';
 
 @Injectable()
 export class RefundRequestService {
@@ -678,6 +679,50 @@ export class RefundRequestService {
       targetType: 'refund_request',
     });
     return { success: true, message: 'Updated', data: { followUp: step } };
+  }
+
+  /**
+   * The buyer records the parcel they sent back (carrier + tracking number) after an APPROVED request.
+   * Record only: no status change, no money. Allowed until the seller marks the item received; it may be
+   * corrected meanwhile (each save is added to the trail).
+   */
+  async sendReturnBack(userId: string, requestId: string, body: any) {
+    const shipment = cleanReturnShipment(body);
+    const existing: any = await this.model.findOne({ _id: requestId, requestedBy: userId, requestedByRole: 'user', isDelete: false }).lean();
+    if (!existing) throw new NotFoundException('Refund request not found');
+    if (existing.status !== 'approved') throw new BadRequestException('You can add tracking once the request is approved');
+    if (existing.followUp) throw new BadRequestException('The seller has already confirmed this return');
+
+    const order: any = await this.databaseService.repositories.orderModel
+      .findOne({ _id: existing.orderId, isDelete: false }).select('orderNumber sellerOrders').lean();
+    const so = (order?.sellerOrders ?? []).find((s: any) => String(s._id) === String(existing.sellerOrderId));
+    const ids = new Set((existing.itemIds ?? []).map(String));
+    const physical = ((so?.items ?? []) as any[]).some((i) => ids.has(String(i._id)) && i.type !== 'digital');
+    if (!physical) throw new BadRequestException('Digital items have nothing to send back');
+
+    const now = new Date();
+    const updated = await this.model.findOneAndUpdate(
+      { _id: requestId, requestedBy: userId, isDelete: false, status: 'approved', followUp: null },
+      {
+        $set: { returnShipment: { ...shipment, sentAt: now } },
+        $push: { history: trailEntry('return_sent', userId, 'user', `${shipment.carrier} ${shipment.trackingNumber}`, now) },
+      },
+      { returnDocument: 'after' },
+    );
+    if (!updated) throw new BadRequestException('This return can no longer be updated');
+
+    await this.activityLogService.log({
+      storeId: existing.storeId, category: 'orders', action: 'refund_return_sent',
+      description: `Buyer sent the item back for refund request on order #${order?.orderNumber ?? ''} via ${shipment.carrier} ${shipment.trackingNumber}`,
+      actorId: userId, actorRole: 'user', targetId: String(requestId), targetType: 'refund_request',
+    });
+    this.tell(
+      so?.sellerId, 'seller', NOTIFICATION_TYPES.RETURN_SHIPPED,
+      'Buyer sent the item back',
+      `Order #${order?.orderNumber ?? ''}: the buyer sent the item back via ${shipment.carrier} (${shipment.trackingNumber}). Mark it received when it arrives.`,
+      { orderId: String(existing.orderId), orderNumber: String(order?.orderNumber ?? ''), storeId: existing.storeId, link: `/store/${existing.storeId}/returns` },
+    );
+    return { success: true, message: 'Tracking saved', data: { returnShipment: { ...shipment, sentAt: now } } };
   }
 
   async reject(actorId: string, actorRole: 'seller' | 'admin', requestId: string, rawNotes: string) {
