@@ -225,6 +225,30 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.cachedBrowse(!userId, { bestsellers: lim }, () => this.ProductsService.getBestsellers(lim, userId));
   }
 
+  /**
+   * Personalised home shelf. Signed-in: built from the buyer's own history. Guests: POST the ids they viewed in
+   * their browser. Per-user, so never goes through the guest cache. Empty list when there is nothing relevant.
+   */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('recommended')
+  async recommended(@Req() req: any, @Query('limit') limit?: string, @Query('class') cls?: string) {
+    return this.ProductsService.getRecommended({ userId: req.user?.userId ?? null, classHint: queryString(cls) ?? null, limit: clampInt(limit, 12, 1, 24) });
+  }
+
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Post('recommended')
+  async recommendedForGuest(@Req() req: any, @Body() body: any, @Query('limit') limit?: string) {
+    const viewedIds = Array.isArray(body?.viewedIds) ? body.viewedIds.filter((x: unknown) => typeof x === 'string').slice(0, 20) : [];
+    return this.ProductsService.getRecommended({
+      userId: req.user?.userId ?? null,
+      guestViewedIds: viewedIds,
+      classHint: typeof body?.class === 'string' ? body.class : null,
+      limit: clampInt(limit, 12, 1, 24),
+    });
+  }
+
   /** Public home shelf: free downloads and free samples. */
   @UseGuards(OptionalJwtAuthGuard)
   @Get('free-resources')

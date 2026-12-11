@@ -99,6 +99,7 @@ export class AdminOrdersService {
         orderStatus: o.orderStatus,
         fulfillment: [...new Set((o.sellerOrders ?? []).map((s: any) => s.fulfillmentType))],
         onHold: o.adminHold?.onHold === true,
+        deliveryType: o.deliveryType ?? null,
         flags: (o.adminFlags ?? []).map((f: any) => f.kind),
         deliveryIssue: (o.sellerOrders ?? []).some((s: any) => (s.deliveryIssues ?? []).length > 0),
         refunded: o.paymentStatus === 'refunded' || (o.sellerOrders ?? []).some((s: any) => (s.items ?? []).some((i: any) => (i.refundedAmount ?? 0) > 0)),
@@ -134,7 +135,7 @@ export class AdminOrdersService {
           storeSlug: (storeById.get(String(s.storeId)) as any)?.slug ?? null,
           possibleDuplicate: dupMap.get(`${String(order._id)}:${s.storeId}`) ?? null,
         })),
-        addressWarnings: needsAddress ? addressWarnings(order.shippingAddress, (buyer as any)?.phone) : [],
+        addressWarnings: needsAddress && order.deliveryType !== 'pickup' ? addressWarnings(order.shippingAddress, (buyer as any)?.phone) : [],
       },
     };
   }

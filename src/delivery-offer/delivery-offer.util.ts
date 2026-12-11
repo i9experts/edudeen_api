@@ -20,7 +20,7 @@ export interface DeliveryOfferSettings {
 export const DEFAULT_DELIVERY_OFFER: DeliveryOfferSettings = { enabled: false, cities: ['Karachi'], minOrderPKR: 1000, advancePercent: 40, payWithinHours: 24 };
 
 export type OfferChoice = 'advance' | 'online';
-export const ONLINE_METHODS = ['stripe', 'jazzcash', 'easypaisa', 'manual_bank_transfer', 'free'] as const;
+export const ONLINE_METHODS = ['stripe', 'jazzcash', 'easypaisa', 'manual_bank_transfer', 'free', 'wallet'] as const;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const clamp = (n: unknown, lo: number, hi: number, dflt: number) => {

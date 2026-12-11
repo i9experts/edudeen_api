@@ -208,7 +208,16 @@ export class Checkout {
   @Prop({ type: String, default: null })
   shippingEstimate: string | null;
 
-  @Prop({ type: String, enum: ['cash_on_delivery', 'stripe', 'manual_bank_transfer', 'jazzcash', 'easypaisa', 'free'], default: null })
+  // 'pickup' = the buyer collects from an admin-managed pickup point (fee replaces the zone fee, no COD).
+  // null / absent = home delivery, exactly as before.
+  @Prop({ type: String, enum: ['pickup'], default: null })
+  deliveryType: 'pickup' | null;
+
+  // Snapshot of the chosen point (id, name, address, city, province, phone, hours); null for home delivery.
+  @Prop({ type: Object, default: null })
+  pickupPoint: { id: string; name: string; address: string; city: string; province: string; phone: string; hours: string } | null;
+
+  @Prop({ type: String, enum: ['cash_on_delivery', 'stripe', 'manual_bank_transfer', 'jazzcash', 'easypaisa', 'free', 'wallet'], default: null })
   paymentType: string | null;
 
   @Prop({ type: String, default: null })

@@ -19,7 +19,10 @@ import { recalcProductRating, recalcStoreRating } from './rating-aggregate.util'
 import { checkVerifiedPurchase } from './verified-purchase.util';
 import { canEditReply } from './review-request.util';
 import { customersSay, starPercentages } from './review-insights.util';
+import { cleanImageUrls, cleanVideoUrl } from 'src/common/media-url.util';
 const DELIVERED_ITEM_STATUSES = ['delivered', 'completed'];
+/** Max photos on one review (one short video on top of this). */
+export const REVIEW_MAX_PHOTOS = 4;
 
 @Injectable()
 export class RatingService {
@@ -120,6 +123,7 @@ export class RatingService {
       if (
         rating !== undefined ||
         media !== undefined ||
+        dto.video !== undefined ||
         isAnonymous !== undefined
       ) {
         throw new BadRequestException(
@@ -156,6 +160,10 @@ export class RatingService {
       throw new ForbiddenException('Only customers who purchased this product can review it');
     }
 
+    // Only images/videos uploaded through Edudeen are accepted (400 otherwise).
+    const cleanMedia = cleanImageUrls(media, REVIEW_MAX_PHOTOS);
+    const cleanVideo = cleanVideoUrl(dto.video) ?? null;
+
     const reviewData: any = {
       userId,
       productId,
@@ -163,7 +171,8 @@ export class RatingService {
       productVariantId: productVariantId || null,
       orderId: orderId || null,
       rating: rating ?? null,
-      media: media || [],
+      media: cleanMedia,
+      video: cleanVideo,
       isAnonymous: isAnonymous ?? false,
       isVerifiedPurchase,
       usedFor: dto.usedFor ?? null,
@@ -219,7 +228,9 @@ export class RatingService {
 
     const update: any = {};
     if (dto.rating !== undefined) update.rating = dto.rating;
-    if (dto.media !== undefined) update.media = dto.media;
+    if (dto.media !== undefined) update.media = cleanImageUrls(dto.media, REVIEW_MAX_PHOTOS);
+    const editVideo = cleanVideoUrl(dto.video);
+    if (editVideo !== undefined) update.video = editVideo;
     if (dto.usedFor !== undefined) update.usedFor = dto.usedFor;
 
     if (dto.comment !== undefined) {
@@ -304,6 +315,7 @@ export class RatingService {
           rating: r.rating,
           comments: r.comments,
           media: r.media,
+          video: r.video ?? null,
           // Additive (app backend gap #7): the "Used for" answer and the review photos (same URLs as `media`).
           usedFor: r.usedFor ?? null,
           photos: Array.isArray(r.media) ? r.media : [],
@@ -343,7 +355,11 @@ export class RatingService {
 
     const filter: any = { productId, isDelete: false };
     if (query.rating) filter.rating = parseInt(query.rating);
-    if (query.hasMedia === 'true') filter.media = { $exists: true, $ne: [] };
+    // Flagged reviews are hidden from the public list; the writer still sees their own.
+    filter.$and = [{ $or: [{ isFlagged: { $ne: true } }, ...(viewerId ? [{ userId: viewerId }] : [])] }];
+    if (query.hasMedia === 'true') {
+      filter.$and.push({ $or: [{ media: { $exists: true, $ne: [] } }, { 'video.url': { $exists: true, $ne: null } }] });
+    }
     if (query.verifiedOnly === 'true') filter.isVerifiedPurchase = true;
 
     const sortMap: Record<string, any> = {
@@ -409,6 +425,7 @@ export class RatingService {
           rating: r.rating,
           comments: r.comments,
           media: r.media,
+          video: r.video ?? null,
           isVerifiedPurchase: r.isVerifiedPurchase,
           usedFor: r.usedFor ?? null,
           sellerReply: r.sellerReply || null,
@@ -765,6 +782,7 @@ export class RatingService {
           rating: r.rating,
           comments: r.comments,
           media: r.media,
+          video: r.video ?? null,
           isVerifiedPurchase: r.isVerifiedPurchase,
           sellerReply: r.sellerReply || null,
           isFlagged: r.isFlagged,

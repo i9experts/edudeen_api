@@ -27,10 +27,11 @@ import { AdminConfigModule } from 'src/admin-config/admin-config.module';
 import { ExchangeRateModule } from 'src/exchange-rate/exchange-rate.module';
 import { GiftCardsModule } from 'src/gift-cards/gift-cards.module';
 import { DiscountsModule } from 'src/discounts/discounts.module';
+import { PickupPointsModule } from 'src/pickup-points/pickup-points.module';
 
 @Module({
   imports: [
-    AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule,
+    AuthModule, RedisModule, MarketingModule, AdminConfigModule, ExchangeRateModule, GiftCardsModule, DiscountsModule, PickupPointsModule,
     MongooseModule.forFeature([{ name: ShippingRateTable.name, schema: ShippingRateTableSchema }]),
   ],
   controllers: [CheckoutController],

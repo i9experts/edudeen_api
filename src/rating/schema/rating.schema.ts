@@ -52,6 +52,10 @@ export class Rating {
   @Prop({ type: [String], default: [] })
   media!: string[];
 
+  /** Optional ONE short review video {url, posterUrl}. Missing on old reviews. */
+  @Prop({ type: Object, default: null })
+  video?: { url: string; posterUrl: string | null } | null;
+
   @Prop({ default: false })
   isAnonymous!: boolean;
 

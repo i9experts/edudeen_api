@@ -24,6 +24,7 @@ import { GiftCardsService } from 'src/gift-cards/gift-cards.service';
 import { DiscountsService } from 'src/discounts/discounts.service';
 import { configuredHostedProviderIds } from 'src/payment/providers/hosted-providers.registry';
 import { buildAllowedPaymentMethods, isStripeCheckoutEnabled } from 'src/payment/stripe-checkout.flag';
+import { WalletService } from 'src/wallet/wallet.service';
 import { evaluateCod } from 'src/payment/cod-rules.util';
 import { TrustService } from '../trust/trust.service';
 import { DeliveryOfferService } from '../delivery-offer/delivery-offer.service';
@@ -38,6 +39,7 @@ import { ShippingQuoteService } from './shipping-quote.service';
 import { parseDeliveryMethod } from './courier-settings.util';
 import { PremiumEntitlementsService } from 'src/premium/premium-entitlements.service';
 import { applyPremiumToLine, DEFAULT_PREMIUM_TERMS, premiumPercentFor } from 'src/premium/premium.util';
+import { PickupPointsService, pickupSnapshot } from '../pickup-points/pickup-points.service';
 
 // Shipping zones are a Pakistan-domestic geography feature (predates the
 // PKR/USD split entirely) — ShippingZone.shippingPrice has no currency
@@ -67,6 +69,8 @@ export class CheckoutService {
     @Optional() private readonly trust?: TrustService,
     @Optional() private readonly trustAdvance?: TrustAdvanceService,
     @Optional() private readonly deliveryOffer?: DeliveryOfferService,
+    @Optional() private readonly pickupPoints?: PickupPointsService,
+    @Optional() private readonly wallet?: WalletService,
   ) {}
 
   private round(n: number) {
@@ -669,6 +673,14 @@ export class CheckoutService {
       defaultAddressId = defaultAddress._id.toString();
     }
 
+    // Optional "collect from a pickup point" choice (physical items only; digital-only carts ignore it).
+    // The point's flat fee replaces the zone / courier / seller delivery fee; the address is still used for the buyer's name + phone.
+    let pickup: any = null;
+    if (hasPhysical && body.pickupPointId !== undefined && body.pickupPointId !== null && body.pickupPointId !== '') {
+      pickup = this.pickupPoints ? await this.pickupPoints.findActive(body.pickupPointId) : null;
+      if (!pickup) throw new BadRequestException('This pickup point is not available. Please choose another one.');
+    }
+
     // FX snapshot — one entry per distinct currency actually involved (every
     // seller currency present among checkoutItems, plus the checkout
     // currency itself). Built ONCE, here, and frozen onto the Checkout
@@ -718,7 +730,7 @@ export class CheckoutService {
 
     // Once an admin has set up delivery zones, a physical order must name one —
     // otherwise leaving the field out would skip the shipping charge entirely.
-    if (hasPhysical && !body.shippingZoneId) {
+    if (hasPhysical && !pickup && !body.shippingZoneId) {
       const zonesConfigured = await this.databaseService.repositories.shippingZoneModel.exists({ isDelete: false, status: { $ne: 'inactive' } });
       if (zonesConfigured) throw new BadRequestException('Choose a delivery option for your address');
     }
@@ -765,8 +777,9 @@ export class CheckoutService {
     ];
     // COD works for several sellers: each package is its own cash collection at the door
     // (SellerOrder.isPaid / codAmount, OrdersService.markPaid per package). Every store must allow COD.
+    // Pickup-point orders are online / bank-transfer only (no cash handed over at a counter).
     const codEligible = hasPhysical
-      ? physicalStoreIds
+      ? !pickup && physicalStoreIds
           .map((id) => storeDocById.get(String(id)))
           .filter(Boolean)
           .every((s: any) => s.codEnabled !== false && isStoreShippingConfigured(s))
@@ -790,7 +803,13 @@ export class CheckoutService {
     let finalTotal = totalAmount;
     let finalCheckout: any = checkout;
     let shippingLinesForCod: any[] = [];
-    if (hasPhysical && body.shippingZoneId) {
+    if (hasPhysical && pickup) {
+      const p = await this.applyPickupShipping(checkout, pickup);
+      shippingFee = p.shippingFee;
+      finalTotal = p.totalAmount;
+      shippingLinesForCod = p.shippingByStore;
+      finalCheckout = checkout;
+    } else if (hasPhysical && body.shippingZoneId) {
       if (typeof body.shippingZoneId !== 'string' || !isValidObjectId(body.shippingZoneId)) {
         throw new BadRequestException('Invalid shippingZoneId');
       }
@@ -848,6 +867,24 @@ export class CheckoutService {
     // Phase 2: what advance this COD order will ask for after it is placed (shown before the buyer commits).
     const codAdvance = trust?.advance && this.trustAdvance ? await this.trustAdvance.quote(trust, checkoutCurrency).catch(() => null) : null;
 
+    const allowedPaymentMethods = buildAllowedPaymentMethods({
+      finalTotal,
+      hasDigital,
+      hasPhysical,
+      codOffered,
+      manualTransferEnabled,
+      hostedProviderIds: configuredHostedProviderIds(checkoutCurrency),
+      stripeEnabled: isStripeCheckoutEnabled(),
+    });
+    // Buyer wallet: offered only when its balance in THIS checkout's currency covers the whole total (no partial
+    // payments). A lookup failure just means it is not offered. PaymentService.walletPayment re-checks atomically.
+    if (this.wallet && finalTotal > 0 && !allowedPaymentMethods.includes('wallet')) {
+      try {
+        const balance = await this.wallet.balanceOf(userId, checkoutCurrency);
+        if (Math.round(balance * 100) >= Math.round(finalTotal * 100)) allowedPaymentMethods.push('wallet');
+      } catch { /* not offered */ }
+    }
+
     return {
       success: true,
       message: 'Checkout created successfully',
@@ -857,7 +894,7 @@ export class CheckoutService {
           ? {
               cod: {
                 available: codOffered,
-                reason: !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason ?? (trust && !trust.codAllowed ? trust.reason : null),
+                reason: pickup ? 'Cash on Delivery is not available when you collect from a pickup point.' : !codEligible ? 'A seller in this order does not accept Cash on Delivery.' : codInfo.reason ?? (trust && !trust.codAllowed ? trust.reason : null),
                 // Risky COD: the buyer confirms the delivery phone with a code before placing the order.
                 otpRequired: !!trust?.otpRequired,
                 otpPhone: trust?.otpRequired ? trust.phoneMasked : null,
@@ -880,15 +917,7 @@ export class CheckoutService {
         // everything online) is always the safe fallback.
         // 'stripe' / 'split' only when STRIPE_CHECKOUT_ENABLED=true (see payment/stripe-checkout.flag.ts).
         // JazzCash / Easypaisa: only when configured via env AND the checkout is PKR.
-        allowedPaymentMethods: buildAllowedPaymentMethods({
-          finalTotal,
-          hasDigital,
-          hasPhysical,
-          codOffered,
-          manualTransferEnabled,
-          hostedProviderIds: configuredHostedProviderIds(checkoutCurrency),
-          stripeEnabled: isStripeCheckoutEnabled(),
-        }),
+        allowedPaymentMethods,
         summary: {
           subtotal,
           shippingFee,
@@ -918,6 +947,22 @@ export class CheckoutService {
       products: new Map<string, any>((products as any[]).map((p) => [String(p._id), p])),
       variants: new Map<string, any>((variants as any[]).map((v) => [String(v._id), v])),
     };
+  }
+
+  /**
+   * Pickup point chosen: ONE flat fee per physical package (the point's PKR fee converted with this checkout's frozen
+   * FX snapshots, like a shipping zone price). Weight slabs, courier quotes and the seller's own delivery charge are
+   * skipped; gift wrap still applies. Stores the choice + a snapshot of the point on the checkout.
+   */
+  private async applyPickupShipping(checkout: any, pickup: any) {
+    const { shippingByStore, shippingFee, totalAmount } = await this.computeShippingLines(checkout, null, 0, pickup);
+    const snapshot = pickupSnapshot(pickup);
+    await this.databaseService.repositories.checkoutModel.updateOne(
+      { _id: checkout._id },
+      { $set: { shippingZoneId: null, shippingFee, shippingByStore, totalAmount, shippingEstimate: null, deliveryType: 'pickup', pickupPoint: snapshot } },
+    );
+    checkout.set({ shippingFee, shippingByStore, totalAmount, shippingEstimate: null, deliveryType: 'pickup', pickupPoint: snapshot });
+    return { shippingByStore, shippingFee, totalAmount };
   }
 
   async addShippingInCheckout(
@@ -986,6 +1031,8 @@ export class CheckoutService {
       shippingByStore,
       totalAmount,
       shippingEstimate,
+      // Picking a delivery zone on a checkout that was set to pickup switches it back to home delivery.
+      ...((checkout as any).deliveryType === 'pickup' ? { deliveryType: null, pickupPoint: null } : {}),
       // A new address outside the offer (or a smaller order) drops the free delivery.
       ...(checkout.deliveryOffer && !offerApplied
         ? { deliveryOffer: null }
@@ -1012,7 +1059,7 @@ export class CheckoutService {
    * The one place delivery fees are worked out (checkout AND the read-only product/cart quote use it).
    * Pure read: `checkout` only needs items, currency, fxSnapshots, giftWrap and subtotal.
    */
-  private async computeShippingLines(checkout: any, shippingZone: any, baseFee: number) {
+  private async computeShippingLines(checkout: any, shippingZone: any, baseFee: number, pickup?: any) {
     // Sellers ship separately, so every store with PHYSICAL items gets its own
     // shipping line (the platform zone fee), and each store's free/discounted
     // shipping line applies to that store's line only. A checkout
@@ -1035,6 +1082,26 @@ export class CheckoutService {
       ? await this.databaseService.repositories.storeModel.find({ _id: { $in: physicalStoreIds } }).select('deliverySettings giftWrap baseCurrency shipFrom deliveryMethod').lean()
       : [];
     const snaps = (checkout.fxSnapshots as any) ?? [];
+    if (pickup) {
+      // Pickup point: its flat PKR fee per package replaces every other delivery fee (see applyPickupShipping).
+      const pickupFee = this.round(this.exchangeRateService.convertWithSnapshots(pickup.fee || 0, SHIPPING_ZONE_CURRENCY, checkout.currency, snaps));
+      for (const storeId of physicalStoreIds) {
+        const st = sellerStores.find((s) => String(s._id) === String(storeId));
+        const stCcy = st?.baseCurrency ?? checkout.currency;
+        const giftWrapFee = checkout.giftWrap && st?.giftWrap?.enabled === true && (st?.giftWrap?.fee ?? 0) > 0
+          ? this.round(this.exchangeRateService.convertWithSnapshots(st.giftWrap.fee, stCcy, checkout.currency, snaps))
+          : 0;
+        shippingByStore.push({ storeId, baseFee: pickupFee, discountPercent: 0, fee: this.round(pickupFee + giftWrapFee), giftWrapFee, source: 'pickup' });
+      }
+      const pickupTotalFee = this.round(shippingByStore.reduce((sum, l) => sum + l.fee, 0));
+      return {
+        shippingByStore,
+        shippingFee: pickupTotalFee,
+        totalAmount: this.round(checkout.subtotal + pickupTotalFee),
+        shippingEstimate: null as string | null,
+        offerApplied: false,
+      };
+    }
     // Weight-based rates (admin table). Off by default: the flat zone fee / seller fee below stays in charge until it is enabled.
     const rateTable = this.shippingRates ? await this.shippingRates.get() : null;
     const useRates = rateTable?.enabled === true;

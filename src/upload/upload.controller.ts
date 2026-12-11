@@ -31,6 +31,9 @@ import { CompletePrivateUploadDto, InitPrivateUploadDto } from './dto/direct-upl
 /** Product video cap (Cloudinary free plan allows up to 100 MB per video). */
 export const PRODUCT_VIDEO_MAX_BYTES = 60 * 1024 * 1024;
 
+/** Review video cap (buyers; short clip). */
+export const REVIEW_VIDEO_MAX_BYTES = 25 * 1024 * 1024;
+
 /** Public upload cap - this route is open to every signed-in account (buyers too), so it stays small. */
 export const PUBLIC_UPLOAD_MAX_BYTES = 20 * 1024 * 1024;
 
@@ -80,6 +83,24 @@ export class UploadController {
     const result = await this.uploadService.uploadFile(file, { folder: 'uploads/product-videos' });
     const poster = posterFromVideoUrl(result.url);
     return { success: true, message: 'Video uploaded successfully', data: { ...result, posterUrl: poster } };
+  }
+
+  // ── Review video (public, shown under a review) — buyers only, mp4/mov/webm, max 25 MB ──
+  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
+  @Post('review-video')
+  @UseGuards(RolesGuard)
+  @Roles('user')
+  @UseInterceptors(FileInterceptor('file', {
+    storage: memoryStorage(),
+    limits: { fileSize: REVIEW_VIDEO_MAX_BYTES },
+  }))
+  async uploadReviewVideo(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException('No file uploaded');
+    const ext = (file.originalname?.split('.').pop() ?? '').toLowerCase();
+    if (!['mp4', 'mov', 'webm'].includes(ext)) throw new BadRequestException('Video must be an .mp4, .mov or .webm file');
+    if (!sniffVideo(file.buffer)) throw new BadRequestException('The file is not a real video');
+    const result = await this.uploadService.uploadFile(file, { folder: 'uploads/review-videos' });
+    return { success: true, message: 'Video uploaded successfully', data: { ...result, posterUrl: posterFromVideoUrl(result.url) } };
   }
 
   // ── PRIVATE file (digital products for sale) — sirf seller ──

@@ -142,6 +142,8 @@ export class OrdersService {
       currency: order.currency,
       shippingAddress: order.shippingAddress,
       shippingEstimate: order.shippingEstimate ?? null,
+      deliveryType: order.deliveryType ?? null,
+      pickupPoint: order.pickupPoint ?? null,
       stores: (order.sellerOrders ?? []).map((so: any) => {
         const seller = sellerMap.get(so.sellerId?.toString());
         return {
@@ -190,6 +192,15 @@ export class OrdersService {
           trackingEvents: so.trackingEvents ?? [],
           shippedAt: so.shippedAt,
           deliveredAt: so.deliveredAt,
+          cancelledAt: so.cancelledAt ?? null,
+          // Failed attempts / reschedules / return-to-sender for the buyer's tracking timeline.
+          // Buyer-safe subset only (no internal note, no actor id).
+          deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
+            kind: d.kind,
+            reason: d.reason ?? null,
+            rescheduledFor: d.rescheduledFor ?? null,
+            at: d.at ?? null,
+          })),
         };
       }),
       createdAt: order.createdAt,
@@ -355,11 +366,20 @@ export class OrdersService {
     const enrichedOrder = {
       ...order,
       shippingEstimate: (order as any).shippingEstimate ?? null,
+      deliveryType: (order as any).deliveryType ?? null,
+      pickupPoint: (order as any).pickupPoint ?? null,
       sellerOrders: orderSellerOrders.map((so: any) => {
         const seller = sellerMap.get(so.sellerId?.toString());
         const store: any = storeMap.get(String(so.storeId));
         return {
           ...so,
+          // Buyers must not see the seller's internal note or who logged the issue.
+          deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
+            kind: d.kind,
+            reason: d.reason ?? null,
+            rescheduledFor: d.rescheduledFor ?? null,
+            at: d.at,
+          })),
           items: (so.items ?? []).map((item: any) => ({ ...item, canReview: isVerifiedPurchaseLine(order as any, item) })),
           fulfillmentMode: so.fulfillmentMode ?? 'seller',
           // Per-package COD (multi-seller): paid state + the cash due for THIS package. Older orders: order-level only.
@@ -659,6 +679,8 @@ export class OrdersService {
           // Ship-by = payment time (COD: order creation) + DISPATCH_HOURS; null when nothing is waiting to ship.
           shipBy: sellerShipBy(order, so)?.toISOString() ?? null,
           possibleDuplicate: dupMap.get(String(order._id)) ?? null,
+          deliveryType: order.deliveryType ?? null,
+          pickupPoint: order.pickupPoint ? { name: order.pickupPoint.name, city: order.pickupPoint.city } : null,
           hold: sellerHoldView(order),
           trust: trustSellerView(order),
         };
@@ -762,7 +784,7 @@ export class OrdersService {
         amounts,
         warnings: {
           possibleDuplicate: dupMap.get(String(order._id)) ?? null,
-          address: needsAddress ? addressWarnings(order.shippingAddress, user?.phone) : [],
+          address: needsAddress && order.deliveryType !== 'pickup' ? addressWarnings(order.shippingAddress, user?.phone) : [],
         },
         returnStatus: so.returnStatus ?? 'none',
         hold: sellerHoldView(order),
@@ -778,6 +800,8 @@ export class OrdersService {
           phone: user?.phone || null,
         },
         shippingAddress: order.shippingAddress ?? null,
+        deliveryType: order.deliveryType ?? null,
+        pickupPoint: order.pickupPoint ?? null,
         status: so.status,
         cancelReason: so.cancelReason ?? null,
         cancelledAt: so.cancelledAt ?? null,
@@ -873,6 +897,8 @@ export class OrdersService {
         shippingFee: isGift ? null : (so.shippingFee ?? 0),
         customer: { name: user?.name || 'Unknown', phone: user?.phone || null },
         shippingAddress: needsAddress ? (order.shippingAddress ?? null) : null,
+        deliveryType: order.deliveryType ?? null,
+        pickupPoint: needsAddress ? (order.pickupPoint ?? null) : null,
         items: (so.items ?? []).map((it: any) => ({
           name: it.name,
           sku: it.sku || (it.variantId && liveSkus.get(String(it.variantId))) || null,
@@ -1448,6 +1474,7 @@ export class OrdersService {
     // DB while the buyer never gets their money.
     const cancelsWholeOrder = targetItems.length === allItems.filter(({ item }) => item.status !== 'cancelled').length;
     let refundedViaStripe = false;
+    let refundedViaWallet = false;
     let manualRefundNeeded = false;
     if (order.isPaid) {
       // Each store ships (and is charged for shipping) separately, so a store's shipping line is
@@ -1489,6 +1516,16 @@ export class OrdersService {
           if (!refund) throw new BadRequestException('Online refunds are not available right now â€” please contact support');
         }
         refundedViaStripe = true;
+      } else if (order.paymentType === 'wallet') {
+        // Wallet-paid: the money goes straight back to the buyer's wallet (idempotent per cancel, so a retry after a
+        // later failure never credits twice). Nothing is written until it worked.
+        if (refundAmount > 0) {
+          const back = await this.paymentService.refundWalletForItems(
+            order, refundAmount, `cancel-${orderId}-${targetItems.map(({ item }) => item._id.toString()).sort().join(',')}`,
+          );
+          if (!back) throw new BadRequestException('Could not return the money to the wallet right now — please try again');
+        }
+        refundedViaWallet = true;
       } else if (refundAmount > 0) {
         // Bank transfer / COD: there's no API to send the money back â€” flag it. (A free order
         // refunds 0: nothing to send, only the items are cancelled.)
@@ -1560,7 +1597,7 @@ export class OrdersService {
     }
 
     // Only claim 'refunded' once the money actually went back (whole order).
-    if (refundedViaStripe && updateData.orderStatus === 'cancelled') {
+    if ((refundedViaStripe || refundedViaWallet) && updateData.orderStatus === 'cancelled') {
       updateData.paymentStatus = 'refunded';
     }
 
@@ -1673,7 +1710,7 @@ export class OrdersService {
       data: {
         orderId,
         cancelledItems: targetItems.length,
-        refundProcessed: refundedViaStripe,
+        refundProcessed: refundedViaStripe || refundedViaWallet,
         refundPendingManual: manualRefundNeeded,
       },
     };
@@ -2367,6 +2404,14 @@ export class OrdersService {
               `return-${orderId}-${itemKey}`,
             );
             if (!refund) throw new BadRequestException('Online refunds are not available right now â€” try again later');
+          }
+        } else if (order.paymentType === 'wallet') {
+          // Wallet-paid: the refund goes back to the buyer's wallet (idempotent per return).
+          if (buyerRefund > 0) {
+            const back = await this.paymentService.refundWalletForItems(
+              order, buyerRefund, `return-${orderId}-${targetItems.map((t) => t.item._id.toString()).sort().join(',')}`,
+            );
+            if (!back) throw new BadRequestException('Could not return the money to the wallet right now â€” try again later');
           }
         } else if (buyerRefund > 0) {
           // COD / bank transfer: the cash has to be returned by hand.

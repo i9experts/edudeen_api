@@ -455,6 +455,12 @@ export class RefundRequestService {
       }
     }
 
+    // Wallet-paid order: the buyer's refund goes straight back to their wallet (idempotent per request; a failure is
+    // logged as a security alert by the helper for manual follow-up, like a failed Stripe refund above).
+    if (order.paymentType === 'wallet' && buyerRefundAmount > 0) {
+      await this.paymentService.refundWalletForItems(order, buyerRefundAmount, `refund-request-${request._id}`);
+    }
+
     // Mark only the specific refunded items on this one sellerOrder —
     // fetch-mutate-save on the live document (same pattern used elsewhere
     // in this codebase for nested subdocument-array updates, e.g.
@@ -556,7 +562,7 @@ export class RefundRequestService {
         giftCardRestore: sumGiftCard(lines),
         sellerDebit, settlementCurrency,
         paid,
-        method: order.paymentType === 'stripe' ? 'card' : order.paymentType === 'free' ? 'none' : 'manual',
+        method: order.paymentType === 'stripe' ? 'card' : order.paymentType === 'free' ? 'none' : order.paymentType === 'wallet' ? 'wallet' : 'manual',
         settledViaConnect: !!sellerOrder.settledViaConnect,
         packageStatus: sellerOrder.status,
       },
@@ -589,7 +595,7 @@ export class RefundRequestService {
     }
     if (!isPackagePaid(order as any, sellerOrder) && order.paymentType !== 'free') throw new BadRequestException('This package has not been paid — there is nothing to refund');
     try { computeRefundLines(items, dto.lines); } catch (e: any) { throw new BadRequestException(e?.message ?? 'Nothing to refund'); }
-    const manual = order.paymentType !== 'stripe' && order.paymentType !== 'free';
+    const manual = order.paymentType !== 'stripe' && order.paymentType !== 'free' && order.paymentType !== 'wallet';
     const method = String(dto.manualMethod ?? '').trim();
     if (manual && !['cash', 'bank_transfer', 'jazzcash', 'easypaisa', 'other'].includes(method)) {
       throw new BadRequestException('Choose how the buyer was paid back (cash, bank transfer, JazzCash, Easypaisa or other)');

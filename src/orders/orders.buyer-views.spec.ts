@@ -124,6 +124,24 @@ describe('buyer order views — fulfillment mode and per-store shipping (additiv
     expect(stores[0].shippedAt).toBe('T1');
   });
 
+  it('my-orders: delivery issues are returned for tracking in a buyer-safe shape (no note / actor)', async () => {
+    const { svc } = build([
+      order('1', {
+        sellerOrders: [
+          so('A', {
+            deliveryIssues: [{ kind: 'failed_attempt', reason: 'Nobody home', note: 'internal', rescheduledFor: null, by: 'seller9', at: 'T2' }],
+          }),
+          so('B', {}),
+        ],
+      }),
+    ]);
+    const { data } = await svc.getOrdersByUserId('buyer1', {});
+    const stores = data.orders[0].stores;
+    expect(stores[0].deliveryIssues).toEqual([{ kind: 'failed_attempt', reason: 'Nobody home', rescheduledFor: null, at: 'T2' }]);
+    expect(stores[1].deliveryIssues).toEqual([]);
+    expect(stores[1].cancelledAt).toBeNull();
+  });
+
   it('GET /orders/:id: the same two fields are normalised on every sellerOrder, everything else is untouched', async () => {
     const { svc } = build([
       order('1', {

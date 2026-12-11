@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { allowedAssetHosts } from '../common/media-url.util';
 
 /**
  * The ONE reason list for refunds and returns (web mirror: api/services/refundRequests.ts).
@@ -37,10 +38,7 @@ export const REJECT_REASON_MIN = 10;
 
 const IMAGE_EXT = /\.(jpe?g|png|webp|heic|avif)$/i;
 
-function allowedHosts(): string[] {
-  const extra = (process.env.PUBLIC_ASSET_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
-  return ['res.cloudinary.com', ...extra];
-}
+const allowedHosts = allowedAssetHosts;
 
 export function isRefundReasonCode(v: unknown): v is RefundReasonCode {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(REFUND_REASON_CODES, v);

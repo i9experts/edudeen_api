@@ -190,6 +190,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/activity-log(\/|$)/i, read: 'activity.view', write: 'activity.view' },
   { re: /^\/api\/admin\/platform-config(\/|$)/i, read: 'config.view', write: 'config.manage' },
   { re: /^\/api\/admin\/delivery-offer(\/|$)/i, read: 'config.view', write: 'config.manage' },
+  { re: /^\/api\/admin\/pickup-points(\/|$)/i, read: 'config.view', write: 'config.manage' },
   // PostEx: account setup is config; COD payouts are accounting; parcels, printing and retry/return are dispatch work.
   { re: /^\/api\/admin\/postex\/(settings|cities)(\/|$)/i, read: 'config.view', write: 'config.manage' },
   { re: /^\/api\/admin\/postex\/payouts(\/|$)/i, read: 'accounting.view', write: 'accounting.prepare' },
@@ -199,7 +200,9 @@ const RULES: Rule[] = [
 /** Everything a signed-in person may always do (own session, uploads, notifications, own profile). */
 const BASE_ALLOW = [/^\/api\/auth(\/|$)/i, /^\/api\/upload(\/|$)/i, /^\/api\/notifications(\/|$)/i, /^\/api\/users(\/|$)/i,
   // Search by photo is a POST only because it carries a file; it just reads the catalogue (same as a normal search).
-  /^\/api\/search\/by-image$/i];
+  /^\/api\/search\/by-image$/i,
+  // "Recommended for you" guest form is a POST only because it carries the viewed ids; it only reads.
+  /^\/api\/products\/recommended$/i];
 
 /** The permission a STAFF token needs for this request; `null` = allowed; `DENY` = never. */
 export function permissionForRequest(method: string, rawPath: string): string | null {
