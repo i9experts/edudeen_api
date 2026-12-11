@@ -196,6 +196,10 @@ export class OrderItem {
   // Status trail [{status, at, by, byRole, note}].
   @Prop({ type: [Object], default: undefined })
   returnHistory?: Record<string, any>[];
+
+  // The buyer's return parcel once they sent it back (record only; the seller still confirms "item received").
+  @Prop({ type: Object, default: null })
+  returnShipment?: { carrier: string; trackingNumber: string; note: string | null; sentAt: Date } | null;
 }
 
 export const OrderItemSchema = SchemaFactory.createForClass(OrderItem);
