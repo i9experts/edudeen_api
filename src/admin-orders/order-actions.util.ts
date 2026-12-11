@@ -276,6 +276,16 @@ export function buildTimeline(input: {
         title: `${s}: delivered`,
         storeId: so.storeId,
       });
+    if (so.buyerConfirmedAt)
+      push({ at: so.buyerConfirmedAt, kind: 'buyer_confirmed', title: `${s}: buyer confirmed receipt`, storeId: so.storeId });
+    if (so.notReceivedAt)
+      push({
+        at: so.notReceivedAt,
+        kind: 'not_received',
+        title: `${s}: buyer reported NOT received${so.notReceivedResolvedAt ? ' (later resolved)' : ''}`,
+        detail: so.notReceivedReason ?? null,
+        storeId: so.storeId,
+      });
     if (so.cancelledAt)
       push({
         at: so.cancelledAt,

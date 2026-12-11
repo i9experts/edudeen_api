@@ -26,6 +26,9 @@ import { NotificationsService } from 'src/notifications/notifications.service';
 import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
 import { isPackagePaid } from './package-paid.util';
 import { cancelBlockReason } from './order-action-rules.util';
+import {
+  buyerOrderStatus, buyerFeedbackFlags, isNotReceivedOpen, confirmReceivedBlockReason, notReceivedBlockReason, cleanNotReceivedReason,
+} from './order-delivery.util';
 import { escapeHtml, notificationEmailShell } from '../notifications/templates/notification-email.template';
 import { cleanRefundEvidence, REFUND_REASON_CODES, reasonDisplayLabel } from 'src/refund-request/refund-evidence.util';
 import { cleanFollowUpNote, cleanRejectReason, requiredPreviousFollowUp, trailEntry } from 'src/refund-request/return-trail.util';
@@ -127,7 +130,8 @@ export class OrdersService {
     const list = orders.map((order: any) => ({
       orderId: order._id,
       orderNumber: order.orderNumber,
-      orderStatus: order.orderStatus,
+      // Display status: an order whose every live package is delivered reads "delivered" (stored value is unchanged).
+      orderStatus: buyerOrderStatus(order.orderStatus, order.sellerOrders),
       paymentType: order.paymentType,
       paymentStatus: order.paymentStatus,
       isPaid: order.isPaid,
@@ -193,6 +197,8 @@ export class OrdersService {
           shippedAt: so.shippedAt,
           deliveredAt: so.deliveredAt,
           cancelledAt: so.cancelledAt ?? null,
+          // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
+          ...buyerFeedbackFlags(order, so),
           // Failed attempts / reschedules / return-to-sender for the buyer's tracking timeline.
           // Buyer-safe subset only (no internal note, no actor id).
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
@@ -365,6 +371,8 @@ export class OrdersService {
 
     const enrichedOrder = {
       ...order,
+      // Display status (every live package delivered -> "delivered"); the stored value is unchanged.
+      orderStatus: buyerOrderStatus((order as any).orderStatus, orderSellerOrders),
       shippingEstimate: (order as any).shippingEstimate ?? null,
       deliveryType: (order as any).deliveryType ?? null,
       pickupPoint: (order as any).pickupPoint ?? null,
@@ -373,6 +381,8 @@ export class OrdersService {
         const store: any = storeMap.get(String(so.storeId));
         return {
           ...so,
+          // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
+          ...buyerFeedbackFlags(order as any, so),
           // Buyers must not see the seller's internal note or who logged the issue.
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
             kind: d.kind,
@@ -669,6 +679,8 @@ export class OrdersService {
           currency: order.currency ?? 'USD',
           status: so.status,
           cancelReason: so.cancelReason ?? null,
+          // Open "not received" report from the buyer (list chip). Reason text is only in the detail.
+          notReceivedOpen: isNotReceivedOpen(so),
           // This seller's own package paid state wins on a multi-seller COD order.
           isPaid: order.isPaid || so.isPaid === true,
           codAmount: so.codAmount ?? 0,
@@ -805,6 +817,11 @@ export class OrdersService {
         status: so.status,
         cancelReason: so.cancelReason ?? null,
         cancelledAt: so.cancelledAt ?? null,
+        // Buyer feedback on delivery (record only).
+        buyerConfirmedAt: so.buyerConfirmedAt ?? null,
+        notReceived: so.notReceivedAt
+          ? { at: so.notReceivedAt, reason: so.notReceivedReason ?? null, resolvedAt: so.notReceivedResolvedAt ?? null, open: isNotReceivedOpen(so) }
+          : null,
         type: so.fulfillmentType,
         subtotal: so.subtotal,
         tracking: so.tracking ?? null,
@@ -2093,6 +2110,79 @@ export class OrdersService {
       targetType: 'order',
     });
     return { success: true, message: 'Updated', data: { followUp: step } };
+  }
+
+  /** The buyer's own order + the one package they mean (storeId is only needed when several stores are in it). */
+  private async findBuyerPackage(userId: string, orderId: string, storeId?: unknown) {
+    const { orderModel } = this.databaseService.repositories;
+    const order: any = await orderModel.findOne({ _id: orderId, userId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const packages: any[] = order.sellerOrders ?? [];
+    const wanted = String(storeId ?? '');
+    let so: any;
+    if (wanted) so = packages.find((p) => String(p.storeId) === wanted);
+    else if (packages.length === 1) so = packages[0];
+    else throw new BadRequestException('storeId is required when the order has several stores');
+    if (!so) throw new NotFoundException('Package not found in this order');
+    return { order, so };
+  }
+
+  /** Buyer says "I received it". Record only: no status change and no money movement. */
+  async confirmReceived(userId: string, orderId: string, body: any) {
+    const { order, so } = await this.findBuyerPackage(userId, orderId, body?.storeId);
+    const blocked = confirmReceivedBlockReason(order, so);
+    if (blocked) throw new BadRequestException(blocked);
+
+    const now = new Date();
+    const resolvesClaim = !!so.notReceivedAt && !so.notReceivedResolvedAt;
+    const { orderModel } = this.databaseService.repositories;
+    // Atomic: a double tap or a second tab confirms once.
+    const res = await orderModel.updateOne(
+      { _id: orderId, userId, sellerOrders: { $elemMatch: { _id: so._id, buyerConfirmedAt: null, status: { $in: ['delivered', 'completed'] } } } },
+      { $set: { 'sellerOrders.$.buyerConfirmedAt': now, ...(resolvesClaim ? { 'sellerOrders.$.notReceivedResolvedAt': now } : {}) } },
+    );
+    if (res.modifiedCount === 0) return { success: true, message: 'Already confirmed', data: { orderId, confirmedAt: so.buyerConfirmedAt ?? now } };
+
+    this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'order_received_confirmed',
+      description: `Buyer confirmed receipt of order #${order.orderNumber ?? orderId}${resolvesClaim ? ' (earlier "not received" report resolved)' : ''}`,
+      actorId: userId, actorRole: 'user', targetId: orderId, targetType: 'order',
+    });
+    return { success: true, message: 'Thanks for confirming', data: { orderId, confirmedAt: now } };
+  }
+
+  /** Buyer says the package marked delivered did not arrive. Record + tell the seller; no refund, no status change. */
+  async reportNotReceived(userId: string, orderId: string, body: any) {
+    const { order, so } = await this.findBuyerPackage(userId, orderId, body?.storeId);
+    const blocked = notReceivedBlockReason(order, so);
+    if (blocked) throw new BadRequestException(blocked);
+    let reason: string;
+    try { reason = cleanNotReceivedReason(body?.reason); } catch (e: any) { throw new BadRequestException(e.message); }
+
+    const now = new Date();
+    const { orderModel } = this.databaseService.repositories;
+    const res = await orderModel.updateOne(
+      { _id: orderId, userId, sellerOrders: { $elemMatch: { _id: so._id, buyerConfirmedAt: null, notReceivedAt: null, status: { $in: ['delivered', 'completed'] } } } },
+      { $set: { 'sellerOrders.$.notReceivedAt': now, 'sellerOrders.$.notReceivedReason': reason, 'sellerOrders.$.notReceivedResolvedAt': null } },
+    );
+    if (res.modifiedCount === 0) throw new BadRequestException('You already reported this package.');
+
+    this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'order_not_received',
+      description: `Buyer reported order #${order.orderNumber ?? orderId} as not received: ${reason.slice(0, 200)}`,
+      actorId: userId, actorRole: 'user', targetId: orderId, targetType: 'order',
+    });
+    this.notificationsService
+      .notify({
+        recipientId: String(so.sellerId),
+        recipientRole: 'seller',
+        type: NOTIFICATION_TYPES.ORDER_NOT_RECEIVED,
+        title: 'Buyer says a package did not arrive',
+        body: `Order #${order.orderNumber ?? orderId} is marked delivered, but the buyer reports it was not received. Please check with the courier and contact the buyer.`,
+        data: { orderId, orderNumber: order.orderNumber, storeId: so.storeId, link: `/store/${so.storeId}/orders?tab=all&q=${encodeURIComponent(String(order.orderNumber ?? ''))}` },
+      })
+      .catch(() => {});
+    return { success: true, message: 'We have told the seller and the Edudeen team', data: { orderId, reportedAt: now } };
   }
 
   async returnRequest(userId: string, orderId: string, body: any) {

@@ -458,6 +458,20 @@ export class SellerOrder {
   @Prop({ type: Date, default: null })
   deliveredAt: Date | null;
 
+  // Buyer feedback on a delivered package. Record only: never moves money or changes the status.
+  @Prop({ type: Date, default: null })
+  buyerConfirmedAt: Date | null;
+
+  @Prop({ type: Date, default: null })
+  notReceivedAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  notReceivedReason: string | null;
+
+  // Set when the buyer later confirms receipt after having reported "not received".
+  @Prop({ type: Date, default: null })
+  notReceivedResolvedAt: Date | null;
+
   // Set once (atomically) when the seller asks the buyer for a review of this package.
   @Prop({ type: Date, default: null })
   reviewRequestedAt: Date | null;

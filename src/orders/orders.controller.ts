@@ -224,6 +224,32 @@ export class OrdersController {
     return this.ordersService.returnFollowUp(req.user.userId, orderId, body);
   }
 
+  /** Buyer confirms a delivered package arrived (body.storeId when the order has several stores). Record only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('confirm-received/:orderId')
+  async confirmReceived(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.confirmReceived(req.user.userId, orderId, body);
+  }
+
+  /** Buyer reports a package marked delivered as not received (body: storeId?, reason). Record + notify only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('not-received/:orderId')
+  async reportNotReceived(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.reportNotReceived(req.user.userId, orderId, body);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Post('return-request/:orderId')
