@@ -8,8 +8,9 @@ import type { ResolvedSeoMeta } from './seo-resolution.service';
 import { CLASS_LEVELS, classFilter } from 'src/products/class-levels';
 
 import { guideHtml } from './guide-content';
+import { SITE_ORIGIN } from '../site-origin';
 
-const ORIGIN = 'https://edudeen.com';
+const ORIGIN = SITE_ORIGIN;
 const DEFAULT_OG_IMAGE = `${ORIGIN}/og-default.png`;
 
 export interface PrerenderPage {

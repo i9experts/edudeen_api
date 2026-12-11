@@ -32,7 +32,9 @@ describe('SeoPrerenderService (crawler HTML)', () => {
     const html: string = await (s as any).sitemapHtml();
     expect(html).toContain('<h2>Buyer guide</h2>');
     expect(html).toContain('<h2>Seller guide</h2>');
-    expect(html).toContain('href="https://edudeen.com/sitemap?tab=seller#s-p1"');
+    expect(html).toContain(
+      'href="https://www.edudeen.com/sitemap?tab=seller#s-p1"',
+    );
     expect(html).toContain('<h2>Shop by class</h2>');
   });
 

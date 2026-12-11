@@ -25,7 +25,9 @@ describe('SEO meta fallback (blank seller meta)', () => {
   it('firstText / firstImage skip blank values', () => {
     expect(firstText('', '   ', null, undefined, ' hi ')).toBe('hi');
     expect(firstText('', '  ')).toBe('');
-    expect(firstImage('', 'junk', '/og.png', 'https://a/b.jpg')).toBe('https://edudeen.com/og.png');
+    expect(firstImage('', 'junk', '/og.png', 'https://a/b.jpg')).toBe(
+      'https://www.edudeen.com/og.png',
+    );
     expect(firstImage(null, ' ')).toBeNull();
   });
 
@@ -66,7 +68,9 @@ describe('SEO meta fallback (blank seller meta)', () => {
     expect(m.title).toBe('Ahad Learning Studio | Edudeen');
     expect(m.description.length).toBeLessThanOrEqual(155);
     expect(m.ogImage).toBe('https://res.cloudinary.com/x/logo.png');
-    expect(m.canonicalUrl).toBe('https://edudeen.com/shop/ahad-learning-studio');
+    expect(m.canonicalUrl).toBe(
+      'https://www.edudeen.com/shop/ahad-learning-studio',
+    );
   });
 
   it('store with no description falls back to a default line', async () => {
