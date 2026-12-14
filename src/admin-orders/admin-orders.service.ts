@@ -6,6 +6,7 @@ import { escapeRegex } from '../common/query-safety.util';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { addressWarnings, findPossibleDuplicatesAcrossStores } from '../orders/order-warnings.util';
 import { publicPickupView } from '../orders/order-pickup.util';
+import { autoCompleteBlockReason } from '../orders/auto-complete.util';
 import { EXCEPTION_VIEWS, exceptionViewFilter, type ExceptionView } from './order-exceptions.util';
 
 /**
@@ -98,6 +99,10 @@ export class AdminOrdersService {
           name: (storeById.get(String(s.storeId)) as any)?.name ?? 'Unknown store',
           status: s.status,
           possibleDuplicate: dupMap.get(`${String(o._id)}:${s.storeId}`) ?? null,
+          // Only in the 'completion blocked' view: why this delivered, paid package has not completed yet.
+          blockReason: query.view === 'completion_blocked' && s.status === 'delivered'
+            ? (autoCompleteBlockReason(o, s) ?? 'Waiting for the next automatic run (or a refund request is pending).')
+            : undefined,
         })),
         itemCount: (o.sellerOrders ?? []).reduce((n: number, s: any) => n + (s.items ?? []).reduce((m: number, i: any) => m + (i.quantity ?? 0), 0), 0),
         totalAmount: o.totalAmount,
