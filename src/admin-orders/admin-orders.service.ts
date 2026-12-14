@@ -6,6 +6,7 @@ import { escapeRegex } from '../common/query-safety.util';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { addressWarnings, findPossibleDuplicatesAcrossStores } from '../orders/order-warnings.util';
 import { publicPickupView } from '../orders/order-pickup.util';
+import { EXCEPTION_VIEWS, exceptionViewFilter, type ExceptionView } from './order-exceptions.util';
 
 /**
  * Read-only order console for the Edudeen team: find any order by number,
@@ -58,6 +59,12 @@ export class AdminOrdersService {
     // A single $or clause stays top-level; two (search + refunded view) are combined with $and.
     if (and.length === 1) filter.$or = and[0].$or;
     else if (and.length > 1) filter.$and = and;
+    // Delivery-exception views (read-only filters, see order-exceptions.util).
+    if (query.view && (EXCEPTION_VIEWS as string[]).includes(query.view)) {
+      const ex = exceptionViewFilter(query.view as ExceptionView);
+      Object.assign(filter, ex.top);
+      filter.$and = [...(filter.$and ?? []), ...ex.and];
+    }
 
     const [orders, total, totals] = await Promise.all([
       this.r.orderModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -109,6 +116,22 @@ export class AdminOrdersService {
 
     const byPayment = Object.fromEntries(totals.map((t: any) => [t._id ?? 'unknown', t.count]));
     return { success: true, data: { items, total, page, limit, byPaymentStatus: byPayment } };
+  }
+
+  private exceptionCache: { at: number; data: Record<string, number> } | null = null;
+
+  /** Counts for the three exception chips. Cached for 45 s (the late-to-ship count is the heavy one). */
+  async exceptionCounts() {
+    const now = Date.now();
+    if (this.exceptionCache && now - this.exceptionCache.at < 45_000) return { success: true, data: this.exceptionCache.data };
+    const counts = await Promise.all(EXCEPTION_VIEWS.map(async (v) => {
+      const ex = exceptionViewFilter(v);
+      const f: Record<string, any> = { isDelete: { $ne: true }, ...ex.top, $and: ex.and };
+      return [v, await this.r.orderModel.countDocuments(f)] as const;
+    }));
+    const data = Object.fromEntries(counts) as Record<string, number>;
+    this.exceptionCache = { at: now, data };
+    return { success: true, data };
   }
 
   async detail(id: string) {

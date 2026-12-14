@@ -12,6 +12,7 @@ import { Module } from '@nestjs/common';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { OrderPickupJob } from './order-pickup.job';
+import { LateDispatchJob } from './late-dispatch.job';
 import { AuthModule } from 'src/auth/auth.module';
 import { AdminReauthModule } from 'src/admin-reauth/admin-reauth.module';
 import { UploadModule } from 'src/upload/upload.module';
@@ -41,7 +42,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
     }),
   ],
   controllers: [OrdersController],
-  providers: [OrdersService, OrderPickupJob],
+  providers: [OrdersService, OrderPickupJob, LateDispatchJob],
   exports: [OrdersService],
 })
 export class OrdersModule {}

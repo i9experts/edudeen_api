@@ -476,6 +476,10 @@ export class SellerOrder {
   @Prop({ type: Date, default: null })
   notReceivedResolvedAt: Date | null;
 
+  // Set once (atomically) when the seller got the "ship this now" reminder after the ship-by moment passed.
+  @Prop({ type: Date, default: null })
+  lateDispatchNotifiedAt: Date | null;
+
   // Pickup-point handover (pickup orders only). Record only: see orders/order-pickup.util.ts.
   // `codeEnc` = the buyer's 6-digit collection code, sealed (only the buyer and the Edudeen team ever see it).
   @Prop({ type: Object, default: null })
