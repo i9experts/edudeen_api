@@ -27,6 +27,11 @@ import { NOTIFICATION_TYPES } from 'src/notifications/notification.types';
 import { isPackagePaid } from './package-paid.util';
 import { cancelBlockReason } from './order-action-rules.util';
 import { cleanReturnShipment, cleanDeliveryFailed, MAX_DELIVERY_ATTEMPTS } from './return-shipment.util';
+import {
+  generatePickupCode, pickupCodeMatches, pickupCollectBlockReason, pickupHoldDays, pickupReadyBlockReason, pickupReturnBlockReason,
+  pickupState, publicPickupView, PICKUP_DAY_MS, PICKUP_LOCK_MINUTES, PICKUP_MAX_CODE_TRIES,
+} from './order-pickup.util';
+import { openSecret, seal as sealSecret } from '../common/secret-seal';
 import { deliveryIssueBlockedReason } from '../admin-orders/order-actions.util';
 import {
   buyerOrderStatus, buyerFeedbackFlags, isNotReceivedOpen, confirmReceivedBlockReason, notReceivedBlockReason, cleanNotReceivedReason,
@@ -60,6 +65,18 @@ import {
  *  never reduces what the seller is credited. Falls back to the old
  *  order-currency-denominated calculation only for orders placed before
  *  settlementAmount/settlementCurrency existed. */
+/** Pickup block for the BUYER: includes the collection code only while the parcel is waiting for them. */
+function buyerPickupView(order: any, so: any) {
+  const view = publicPickupView(order, so);
+  if (!view) return null;
+  let code: string | null = null;
+  if (view.state === 'ready' && so.pickupHandover?.codeEnc) {
+    try { code = openSecret(so.pickupHandover.codeEnc); } catch { code = null; }
+  }
+  const { canMarkReady, canRecordReturn, ...rest } = view;
+  return { ...rest, code };
+}
+
 function sellerPayoutBasis(so: any): number {
   if (so.settlementAmount != null) return so.settlementAmount;
   return round(so.subtotal + (so.platformSponsoredDiscountUSD ?? 0));
@@ -204,6 +221,7 @@ export class OrdersService {
           cancelledAt: so.cancelledAt ?? null,
           // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
           ...buyerFeedbackFlags(order, so),
+          pickup: buyerPickupView(order, so),
           // Failed attempts / reschedules / return-to-sender for the buyer's tracking timeline.
           // Buyer-safe subset only (no internal note, no actor id).
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
@@ -388,6 +406,8 @@ export class OrdersService {
           ...so,
           // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
           ...buyerFeedbackFlags(order as any, so),
+          pickup: buyerPickupView(order as any, so),
+          pickupHandover: undefined, // raw record (sealed code) never leaves the server
           // Buyers must not see the seller's internal note or who logged the issue.
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
             kind: d.kind,
@@ -819,6 +839,7 @@ export class OrdersService {
         shippingAddress: order.shippingAddress ?? null,
         deliveryType: order.deliveryType ?? null,
         pickupPoint: order.pickupPoint ?? null,
+        pickup: publicPickupView(order, so),
         status: so.status,
         cancelReason: so.cancelReason ?? null,
         cancelledAt: so.cancelledAt ?? null,
@@ -2296,6 +2317,145 @@ export class OrdersService {
       })
       .catch(() => {});
     return { success: true, message: 'We have told the seller and the Edudeen team', data: { orderId, reportedAt: now } };
+  }
+
+  /** Resolve the one package a pickup action is about (storeId only needed when the order has several stores). */
+  private pickPackage(order: any, storeId?: unknown) {
+    const packages: any[] = order.sellerOrders ?? [];
+    const wanted = String(storeId ?? '');
+    let idx = -1;
+    if (wanted) idx = packages.findIndex((p) => String(p.storeId) === wanted);
+    else if (packages.length === 1) idx = 0;
+    else throw new BadRequestException('storeId is required when the order has several stores');
+    if (idx === -1) throw new NotFoundException('Package not found in this order');
+    return { idx, so: packages[idx] };
+  }
+
+  /**
+   * The parcel reached the pickup point: the seller (own package) or the Edudeen team marks it ready. The buyer gets
+   * a 6-digit collection code + deadline. Record + notify only: status, money and stock are untouched.
+   */
+  async markPickupReady(actor: { userId: string; role: string }, orderId: string, body: any) {
+    const { orderModel, storeModel } = this.databaseService.repositories;
+    const isAdmin = actor.role === 'admin';
+    if (!isAdmin) {
+      const storeId = body?.storeId;
+      if (!storeId || !isValidObjectId(String(storeId))) throw new BadRequestException('storeId is required');
+      await verifyStoreOwnershipOrForbidden(storeModel, storeId, actor.userId);
+    }
+    const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const { idx, so } = this.pickPackage(order, body?.storeId);
+    const blocked = pickupReadyBlockReason(order, so);
+    if (blocked) throw new BadRequestException(blocked);
+
+    const now = new Date();
+    const code = generatePickupCode();
+    const deadlineAt = new Date(now.getTime() + pickupHoldDays() * PICKUP_DAY_MS);
+    const handover = {
+      readyAt: now, deadlineAt, codeEnc: sealSecret(code), codeTries: 0, lockedUntil: null,
+      collectedAt: null, expiredAt: null, returnedAt: null, readyBy: actor.userId, collectedBy: null,
+    };
+    // Atomic: only a shipped package with no handover yet; a double tap marks it once and the code never changes.
+    const res = await orderModel.updateOne(
+      { _id: orderId, [`sellerOrders.${idx}._id`]: so._id, [`sellerOrders.${idx}.status`]: 'shipped', [`sellerOrders.${idx}.pickupHandover`]: null },
+      { $set: { [`sellerOrders.${idx}.pickupHandover`]: handover } },
+    );
+    if (res.modifiedCount === 0) throw new BadRequestException('This package is already marked ready for collection.');
+
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'pickup_ready',
+      description: `Order #${order.orderNumber ?? orderId} marked ready for collection at ${order.pickupPoint?.name ?? 'the pickup point'}`,
+      actorId: actor.userId, actorRole: isAdmin ? 'admin' : 'seller', targetId: orderId, targetType: 'order',
+    });
+    const point = order.pickupPoint ?? {};
+    this.notificationsService
+      .notify({
+        recipientId: order.userId,
+        recipientRole: 'user',
+        type: NOTIFICATION_TYPES.PICKUP_READY,
+        title: 'Your parcel is ready for collection',
+        body: `Order #${order.orderNumber ?? orderId} is waiting at ${point.name ?? 'your pickup point'}${point.city ? `, ${point.city}` : ''}. Show your collection code before ${deadlineAt.toLocaleDateString('en-GB')}.`,
+        data: { orderId, orderNumber: order.orderNumber, status: 'pickup_ready', link: `/account/orders/${orderId}` },
+      })
+      .catch(() => {});
+    return { success: true, message: 'Marked ready for collection. The buyer has been told.', data: { readyAt: now, deadlineAt } };
+  }
+
+  /** The Edudeen team checks the buyer's code at the point. Record only: wrong codes lock after 5 tries for 15 min. */
+  async collectPickup(adminId: string, orderId: string, body: any) {
+    const code = String(body?.code ?? '').trim();
+    if (!/^\d{6}$/.test(code)) throw new BadRequestException('Enter the 6-digit collection code.');
+    const { orderModel } = this.databaseService.repositories;
+    const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const { idx, so } = this.pickPackage(order, body?.storeId);
+    const now = new Date();
+    const blocked = pickupCollectBlockReason(order, so, now);
+    if (blocked) throw new BadRequestException(blocked);
+
+    const h = so.pickupHandover;
+    let expected = '';
+    try { expected = openSecret(h.codeEnc); } catch { throw new BadRequestException('This package has no valid collection code. Please contact the tech team.'); }
+    const base = `sellerOrders.${idx}.pickupHandover`;
+    if (!pickupCodeMatches(expected, code)) {
+      const tries = (h.codeTries ?? 0) + 1;
+      const lock = tries >= PICKUP_MAX_CODE_TRIES;
+      await orderModel.updateOne(
+        { _id: orderId, [`${base}.collectedAt`]: null },
+        { $set: { [`${base}.codeTries`]: lock ? 0 : tries, ...(lock ? { [`${base}.lockedUntil`]: new Date(now.getTime() + PICKUP_LOCK_MINUTES * 60_000) } : {}) } },
+      );
+      throw new BadRequestException(lock ? 'Too many wrong codes. Try again in a few minutes.' : `That code is not correct (${PICKUP_MAX_CODE_TRIES - tries} tries left).`);
+    }
+    // Atomic: collected once, and never after the parcel was handed back to the seller.
+    const res = await orderModel.updateOne(
+      { _id: orderId, [`${base}.collectedAt`]: null, [`${base}.returnedAt`]: null },
+      { $set: { [`${base}.collectedAt`]: now, [`${base}.collectedBy`]: adminId, [`${base}.codeTries`]: 0, [`${base}.lockedUntil`]: null } },
+    );
+    if (res.modifiedCount === 0) throw new BadRequestException('This package was already collected or returned.');
+
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'pickup_collected',
+      description: `Order #${order.orderNumber ?? orderId} collected by the buyer at ${order.pickupPoint?.name ?? 'the pickup point'} (code checked)`,
+      actorId: adminId, actorRole: 'admin', targetId: orderId, targetType: 'order',
+    });
+    this.notificationsService
+      .notify({
+        recipientId: String(so.sellerId),
+        recipientRole: 'seller',
+        type: NOTIFICATION_TYPES.ORDER_UPDATED,
+        title: 'Buyer collected the parcel',
+        body: `Order #${order.orderNumber ?? orderId} was collected by the buyer at the pickup point. You can mark it delivered.`,
+        data: { orderId, orderNumber: order.orderNumber, storeId: so.storeId, link: `/store/${so.storeId}/orders?tab=all&q=${encodeURIComponent(String(order.orderNumber ?? ''))}` },
+      })
+      .catch(() => {});
+    return { success: true, message: 'Collected', data: { collectedAt: now } };
+  }
+
+  /** Seller records that the uncollected parcel came back to them (only after the deadline). Record only: refund stays with the admin. */
+  async pickupReturned(sellerId: string, orderId: string, body: any) {
+    const { storeId } = body ?? {};
+    if (!storeId || !isValidObjectId(String(storeId))) throw new BadRequestException('storeId is required');
+    const { orderModel, storeModel } = this.databaseService.repositories;
+    await verifyStoreOwnershipOrForbidden(storeModel, storeId, sellerId);
+    const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    const { idx, so } = this.pickPackage(order, storeId);
+    const now = new Date();
+    const blocked = pickupReturnBlockReason(order, so, now);
+    if (blocked) throw new BadRequestException(blocked);
+    const base = `sellerOrders.${idx}.pickupHandover`;
+    const res = await orderModel.updateOne(
+      { _id: orderId, [`${base}.collectedAt`]: null, [`${base}.returnedAt`]: null, [`${base}.deadlineAt`]: { $lte: now } },
+      { $set: { [`${base}.returnedAt`]: now } },
+    );
+    if (res.modifiedCount === 0) throw new BadRequestException('This package can no longer be updated.');
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders', action: 'pickup_returned_to_seller',
+      description: `Seller recorded order #${order.orderNumber ?? orderId} as returned from the pickup point`,
+      actorId: sellerId, actorRole: 'seller', targetId: orderId, targetType: 'order',
+    });
+    return { success: true, message: 'Recorded. Contact Edudeen support to settle the order.', data: { returnedAt: now } };
   }
 
   async returnRequest(userId: string, orderId: string, body: any) {

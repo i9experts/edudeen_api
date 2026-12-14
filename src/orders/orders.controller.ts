@@ -276,6 +276,45 @@ export class OrdersController {
     return this.ordersService.sellerDeliveryFailed(req.user.userId, orderId, body);
   }
 
+  /** Parcel reached the pickup point (seller: own package + storeId; admin: any). Buyer gets the collection code. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller', 'admin')
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Post('pickup-ready/:orderId')
+  async markPickupReady(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.markPickupReady({ userId: req.user.userId, role: req.user.role }, orderId, body);
+  }
+
+  /** The Edudeen team checks the buyer's 6-digit code at the point (body: code, storeId?). Admin only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Post('pickup-collected/:orderId')
+  async collectPickup(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.collectPickup(req.user.userId, orderId, body);
+  }
+
+  /** Seller records that an uncollected parcel came back (only after the deadline). */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('pickup-returned/:orderId')
+  async pickupReturned(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.pickupReturned(req.user.userId, orderId, body);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')
   @Post('return-request/:orderId')

@@ -5,6 +5,7 @@ import { DatabaseService } from '../database/databaseservice';
 import { escapeRegex } from '../common/query-safety.util';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { addressWarnings, findPossibleDuplicatesAcrossStores } from '../orders/order-warnings.util';
+import { publicPickupView } from '../orders/order-pickup.util';
 
 /**
  * Read-only order console for the Edudeen team: find any order by number,
@@ -130,6 +131,9 @@ export class AdminOrdersService {
         buyer: buyer ? { id: String((buyer as any)._id), name: (buyer as any).name, email: (buyer as any).email, phone: (buyer as any).phone ?? null } : null,
         sellerOrders: (order.sellerOrders ?? []).map((s: any) => ({
           ...s,
+          // The team checks the code the buyer tells them: it is never shown to the team, only state and dates.
+          pickupHandover: undefined,
+          pickup: publicPickupView(order, s),
           id: String(s._id),
           storeName: (storeById.get(String(s.storeId)) as any)?.name ?? 'Unknown store',
           storeSlug: (storeById.get(String(s.storeId)) as any)?.slug ?? null,

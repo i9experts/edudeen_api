@@ -476,6 +476,15 @@ export class SellerOrder {
   @Prop({ type: Date, default: null })
   notReceivedResolvedAt: Date | null;
 
+  // Pickup-point handover (pickup orders only). Record only: see orders/order-pickup.util.ts.
+  // `codeEnc` = the buyer's 6-digit collection code, sealed (only the buyer and the Edudeen team ever see it).
+  @Prop({ type: Object, default: null })
+  pickupHandover: {
+    readyAt: Date | null; deadlineAt: Date | null; codeEnc: string | null; codeTries: number;
+    lockedUntil: Date | null; collectedAt: Date | null; expiredAt: Date | null; returnedAt: Date | null;
+    readyBy: string | null; collectedBy: string | null;
+  } | null;
+
   // Set once (atomically) when the seller asks the buyer for a review of this package.
   @Prop({ type: Date, default: null })
   reviewRequestedAt: Date | null;
