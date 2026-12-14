@@ -476,6 +476,13 @@ export class SellerOrder {
   @Prop({ type: Date, default: null })
   notReceivedResolvedAt: Date | null;
 
+  // Set when the package completed without the seller pressing "completed" (buyer confirmed, or auto after N days).
+  @Prop({ type: Date, default: null })
+  autoCompletedAt: Date | null;
+
+  @Prop({ type: String, enum: ['buyer', 'auto', null], default: null })
+  autoCompletedBy: 'buyer' | 'auto' | null;
+
   // Set once (atomically) when the seller got the "ship this now" reminder after the ship-by moment passed.
   @Prop({ type: Date, default: null })
   lateDispatchNotifiedAt: Date | null;

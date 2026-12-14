@@ -9,6 +9,7 @@ import {
   NotFoundException,
   ForbiddenException,
   Optional,
+  Logger,
 } from '@nestjs/common';
 import { Readable } from 'stream';
 import { isValidObjectId } from 'mongoose';
@@ -32,6 +33,7 @@ import {
   pickupState, publicPickupView, PICKUP_DAY_MS, PICKUP_LOCK_MINUTES, PICKUP_MAX_CODE_TRIES,
 } from './order-pickup.util';
 import { openSecret, seal as sealSecret } from '../common/secret-seal';
+import { autoCompleteAt, autoCompleteBlockReason, autoCompleteDays } from './auto-complete.util';
 import { deliveryIssueBlockedReason } from '../admin-orders/order-actions.util';
 import {
   buyerOrderStatus, buyerFeedbackFlags, isNotReceivedOpen, confirmReceivedBlockReason, notReceivedBlockReason, cleanNotReceivedReason,
@@ -88,6 +90,8 @@ function sellerPayoutCurrency(so: any, order: any): string {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     private readonly databaseService: DatabaseService,
     private readonly uploadService: UploadService,
@@ -222,6 +226,7 @@ export class OrdersService {
           // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
           ...buyerFeedbackFlags(order, so),
           pickup: buyerPickupView(order, so),
+          autoCompleteAt: autoCompleteAt(order, so),
           // Failed attempts / reschedules / return-to-sender for the buyer's tracking timeline.
           // Buyer-safe subset only (no internal note, no actor id).
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
@@ -407,6 +412,7 @@ export class OrdersService {
           // "Received" / "Not received" buttons: same rules the API enforces (order-delivery.util).
           ...buyerFeedbackFlags(order as any, so),
           pickup: buyerPickupView(order as any, so),
+          autoCompleteAt: autoCompleteAt(order as any, so),
           pickupHandover: undefined, // raw record (sealed code) never leaves the server
           // Buyers must not see the seller's internal note or who logged the issue.
           deliveryIssues: (so.deliveryIssues ?? []).map((d: any) => ({
@@ -840,6 +846,7 @@ export class OrdersService {
         deliveryType: order.deliveryType ?? null,
         pickupPoint: order.pickupPoint ?? null,
         pickup: publicPickupView(order, so),
+        autoCompleteAt: autoCompleteAt(order, so),
         status: so.status,
         cancelReason: so.cancelReason ?? null,
         cancelledAt: so.cancelledAt ?? null,
@@ -2282,7 +2289,108 @@ export class OrdersService {
       description: `Buyer confirmed receipt of order #${order.orderNumber ?? orderId}${resolvesClaim ? ' (earlier "not received" report resolved)' : ''}`,
       actorId: userId, actorRole: 'user', targetId: orderId, targetType: 'order',
     });
-    return { success: true, message: 'Thanks for confirming', data: { orderId, confirmedAt: now } };
+    // Owner rule (Phase 5): a paid, delivered package completes the moment the buyer confirms it. Best effort:
+    // the confirmation itself is already saved, so a failure here never fails this call (the daily job retries).
+    let completed = false;
+    try {
+      completed = (await this.autoCompletePackage(orderId, String(so._id), 'buyer')).completed;
+    } catch (e: any) {
+      this.logger.error(`Complete-on-confirm failed for order ${orderId}: ${e?.message}`);
+    }
+    return { success: true, message: 'Thanks for confirming', data: { orderId, confirmedAt: now, completed } };
+  }
+
+  /**
+   * Completes ONE delivered, PAID physical package without the seller pressing "completed": either because the
+   * buyer confirmed receipt (`mode 'buyer'`) or because AUTO_COMPLETE_DAYS passed (`mode 'auto'`, hourly job).
+   * Same end state and the same ledger credit as the manual path (`recordSaleDurable` is idempotent per order +
+   * store). The status change is ONE conditional write (status still 'delivered'), so a seller completing by hand
+   * at the same moment, or two job runs, can never complete or credit it twice. Blocked while a problem is open
+   * (not-received report, return in progress, pending refund request, admin hold, refund). Never throws for a
+   * normal "not eligible" answer: it returns { completed:false, reason }.
+   */
+  async autoCompletePackage(orderId: string, packageId: string, mode: 'auto' | 'buyer', now: Date = new Date()): Promise<{ completed: boolean; reason?: string }> {
+    const { orderModel, refundRequestModel } = this.databaseService.repositories as any;
+    const order: any = await orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) return { completed: false, reason: 'Order not found' };
+    const idx = (order.sellerOrders ?? []).findIndex((p: any) => String(p._id) === String(packageId));
+    if (idx === -1) return { completed: false, reason: 'Package not found' };
+    const so = order.sellerOrders[idx];
+
+    const blocked = autoCompleteBlockReason(order, so, now, { byBuyer: mode === 'buyer' });
+    if (blocked) return { completed: false, reason: blocked };
+    const held = holdBlockReason(order as any, 'completed');
+    if (held) return { completed: false, reason: held };
+    // A refund request still waiting for the seller / admin keeps the package open.
+    const openRefund = await refundRequestModel.exists({ orderId: String(orderId), storeId: String(so.storeId), status: 'pending' });
+    if (openRefund) return { completed: false, reason: 'A refund request is waiting for a decision.' };
+
+    const set: any = {
+      [`sellerOrders.${idx}.status`]: 'completed',
+      [`sellerOrders.${idx}.autoCompletedAt`]: now,
+      [`sellerOrders.${idx}.autoCompletedBy`]: mode,
+    };
+    (so.items ?? []).forEach((it: any, i: number) => {
+      // Only items still "delivered": never overwrite a cancelled / refunded item.
+      if (it.status === 'delivered') set[`sellerOrders.${idx}.items.${i}.status`] = 'completed';
+    });
+    const claimed = await orderModel.findOneAndUpdate(
+      { _id: orderId, isDelete: false, sellerOrders: { $elemMatch: { _id: so._id, status: 'delivered' } } },
+      { $set: set },
+    );
+    if (!claimed) return { completed: false, reason: 'Already completed or changed' };
+
+    // Order-level status: completed once every live package is completed (same rule as the manual path).
+    const fresh: any = await orderModel.findById(orderId).lean();
+    const live = (fresh?.sellerOrders ?? []).filter((p: any) => p.status !== 'cancelled' && p.status !== 'refunded');
+    if (live.length > 0 && live.every((p: any) => p.status === 'completed')) {
+      await orderModel.updateOne({ _id: orderId }, { $set: { orderStatus: 'completed' } });
+    }
+
+    if (!so.settledViaConnect) {
+      const sponsoredCampaignId = (so.items ?? []).find((i: any) => i.campaignSponsorType === 'platform')?.campaignId ?? null;
+      // Durable: a failure leaves a pending sale_credit_jobs row (retried by cron, alerts admins).
+      await this.financeService.recordSaleDurable({
+        storeId: so.storeId,
+        sellerId: so.sellerId,
+        orderId,
+        saleAmount: sellerPayoutBasis(so),
+        description: `Sale — Order #${orderId}`,
+        platformSponsoredUSD: so.platformSponsoredDiscountUSD ?? 0,
+        campaignId: sponsoredCampaignId,
+        currency: sellerPayoutCurrency(so, order),
+        paymentMethodType: order.paymentType,
+        fulfillmentMode: cashMode(so),
+        shippingCredit: shippingCreditFor(order, so),
+        feeItems: feeItemsFor(so),
+        fxSnapshots: (order.fxSnapshots as any) ?? [],
+      });
+    }
+    await this.financeService.creditGiftCardForPackage?.(order, so);
+    await this.trustAdvance?.settle(orderId, [String(so._id)]);
+    this.awardLoyaltyPoints(so.storeId, order.userId, orderId, so.subtotal).catch(() => {});
+
+    await this.activityLogService.log({
+      storeId: so.storeId, category: 'orders',
+      action: mode === 'buyer' ? 'order_completed_by_buyer_confirmation' : 'order_auto_completed',
+      description: mode === 'buyer'
+        ? `Order #${order.orderNumber ?? orderId} completed because the buyer confirmed receipt`
+        : `Order #${order.orderNumber ?? orderId} completed automatically ${autoCompleteDays()} days after delivery`,
+      actorId: 'system', actorRole: 'system', targetId: orderId, targetType: 'order',
+    });
+    this.notificationsService
+      .notify({
+        recipientId: String(so.sellerId),
+        recipientRole: 'seller',
+        type: NOTIFICATION_TYPES.ORDER_UPDATED,
+        title: 'Order completed',
+        body: mode === 'buyer'
+          ? `Order #${order.orderNumber ?? orderId} was confirmed as received by the buyer and is now completed.`
+          : `Order #${order.orderNumber ?? orderId} was delivered ${autoCompleteDays()} days ago with no problem reported, so it is now completed.`,
+        data: { orderId, orderNumber: order.orderNumber, storeId: so.storeId, status: 'completed', link: `/store/${so.storeId}/orders?tab=completed` },
+      })
+      .catch(() => {});
+    return { completed: true };
   }
 
   /** Buyer says the package marked delivered did not arrive. Record + tell the seller; no refund, no status change. */
