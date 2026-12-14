@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, OnApplicationBootstrap, Optional } from '@nestjs/common';
+import { GuidesService } from 'src/guides/guides.service';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { DatabaseService } from 'src/database/databaseservice';
@@ -25,6 +26,7 @@ export class SeoSitemapService implements OnApplicationBootstrap {
   constructor(
     private readonly db: DatabaseService,
     @InjectQueue(QUEUE_NAMES.SEO_SITEMAP) private readonly sitemapQueue: Queue,
+    @Optional() private readonly guides?: GuidesService,
   ) {}
 
   /** Called by the admin/seller "regenerate" endpoint and by the daily cron — always queues, never runs inline. */
@@ -120,7 +122,11 @@ export class SeoSitemapService implements OnApplicationBootstrap {
     // The home page and the public static pages always come first.
     const staticUrls = [{ loc: `${PLATFORM_ORIGIN}/` }, ...Object.values(STATIC_PAGES).map((p) => ({ loc: `${PLATFORM_ORIGIN}${p.path}` }))];
     const browseUrls = (await this.browseCombos()).map((c) => ({ loc: `${PLATFORM_ORIGIN}/browse/${c.cls}${c.slug ? `/${c.slug}` : ''}` }));
-    const urls = [...staticUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
+    const guides = this.guides ? await this.guides.publishedForSitemap().catch(() => []) : [];
+    const guideUrls = guides.length
+      ? [{ loc: `${PLATFORM_ORIGIN}/guides` }, ...guides.map((g) => ({ loc: `${PLATFORM_ORIGIN}/guides/${g.slug}`, lastmod: g.updatedAt ?? undefined }))]
+      : [];
+    const urls = [...staticUrls, ...guideUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
     await this.writeChunks('pages', null, urls);
   }
 
