@@ -35,6 +35,11 @@ describe('order-delivery rules', () => {
     expect(buyerOrderStatus('pending', [])).toBe('pending');
   });
 
+  it('shows shipped once every live package is on its way', () => {
+    expect(buyerOrderStatus('partially_shipped', [pkg({ status: 'shipped' }), pkg({ status: 'cancelled' })])).toBe('shipped');
+    expect(buyerOrderStatus('partially_shipped', [pkg({ status: 'shipped' }), pkg({ status: 'processing' })])).toBe('partially_shipped');
+  });
+
   it('only a delivered physical, non-pickup, non-free package can be confirmed', () => {
     expect(confirmReceivedBlockReason({}, pkg())).toBeNull();
     expect(confirmReceivedBlockReason({}, pkg({ status: 'shipped' }))).toMatch(/not been delivered/);

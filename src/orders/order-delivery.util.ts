@@ -30,6 +30,8 @@ export function buyerOrderStatus(orderStatus: string, packages: Pkg[] | null | u
   if (orderStatus !== 'partially_shipped') return orderStatus;
   const live = (packages ?? []).filter((p) => p.status !== 'cancelled');
   if (!live.length) return orderStatus;
+  // Every package is on its way and none is left behind: that is "shipped", not "partially shipped".
+  if (live.every((p) => p.status === 'shipped')) return 'shipped';
   const allDone = live.every((p) => p.status === 'delivered' || p.status === 'completed');
   return allDone && live.some((p) => p.status === 'delivered') ? 'delivered' : orderStatus;
 }

@@ -59,7 +59,7 @@ import {
   type ReturnsListRow,
 } from './seller-returns-all.util';
 /** A sellerOrder's true payout basis for FinanceService.recordSale, in the
- *  SELLER'S OWN currency (so.settlementCurrency) â€” independent of what
+ *  SELLER'S OWN currency (so.settlementCurrency) — independent of what
  *  currency the buyer actually paid in (order.currency). Computed once at
  *  order-creation time (PaymentService.createOrder) already restoring the
  *  platform-sponsored portion of any campaign discount on top of the
@@ -121,13 +121,13 @@ export class OrdersService {
     );
   }
 
-  /** The buyer-facing shape of a page of Orders (my-orders, orders-by-checkout) â€” one batched seller lookup
+  /** The buyer-facing shape of a page of Orders (my-orders, orders-by-checkout) — one batched seller lookup
    *  for the whole page. */
   private async toBuyerOrderViews(orders: any[]) {
     const { sellerModel } = this.databaseService.repositories;
 
     // Batch-resolve seller name + verification badge across every distinct
-    // seller in this page â€” same one-query-instead-of-N pattern used on the
+    // seller in this page — same one-query-instead-of-N pattern used on the
     // product listing endpoints.
     const sellerIds = [
       ...new Set(
@@ -446,7 +446,7 @@ export class OrdersService {
     };
   }
 
-  /** Who availed (claimed) this store's free products â€” one row per product per buyer, newest first.
+  /** Who availed (claimed) this store's free products — one row per product per buyer, newest first.
    *  Free claims are not orders for the seller, so this is the only place they show up. */
   async getSellerFreeClaims(sellerId: string, storeId: string, query: any) {
     const { orderModel, storeModel, userModel } = this.databaseService.repositories;
@@ -483,7 +483,7 @@ export class OrdersService {
     return { success: true, data: { claims, total, page, totalPages: Math.ceil(total / limit) } };
   }
 
-  /** `storeId` omitted (null) means "every store this seller owns" â€” used by the
+  /** `storeId` omitted (null) means "every store this seller owns" — used by the
    *  seller-wide dashboard, as opposed to a single store's own orders page. */
   async getSellerOrders(sellerId: string, storeId: string | null, query: any) {
     const { orderModel, storeModel, userModel } =
@@ -511,7 +511,7 @@ export class OrdersService {
     const limit = clampInt(query.limit, 10, 1, 100); // rows per page: 25 / 50 / 100 in the seller dashboard
     const skip = (page - 1) * limit;
 
-    // base filter â€” orders touching any of the scoped store(s)
+    // base filter — orders touching any of the scoped store(s)
     const matchFilter: any = {
       'sellerOrders.storeId': { $in: storeIds },
       isDelete: false,
@@ -562,7 +562,7 @@ export class OrdersService {
       }
     }
 
-    // ?q= â€” order number, buyer name/email, or one of THIS store's item names
+    // ?q= — order number, buyer name/email, or one of THIS store's item names
     // (case-insensitive, regex-escaped). Buyer lookup is limited to people
     // who actually ordered from the scoped store(s).
     const q = searchTerm(query.q);
@@ -638,7 +638,7 @@ export class OrdersService {
       };
     }
 
-    // stats â€” all orders across the scoped store(s) (no pagination)
+    // stats — all orders across the scoped store(s) (no pagination)
     const allOrders = await orderModel
       .find({ 'sellerOrders.storeId': { $in: storeIds }, isDelete: false, isFreeClaim: { $ne: true } })
       .lean();
@@ -704,7 +704,7 @@ export class OrdersService {
           date: order.createdAt,
           amount: so.subtotal,
           // `amount` above is so.subtotal, which is denominated in the order's
-          // own currency (fixed per store) â€” carried per-row so a cross-store
+          // own currency (fixed per store) — carried per-row so a cross-store
           // "my orders" list can label each row correctly even when the
           // seller's stores don't all share one currency.
           currency: order.currency ?? 'USD',
@@ -996,7 +996,7 @@ export class OrdersService {
 
     const { orderModel, storeModel } = this.databaseService.repositories;
 
-    // store ownership check (an admin acts on any store, but only where the platform fulfills â€” see below)
+    // store ownership check (an admin acts on any store, but only where the platform fulfills — see below)
     const store = await storeModel.findOne({
       _id: storeId,
       ...(isAdmin ? {} : { sellerId }),
@@ -1019,14 +1019,14 @@ export class OrdersService {
     const target = order.sellerOrders[sellerOrderIndex] as any;
     const platformFulfilled = target.fulfillmentType === 'physical' && target.fulfillmentMode === 'platform';
     if (isAdmin && !platformFulfilled) {
-      throw new ForbiddenException('This sub-order is fulfilled by the seller â€” only the seller can update its status');
+      throw new ForbiddenException('This sub-order is fulfilled by the seller — only the seller can update its status');
     }
     if (!isAdmin && platformFulfilled) {
-      throw new ForbiddenException('This sub-order is fulfilled by Edudeen â€” its shipping status and tracking are handled by the Edudeen team');
+      throw new ForbiddenException('This sub-order is fulfilled by Edudeen — its shipping status and tracking are handled by the Edudeen team');
     }
 
     // Guards against double-crediting the finance ledger if this sellerOrder was already
-    // completed before this call (duplicate/retried request, double-click, etc.) â€” mirrors
+    // completed before this call (duplicate/retried request, double-click, etc.) — mirrors
     // the `order.isPaid` guard already used in `markPaid` below for the same reason.
     const wasAlreadyCompleted =
       order.sellerOrders[sellerOrderIndex].status === 'completed';
@@ -1040,7 +1040,7 @@ export class OrdersService {
       throw new BadRequestException('This order was cancelled');
     }
     if (RANK[currentStatus] !== undefined && RANK[status] < RANK[currentStatus]) {
-      throw new BadRequestException(`Order is already ${currentStatus} â€” it can't go back to ${status}`);
+      throw new BadRequestException(`Order is already ${currentStatus} — it can't go back to ${status}`);
     }
     // Completing credits the seller's ledger, so the buyer must have paid.
     // A COD order is completed via "Mark Paid" once the cash is collected.
@@ -1097,12 +1097,12 @@ export class OrdersService {
       ...(staffId ? { $push: { [`sellerOrders.${sellerOrderIndex}.staffActions`]: { action: `status:${status}`, staffId, at: new Date() } } } : {}),
     });
 
-    // Record sale in finance ledger when seller marks their order completed â€” only on the
+    // Record sale in finance ledger when seller marks their order completed — only on the
     // transition into `completed`, never again if it was already completed (see guard above).
     if (status === 'completed' && !wasAlreadyCompleted) {
       const so = order.sellerOrders[sellerOrderIndex];
       // A Connect-settled sellerOrder's money already went straight to the
-      // seller's own Stripe-connected account at payment time â€” crediting
+      // seller's own Stripe-connected account at payment time — crediting
       // the internal ledger here too would let them draw a second, duplicate
       // payout through the platform's own payout-request flow. See
       // PaymentService.initiatePayment/SellerOrder.settledViaConnect.
@@ -1117,7 +1117,7 @@ export class OrdersService {
           sellerId: so.sellerId,
           orderId,
           saleAmount: sellerPayoutBasis(so),
-          description: `Sale â€” Order #${orderId}`,
+          description: `Sale — Order #${orderId}`,
           platformSponsoredUSD,
           campaignId: sponsoredCampaignId,
           currency: sellerPayoutCurrency(so, order),
@@ -1147,8 +1147,8 @@ export class OrdersService {
       category: 'orders',
       action: status === 'shipped' ? 'order_fulfilled' : `order_${status}`,
       description: tracking
-        ? `Order #${orderId} â€” shipped via ${tracking.carrier ?? tracking}`
-        : `Order #${orderId} â€” status changed to ${status}`,
+        ? `Order #${orderId} — shipped via ${tracking.carrier ?? tracking}`
+        : `Order #${orderId} — status changed to ${status}`,
       actorId: sellerId,
       actorRole: isAdmin ? 'admin' : 'seller',
       targetId: orderId,
@@ -1205,11 +1205,11 @@ export class OrdersService {
     }
 
     // A seller may only confirm payment on an order made up entirely of their
-    // own sub-orders â€” marking paid credits every seller in the order's
+    // own sub-orders — marking paid credits every seller in the order's
     // ledger, so one seller must never be able to do it for another's sale.
     // A multi-store order has to be confirmed by an admin.
     // Cash collected by Edudeen's own couriers (fulfillmentMode 'platform') is
-    // confirmed by the Edudeen team only â€” a seller must never be able to book
+    // confirmed by the Edudeen team only — a seller must never be able to book
     // a credit for money the platform has not yet received.
     if (actor.role !== 'admin' && order.sellerOrders.some((so: any) => cashMode(so) === 'platform')) {
       throw new ForbiddenException('Payment on Edudeen-collected orders is confirmed by the Edudeen team');
@@ -1223,7 +1223,7 @@ export class OrdersService {
       }
     }
 
-    // Only money collected offline is confirmed by hand â€” a Stripe charge is
+    // Only money collected offline is confirmed by hand — a Stripe charge is
     // confirmed by Stripe itself, and a bank transfer goes through the admin
     // proof-review flow (manual-payments), so a seller only confirms COD.
     if (order.paymentType === 'stripe') {
@@ -1264,7 +1264,7 @@ export class OrdersService {
       });
     });
 
-    // Atomic isPaid:false guard â€” two concurrent calls (double-click, retry)
+    // Atomic isPaid:false guard — two concurrent calls (double-click, retry)
     // must not both get past the check above and double-credit the ledger.
     const claimed = await orderModel.findOneAndUpdate(
       { _id: orderId, isPaid: { $ne: true }, isDelete: false },
@@ -1272,7 +1272,7 @@ export class OrdersService {
     );
     if (!claimed) throw new BadRequestException('Order is already paid');
 
-    // Record sale in finance ledger for each store's sub-order â€” skipping
+    // Record sale in finance ledger for each store's sub-order — skipping
     // any that settled directly via Stripe Connect (see the same guard/
     // comment in the status-transition branch above).
     let creditStatus: 'credited' | 'pending' = 'credited';
@@ -1289,7 +1289,7 @@ export class OrdersService {
         sellerId: so.sellerId,
         orderId,
         saleAmount: sellerPayoutBasis(so),
-        description: `Sale â€” Order #${orderId}`,
+        description: `Sale — Order #${orderId}`,
         platformSponsoredUSD,
         campaignId: sponsoredCampaignId,
         currency: sellerPayoutCurrency(so, order),
@@ -1385,7 +1385,7 @@ export class OrdersService {
         sellerId: so.sellerId,
         orderId,
         saleAmount: sellerPayoutBasis(so),
-        description: `Sale â€” Order #${orderId}`,
+        description: `Sale — Order #${orderId}`,
         platformSponsoredUSD: so.platformSponsoredDiscountUSD ?? 0,
         campaignId: sponsoredCampaignId,
         currency: sellerPayoutCurrency(so, order),
@@ -1489,18 +1489,18 @@ export class OrdersService {
           );
         if (BLOCKED.includes(found.item.status))
           throw new BadRequestException(
-            `Item "${found.item.name}" cannot be cancelled â€” status: ${found.item.status}`,
+            `Item "${found.item.name}" cannot be cancelled — status: ${found.item.status}`,
           );
         targetItems.push(found);
       }
     } else {
-      // full order cancel â€” koi bhi item shipped nahi honi chahiye
+      // full order cancel — koi bhi item shipped nahi honi chahiye
       const blockedItem = allItems.find(({ item }) =>
         BLOCKED.slice(0, 3).includes(item.status),
       );
       if (blockedItem)
         throw new BadRequestException(
-          `Cannot cancel order â€” "${blockedItem.item.name}" is already ${blockedItem.item.status}`,
+          `Cannot cancel order — "${blockedItem.item.name}" is already ${blockedItem.item.status}`,
         );
       targetItems = allItems.filter(({ item }) => item.status !== 'cancelled');
     }
@@ -1517,7 +1517,7 @@ export class OrdersService {
       const digital = targetItems.find(({ item }) => item.type === 'digital');
       if (digital) {
         throw new BadRequestException(
-          `"${digital.item.name}" has already been delivered â€” please request a refund instead`,
+          `"${digital.item.name}" has already been delivered — please request a refund instead`,
         );
       }
     }
@@ -1556,7 +1556,7 @@ export class OrdersService {
           stripePaymentIntentId: { $ne: null },
           isDelete: false,
         });
-        if (!tx) throw new BadRequestException('Payment record not found â€” please contact support to cancel this order');
+        if (!tx) throw new BadRequestException('Payment record not found — please contact support to cancel this order');
         const refundable = round((tx.amount ?? 0) - (tx.amountRefunded ?? 0));
         const amount = Math.min(refundAmount, refundable);
         if (amount > 0) {
@@ -1566,7 +1566,7 @@ export class OrdersService {
             amount,
             `cancel-${orderId}-${itemKey}`,
           );
-          if (!refund) throw new BadRequestException('Online refunds are not available right now â€” please contact support');
+          if (!refund) throw new BadRequestException('Online refunds are not available right now — please contact support');
         }
         refundedViaStripe = true;
       } else if (order.paymentType === 'wallet') {
@@ -1580,7 +1580,7 @@ export class OrdersService {
         }
         refundedViaWallet = true;
       } else if (refundAmount > 0) {
-        // Bank transfer / COD: there's no API to send the money back â€” flag it. (A free order
+        // Bank transfer / COD: there's no API to send the money back — flag it. (A free order
         // refunds 0: nothing to send, only the items are cancelled.)
         manualRefundNeeded = true;
       }
@@ -1602,7 +1602,7 @@ export class OrdersService {
         ] = item.totalPrice;
       }
 
-      // physical item â€” stock wapas restore (skip unlimited-stock variants)
+      // physical item — stock wapas restore (skip unlimited-stock variants)
       if (item.type === 'physical' && item.variantId) {
         await productVariantModel.updateOne(
           { _id: item.variantId, unlimitedStock: { $ne: true } },
@@ -1664,7 +1664,7 @@ export class OrdersService {
     }
     await orderModel.findByIdAndUpdate(orderId, { $set: updateData, ...(cancelStaffId ? { $push: staffPush } : {}) });
 
-    // Items paid (partly) with a gift card: that part goes back on the card â€” the buyer's money refund
+    // Items paid (partly) with a gift card: that part goes back on the card — the buyer's money refund
     // above only covers what they paid otherwise. Idempotent per cancel request.
     const cancelRefKey = `cancel-${orderId}-${targetItems.map(({ item }) => item._id.toString()).sort().join(',')}`;
     for (const soIndex of new Set(targetItems.map((t) => t.soIndex))) {
@@ -1686,7 +1686,7 @@ export class OrdersService {
         storeId: order.sellerOrders[targetItems[0].soIndex].storeId,
         category: 'finance',
         action: 'manual_refund_required',
-        description: `${cancelledBy === 'buyer' ? 'Buyer' : cancelledBy === 'seller' ? 'Seller' : 'Admin'} cancelled paid bank-transfer order #${orderId} â€” refund must be sent manually`,
+        description: `${cancelledBy === 'buyer' ? 'Buyer' : cancelledBy === 'seller' ? 'Seller' : 'Admin'} cancelled paid bank-transfer order #${orderId} — refund must be sent manually`,
         actorId: userId,
         actorRole: cancelledBy === 'buyer' ? 'user' : cancelledBy,
         isSecurityAlert: true,
@@ -1748,7 +1748,7 @@ export class OrdersService {
           recipientRole: 'seller',
           type: NOTIFICATION_TYPES.ORDER_CANCELLED,
           title: 'Order cancelled by buyer',
-          body: `Order #${orderId} was cancelled by the buyer â€” ${reason}`,
+          body: `Order #${orderId} was cancelled by the buyer — ${reason}`,
           data: { orderId },
         })
         .catch(() => {});
@@ -1839,7 +1839,7 @@ export class OrdersService {
       )
       .reduce((sum, { item }) => sum + (item.refundedAmount || 0), 0);
 
-    // ?q= â€” narrows the list (not the stats) by order number, item name, or
+    // ?q= — narrows the list (not the stats) by order number, item name, or
     // buyer name/email; case-insensitive, regex-escaped.
     let listItems = returnItems;
     const q = searchTerm(query.q);
@@ -2625,7 +2625,7 @@ export class OrdersService {
     for (const { item, so } of targetItems) {
       if (item.type === 'digital')
         throw new BadRequestException(
-          `"${item.name}" is a digital product â€” cannot be returned`,
+          `"${item.name}" is a digital product — cannot be returned`,
         );
       if (!['delivered', 'completed'].includes(so.status))
         throw new BadRequestException(`"${item.name}" is not yet delivered`);
@@ -2865,7 +2865,7 @@ export class OrdersService {
             stripePaymentIntentId: { $ne: null },
             isDelete: false,
           });
-          if (!tx) throw new BadRequestException('Payment record not found â€” contact support to refund this return');
+          if (!tx) throw new BadRequestException('Payment record not found — contact support to refund this return');
           const amount = Math.min(buyerRefund, round((tx.amount ?? 0) - (tx.amountRefunded ?? 0)));
           if (amount > 0) {
             const itemKey = targetItems.map((t) => t.item._id.toString()).sort().join(',');
@@ -2874,7 +2874,7 @@ export class OrdersService {
               amount,
               `return-${orderId}-${itemKey}`,
             );
-            if (!refund) throw new BadRequestException('Online refunds are not available right now â€” try again later');
+            if (!refund) throw new BadRequestException('Online refunds are not available right now — try again later');
           }
         } else if (order.paymentType === 'wallet') {
           // Wallet-paid: the refund goes back to the buyer's wallet (idempotent per return).
@@ -2882,7 +2882,7 @@ export class OrdersService {
             const back = await this.paymentService.refundWalletForItems(
               order, buyerRefund, `return-${orderId}-${targetItems.map((t) => t.item._id.toString()).sort().join(',')}`,
             );
-            if (!back) throw new BadRequestException('Could not return the money to the wallet right now â€” try again later');
+            if (!back) throw new BadRequestException('Could not return the money to the wallet right now — try again later');
           }
         } else if (buyerRefund > 0) {
           // COD / bank transfer: the cash has to be returned by hand.
@@ -2930,7 +2930,7 @@ export class OrdersService {
         storeId,
         category: 'finance',
         action: 'manual_refund_required',
-        description: `Return approved on ${order.paymentType} order #${orderId} â€” refund the buyer manually`,
+        description: `Return approved on ${order.paymentType} order #${orderId} — refund the buyer manually`,
         actorId: sellerId,
         actorRole: 'seller',
         isSecurityAlert: true,
@@ -2948,7 +2948,7 @@ export class OrdersService {
       if (refundAmount > 0) {
         try {
           // item.totalPrice is in the ORDER currency; the seller's wallet is in
-          // their settlement currency â€” convert with the order's own frozen FX
+          // their settlement currency — convert with the order's own frozen FX
           // snapshots (never a live rate) and debit the matching wallet. It used
           // to debit the raw number from the USD wallet (PKR 28000 â†’ $28000).
           const buyerCurrency = order.currency || 'USD';
@@ -2966,12 +2966,12 @@ export class OrdersService {
             sellerDebitAmount: sellerDebit,
             refKey: `return-${orderId}-${targetItems.map((t) => t.item._id.toString()).sort().join(',')}`,
             currency: settlementCurrency,
-            description: `Approved return â€” Order #${order.orderNumber ?? orderId}`,
+            description: `Approved return — Order #${order.orderNumber ?? orderId}`,
             actorId: sellerId, actorRole: 'seller',
           });
           refundProcessed = true;
         } catch (e) {
-          // The buyer has already been (or must be) refunded â€” a failed ledger
+          // The buyer has already been (or must be) refunded — a failed ledger
           // debit must never be swallowed silently.
           await this.activityLogService.log({
             storeId,
@@ -3014,7 +3014,7 @@ export class OrdersService {
       storeId,
       category: 'orders',
       action: action === 'approve' ? 'return_approved' : 'return_rejected',
-      description: `Order #${orderId} â€” ${targetItems.length} item(s) return ${action === 'approve' ? 'approved' : 'rejected'}`,
+      description: `Order #${orderId} — ${targetItems.length} item(s) return ${action === 'approve' ? 'approved' : 'rejected'}`,
       actorId: sellerId,
       actorRole: 'seller',
       targetId: orderId,
@@ -3079,13 +3079,13 @@ export class OrdersService {
       throw new BadRequestException('Digital product not found in this order');
     const item: any = order.sellerOrders[soIndex].items[itemIndex];
 
-    // Refund / cancel revokes access â€” otherwise "buy, download, refund" keeps the file.
+    // Refund / cancel revokes access — otherwise "buy, download, refund" keeps the file.
     if (['cancelled', 'refunded'].includes(item.status)) {
-      throw new ForbiddenException('This item was cancelled or refunded â€” access has been revoked');
+      throw new ForbiddenException('This item was cancelled or refunded — access has been revoked');
     }
 
     // A purchase stays downloadable even if the seller later deletes the
-    // listing (standard on TPT/Gumroad/Udemy) â€” but not after an admin
+    // listing (standard on TPT/Gumroad/Udemy) — but not after an admin
     // takedown (policy/copyright), which is recorded separately.
     const product = await productModel.findOne({ _id: productId });
     if (!product || (product as any).removedByAdmin)
