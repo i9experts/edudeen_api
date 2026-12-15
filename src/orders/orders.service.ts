@@ -1,3 +1,4 @@
+import { EXPORT_ROW_CAP, toExportCsv } from '../common/csv-export.util';
 import { holdBlockReason, sellerHoldView } from './order-hold.util';
 import { trustSellerView } from '../trust/trust.util';
 import { TrustAdvanceService } from '../trust/trust-advance.service';
@@ -485,7 +486,7 @@ export class OrdersService {
 
   /** `storeId` omitted (null) means "every store this seller owns" — used by the
    *  seller-wide dashboard, as opposed to a single store's own orders page. */
-  async getSellerOrders(sellerId: string, storeId: string | null, query: any) {
+  async getSellerOrders(sellerId: string, storeId: string | null, query: any, opts?: { skipStats?: boolean }) {
     const { orderModel, storeModel, userModel } =
       this.databaseService.repositories;
 
@@ -613,7 +614,7 @@ export class OrdersService {
 
     // Per-tab counts (same type/search/time scope as the list) + the dashboard's to-ship / overdue numbers.
     let counts: Record<string, number> | undefined;
-    if (tab) {
+    if (tab && !opts?.skipStats) {
       const { $and: _action, sellerOrders: _tabPart, ...scope } = matchFilter;
       const countMatch = { ...scope, sellerOrders: { $elemMatch: tabElem } };
       const [byStatus, toShip, overdue] = await Promise.all([
@@ -639,9 +640,11 @@ export class OrdersService {
     }
 
     // stats — all orders across the scoped store(s) (no pagination)
-    const allOrders = await orderModel
-      .find({ 'sellerOrders.storeId': { $in: storeIds }, isDelete: false, isFreeClaim: { $ne: true } })
-      .lean();
+    const allOrders = opts?.skipStats
+      ? []
+      : await orderModel
+          .find({ 'sellerOrders.storeId': { $in: storeIds }, isDelete: false, isFreeClaim: { $ne: true } })
+          .lean();
 
     // Definitions (shared with Customers/Analytics): ORDER VALUE = every non-cancelled order;
     // PAID REVENUE = the part of it that is actually paid (and not refunded).
@@ -751,6 +754,34 @@ export class OrdersService {
         orders: rows.filter(Boolean),
       },
     };
+  }
+
+  /** Seller sales report as CSV: same filters as the Orders list (tab/type/q/time/buyer), own store only,
+   *  cap EXPORT_ROW_CAP, formula-safe. Buyer e-mail/phone are NOT included. */
+  async exportSellerOrdersCsv(sellerId: string, storeId: string, query: any): Promise<string> {
+    const rows: any[] = [];
+    // Fetch CAP + 1 rows so toExportCsv can tell the file was cut.
+    for (let page = 1; page <= 100 && rows.length <= EXPORT_ROW_CAP; page++) {
+      const res: any = await this.getSellerOrders(sellerId, storeId, { ...query, page, limit: 100 }, { skipStats: true });
+      rows.push(...(res.data.orders ?? []));
+      if (page >= (res.data.pagination?.totalPages ?? 0)) break;
+    }
+    const header = ['Order', 'Date', 'Customer', 'First product', 'Lines', 'Type', 'Status', 'Paid', 'Payment', 'Currency', 'Amount', 'COD to collect'];
+    const body = rows.map((o) => [
+      o.orderNumber,
+      o.date ? new Date(o.date).toISOString().slice(0, 10) : '',
+      o.customer?.name ?? '',
+      o.product ?? '',
+      o.itemCount ?? 0,
+      o.type ?? '',
+      o.status ?? '',
+      o.isPaid ? 'Yes' : 'No',
+      o.paymentType ?? '',
+      o.currency ?? '',
+      o.amount ?? 0,
+      o.codAmount ?? 0,
+    ]);
+    return toExportCsv(header, body, { cap: EXPORT_ROW_CAP, label: 'orders' }).csv;
   }
 
   /** One order as the selling store sees it: only that store's sellerOrder
@@ -3310,9 +3341,11 @@ export class OrdersService {
 
     const needStamp = (files as any[]).some((f) => this.isStampedPdf(product, f));
     let userEmail = userId;
+    let buyerName = '';
     if (needStamp) {
-      const user = await this.databaseService.repositories.userModel.findOne({ _id: userId }).select('email').lean();
+      const user = await this.databaseService.repositories.userModel.findOne({ _id: userId }).select('email name').lean();
       userEmail = (user as any)?.email || userId;
+      buyerName = (user as any)?.name || '';
     }
 
     await this.consumeDownload(orderId, access.soIndex, access.itemIndex, access.limit);
@@ -3323,7 +3356,7 @@ export class OrdersService {
         name: names[i],
         open: async () => {
           if (this.isStampedPdf(product, file)) {
-            return this.uploadService.stampPdf(file.url, userEmail, order.orderNumber);
+            return this.uploadService.stampPdf(file.url, userEmail, order.orderNumber, buyerName);
           }
           const mimeType = this.uploadService.resolveMimeType(file.name, file.mimeType ?? 'application/octet-stream');
           const resourceType = mimeType.startsWith('video/') ? 'video' : mimeType.startsWith('image/') ? 'image' : 'raw';
@@ -3348,11 +3381,11 @@ export class OrdersService {
 
     const user = await this.databaseService.repositories.userModel
       .findOne({ _id: userId })
-      .select('email')
+      .select('email name')
       .lean();
     const userEmail = (user as any)?.email || userId;
 
-    const stampedBuffer = await this.uploadService.stampPdf(file.url, userEmail, order.orderNumber);
+    const stampedBuffer = await this.uploadService.stampPdf(file.url, userEmail, order.orderNumber, (user as any)?.name || '');
     await this.consumeDownload(orderId, access.soIndex, access.itemIndex, access.limit);
 
     return { buffer: stampedBuffer, fileName: file.name as string, mimeType: 'application/pdf' };

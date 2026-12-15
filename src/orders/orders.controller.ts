@@ -141,6 +141,23 @@ export class OrdersController {
     return this.ordersService.getSellerOrdersForPrint(req.user.userId, storeId, ids);
   }
 
+  // Sales report CSV (same filters as the list). Static `export` segment, declared before `:orderId`.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller', 'admin')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Get('seller-orders/:storeId/export')
+  async exportSellerOrders(
+    @Req() req: any,
+    @Param('storeId', ParseObjectIdPipe) storeId: string,
+    @Query() query: any,
+    @Res() res: Response,
+  ) {
+    const csv = await this.ordersService.exportSellerOrdersCsv(req.user.userId, storeId, query);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', contentDisposition('orders.csv'));
+    res.send('﻿' + csv);
+  }
+
   // Seller's view of a single order (only their store's part of it).
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller', 'admin')

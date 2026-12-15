@@ -286,38 +286,52 @@ export class UploadService {
   }
 
   // ── PDF Stamping ──
-  async stampPdf(publicId: string, userEmail: string, orderNumber: string): Promise<Buffer> {
+  async stampPdf(publicId: string, userEmail: string, orderNumber: string, buyerName?: string): Promise<Buffer> {
     const pdfBuffer = await this.downloadPrivatePdfBuffer(publicId);
 
-    const pdfDoc = await PDFDocument.load(pdfBuffer);
+    let pdfDoc: PDFDocument;
+    try {
+      pdfDoc = await PDFDocument.load(pdfBuffer);
+    } catch {
+      // Password-protected / damaged PDFs cannot be stamped: refuse clearly instead of a 500.
+      throw new BadRequestException(
+        'This PDF is password-protected or damaged, so it cannot be personalised. Ask the seller to upload an unprotected copy.',
+      );
+    }
     const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const pages = pdfDoc.getPages();
 
-    const stampText = `Licensed to: ${userEmail} | Order: ${orderNumber}`;
+    // Standard fonts only draw Latin text; strip anything else so drawText cannot throw on e.g. Urdu names.
+    const latin = (s: string) => s.replace(/[^\x20-\x7E]/g, '').trim();
+    const who = latin(buyerName ?? '');
+    const email = latin(userEmail) || 'buyer';
+    const date = new Date().toISOString().slice(0, 10);
+    const licensee = who ? `${who} (${email})` : email;
+    const stampText = `Licensed to: ${licensee} | Order: ${orderNumber} | ${date}`;
+    const markText = who || email;
 
     for (const page of pages) {
       const { width, height } = page.getSize();
+      const grey = rgb(0.35, 0.35, 0.35);
 
-      // bottom stamp
-      page.drawText(stampText, {
-        x: 20,
-        y: 15,
-        size: 8,
-        font,
-        color: rgb(0.5, 0.5, 0.5),
-        opacity: 0.6,
-      });
+      // footer and header stamps: name, e-mail, order number, date
+      page.drawText(stampText, { x: 20, y: 15, size: 8, font, color: grey, opacity: 0.8 });
+      page.drawText(stampText, { x: 20, y: height - 22, size: 8, font, color: grey, opacity: 0.8 });
 
-      // diagonal watermark (center)
-      page.drawText(userEmail, {
-        x: width / 2 - 100,
-        y: height / 2,
-        size: 30,
-        font,
-        color: rgb(0.85, 0.85, 0.85),
-        opacity: 0.15,
-        rotate: { type: 'degrees' as any, angle: 45 },
-      });
+      // tilted watermarks: centre + upper + lower, so a crop or one covered spot is not enough
+      const size = Math.max(18, Math.min(34, Math.floor(width / Math.max(8, markText.length * 0.6))));
+      const textWidth = font.widthOfTextAtSize(markText, size);
+      for (const frac of [0.25, 0.5, 0.75]) {
+        page.drawText(markText, {
+          x: width / 2 - textWidth / 3,
+          y: height * frac - textWidth / 3,
+          size,
+          font,
+          color: rgb(0.45, 0.45, 0.45),
+          opacity: 0.22,
+          rotate: { type: 'degrees' as any, angle: 45 },
+        });
+      }
     }
 
     const stampedBytes = await pdfDoc.save();
