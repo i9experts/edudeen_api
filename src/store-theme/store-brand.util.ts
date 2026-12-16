@@ -9,7 +9,13 @@ import { BadRequestException } from '@nestjs/common';
 export const BRAND_SCOPES = ['all', 'buttons'] as const;
 export type BrandScope = (typeof BRAND_SCOPES)[number];
 
+/** How the store page header is arranged (info over the banner, below it, centred, a slim bar, or a floating card). */
+export const STORE_LAYOUTS = ['classic', 'below', 'centered', 'bar', 'card'] as const;
+export type StoreLayout = (typeof STORE_LAYOUTS)[number];
+
 export interface StoreBrand {
+  /** Header arrangement; missing = 'classic' (info over the banner, as before). */
+  layout: StoreLayout;
   /** A preset id, 'custom' (seller's own colour) or 'default' (Edudeen look). */
   preset: string;
   primary: string | null;
@@ -29,7 +35,7 @@ export const BRAND_PRESETS: { id: string; label: string; primary: string; accent
   { id: 'charcoal', label: 'Charcoal', primary: '#2B2B2B', accent: '#CCB000' },
 ];
 
-export const DEFAULT_BRAND: StoreBrand = { preset: 'default', primary: null, accent: null, scope: 'all' };
+export const DEFAULT_BRAND: StoreBrand = { layout: 'classic', preset: 'default', primary: null, accent: null, scope: 'all' };
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 /** The colour is used as text and borders on a white page, so it must stay readable there (WCAG large-text level). */
@@ -57,10 +63,14 @@ function cleanHex(v: unknown, label: string): string {
  * Validates what the seller sent. A preset id picks that preset's colours (the server's list is the authority); 'custom' needs a
  * primary colour that is readable on white; 'default' (or null) returns to the Edudeen look.
  */
-export function cleanBrand(input: { preset?: unknown; primary?: unknown; accent?: unknown; scope?: unknown } | null | undefined): StoreBrand {
+export function cleanBrand(input: { preset?: unknown; primary?: unknown; accent?: unknown; scope?: unknown; layout?: unknown } | null | undefined): StoreBrand {
+  if (input?.layout !== undefined && input.layout !== null && !STORE_LAYOUTS.includes(input.layout as StoreLayout)) {
+    throw new BadRequestException('Unknown store layout.');
+  }
+  const layout = (input?.layout as StoreLayout | undefined) ?? 'classic';
   if (!input || input.preset == null || input.preset === 'default') {
     const scope = BRAND_SCOPES.includes(input?.scope as BrandScope) ? (input!.scope as BrandScope) : 'all';
-    return { ...DEFAULT_BRAND, scope };
+    return { ...DEFAULT_BRAND, scope, layout };
   }
   if (typeof input.preset !== 'string') throw new BadRequestException('Choose a theme.');
   if (input.scope !== undefined && !BRAND_SCOPES.includes(input.scope as BrandScope)) {
@@ -74,21 +84,25 @@ export function cleanBrand(input: { preset?: unknown; primary?: unknown; accent?
       throw new BadRequestException('That colour is too light to read on a white page. Choose a darker one.');
     }
     const accent = input.accent == null || input.accent === '' ? null : cleanHex(input.accent, 'Second colour');
-    return { preset: 'custom', primary, accent, scope };
+    return { layout, preset: 'custom', primary, accent, scope };
   }
   const preset = BRAND_PRESETS.find(p => p.id === input.preset);
   if (!preset) throw new BadRequestException('Unknown theme.');
-  return { preset: preset.id, primary: preset.primary.toLowerCase(), accent: preset.accent.toLowerCase(), scope };
+  return { layout, preset: preset.id, primary: preset.primary.toLowerCase(), accent: preset.accent.toLowerCase(), scope };
 }
 
 /** Public/seller view of a stored brand; anything missing or malformed reads as the Edudeen default. */
 export function brandOrDefault(raw: any): StoreBrand {
   if (!raw || typeof raw !== 'object' || raw.preset === 'default' || !raw.preset) {
-    return { ...DEFAULT_BRAND, scope: BRAND_SCOPES.includes(raw?.scope) ? raw.scope : 'all' };
+    return {
+      ...DEFAULT_BRAND,
+      scope: BRAND_SCOPES.includes(raw?.scope) ? raw.scope : 'all',
+      layout: STORE_LAYOUTS.includes(raw?.layout) ? raw.layout : 'classic',
+    };
   }
   try {
     return cleanBrand(raw);
   } catch {
-    return { ...DEFAULT_BRAND };
+    return { ...DEFAULT_BRAND, layout: STORE_LAYOUTS.includes(raw?.layout) ? raw.layout : 'classic' };
   }
 }

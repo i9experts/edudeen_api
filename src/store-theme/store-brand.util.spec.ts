@@ -9,7 +9,7 @@ describe('store brand', () => {
 
   it('a preset takes the server colours, whatever the client sent', () => {
     const b = cleanBrand({ preset: 'emerald', primary: '#ff0000', scope: 'buttons' });
-    expect(b).toEqual({ preset: 'emerald', primary: '#1f7a4d', accent: '#ccb000', scope: 'buttons' });
+    expect(b).toEqual({ layout: 'classic', preset: 'emerald', primary: '#1f7a4d', accent: '#ccb000', scope: 'buttons' });
   });
 
   it('custom needs a valid #RRGGBB colour', () => {
@@ -31,8 +31,20 @@ describe('store brand', () => {
   });
 
   it('default / null resets to the Edudeen look and keeps the scope', () => {
-    expect(cleanBrand(null)).toEqual({ preset: 'default', primary: null, accent: null, scope: 'all' });
+    expect(cleanBrand(null)).toEqual({ layout: 'classic', preset: 'default', primary: null, accent: null, scope: 'all' });
     expect(cleanBrand({ preset: 'default', scope: 'buttons' }).scope).toBe('buttons');
+  });
+
+  it('store layout: five choices, kept with or without a colour, unknown refused', () => {
+    for (const l of ['classic', 'below', 'centered', 'bar', 'card']) {
+      expect(cleanBrand({ preset: 'default', layout: l }).layout).toBe(l);
+      expect(cleanBrand({ preset: 'teal', layout: l }).layout).toBe(l);
+    }
+    expect(cleanBrand({ preset: 'teal' }).layout).toBe('classic');
+    expect(() => cleanBrand({ preset: 'teal', layout: 'wide' })).toThrow(BadRequestException);
+    expect(brandOrDefault({ preset: 'default', layout: 'card' }).layout).toBe('card');
+    expect(brandOrDefault({ preset: 'custom', primary: 'nope', layout: 'bar' }).layout).toBe('bar');
+    expect(brandOrDefault({ preset: 'maroon', layout: 'junk' }).layout).toBe('classic');
   });
 
   it('brandOrDefault never throws on stored junk', () => {
