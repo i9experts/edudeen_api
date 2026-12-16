@@ -187,6 +187,10 @@ export class StoreThemeDraft {
   // (the page then starts from the live Store values). Publish copies it onto the Store document in one transaction.
   @Prop({ type: Object, default: undefined })
   storePage?: Record<string, any>;
+
+  // "Theme & buttons" draft: {preset, primary, accent, scope}. Absent until saved; validated by store-brand.util.cleanBrand.
+  @Prop({ type: Object, default: undefined })
+  brand?: Record<string, any>;
 }
 export const StoreThemeDraftSchema = SchemaFactory.createForClass(StoreThemeDraft);
 
@@ -236,6 +240,10 @@ export class StoreTheme {
   // LIVE highlight rows (published copy; the draft lives in `draft.storefront`).
   @Prop({ type: StorefrontHighlightsSchema, default: () => ({}) })
   storefront: StorefrontHighlights;
+
+  // LIVE "Theme & buttons" colour (published copy; the draft lives in `draft.brand`). Missing/null = Edudeen look.
+  @Prop({ type: Object, default: undefined })
+  brand?: Record<string, any>;
 
   // Defaults to a copy of the live root fields at read time for any store
   // that predates this field (`ensureDefaultTheme`), never left empty — see
