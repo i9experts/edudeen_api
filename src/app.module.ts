@@ -58,7 +58,6 @@ import { GuidesModule } from './guides/guides.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
-import { ChatbotModule } from './chatbot/chatbot.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { AdminReauthModule } from './admin-reauth/admin-reauth.module';
@@ -163,7 +162,6 @@ import { StatutoryModule } from './statutory/statutory.module';
     StripeBillingModule,
     PlatformPlansModule,
     AiStudioModule,
-    ChatbotModule,
     SchedulerModule,
     MarketingModule,
     LoyaltyModule,

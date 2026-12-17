@@ -170,7 +170,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/marketplace(\/|$)/i, read: 'marketplace.view', write: 'marketplace.manage' },
   { re: /^\/api\/admin\/moderation(\/|$)/i, read: 'moderation.view', write: 'moderation.manage' },
   { re: /^\/api\/rating\/(flag|unflag|admin|reply|edit-reply)/i, read: 'moderation.view', write: 'moderation.manage' },
-  { re: /^\/api\/(admin\/chat|contact\/admin|messaging\/admin)(\/|$)/i, read: 'support.view', write: 'support.reply' },
+  { re: /^\/api\/(contact\/admin|messaging\/admin)(\/|$)/i, read: 'support.view', write: 'support.reply' },
   { re: /^\/api\/admin\/marketing(\/|$)/i, read: 'marketing.view', write: 'marketing.manage' },
   { re: /^\/api\/admin\/newsletter(\/|$)/i, read: 'marketing.view', write: 'marketing.manage' },
   { re: /^\/api\/admin\/email-alerts(\/|$)/i, read: 'marketing.view', write: 'marketing.manage' },
