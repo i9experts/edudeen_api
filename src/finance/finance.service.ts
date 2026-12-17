@@ -2856,6 +2856,31 @@ export class FinanceService {
     );
   }
 
+  /**
+   * First credited sale and no approved / pending KYC: tell the seller once that withdrawals need identity verification.
+   * One atomic claim on Seller.kycNudgeSentAt, so a retry or two parallel credits can never send it twice.
+   * Wrapped in try/catch: a failure here must never touch the sale credit that already succeeded.
+   */
+  private async nudgeKycAfterFirstSale(sellerId: string, storeId: string): Promise<void> {
+    try {
+      if (!sellerId || !storeId) return;
+      const claimed = await this.sellerModel.updateOne(
+        { _id: sellerId, kycNudgeSentAt: null, kycStatus: { $in: [null, 'not_started', 'rejected'] } },
+        { $set: { kycNudgeSentAt: new Date() } },
+      );
+      if (!claimed?.modifiedCount) return;
+      await this.notificationsService.notify({
+        recipientId: sellerId, recipientRole: 'seller',
+        type: NOTIFICATION_TYPES.KYC_REMINDER,
+        title: 'You made your first sale!',
+        body: 'Your earnings are safe. To withdraw them, complete your identity verification (KYC). It takes a few minutes.',
+        data: { link: `/store/${storeId}/verification`, storeId },
+      });
+    } catch (e: any) {
+      this.logger.warn(`KYC first-sale reminder skipped: ${e?.message}`);
+    }
+  }
+
   async recordSaleDurable(args: SaleCreditArgs): Promise<{ creditStatus: 'credited' | 'pending' | 'not_applicable'; jobId?: string; error?: string }> {
     if (!(args.saleAmount > 0) && !(((args.shippingCredit as number) ?? 0) > 0)) return { creditStatus: 'not_applicable' };
     const payload: SaleCreditArgs = JSON.parse(JSON.stringify(args));
@@ -2878,6 +2903,7 @@ export class FinanceService {
     try {
       await this.runRecordSale(payload);
       if (job) await this.jobModel.updateOne({ _id: job._id }, { $set: { status: 'done', doneAt: new Date(), lastError: null } });
+      void this.nudgeKycAfterFirstSale(args.sellerId, args.storeId); // best effort, never affects the credit
       return { creditStatus: 'credited', jobId: job ? String(job._id) : undefined };
     } catch (e: any) {
       const msg = e?.message ?? String(e);

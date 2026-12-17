@@ -81,6 +81,8 @@ export const NOTIFICATION_TYPES = {
   STORE_MEMBER_REMOVED: 'store_member_removed',
   KYC_APPROVED: 'kyc_approved',
   KYC_REJECTED: 'kyc_rejected',
+  // Seller's first paid sale and no approved KYC yet: "verify your identity to withdraw" (once per seller, transactional).
+  KYC_REMINDER: 'kyc_reminder',
   MOU_EXPIRING: 'mou_expiring',
   MOU_EXPIRED: 'mou_expired',
   // Dispatch alarm and team alerts: transactional, deliberately not in NOTIFICATION_CATEGORY (never muted).

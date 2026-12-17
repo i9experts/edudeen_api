@@ -94,7 +94,14 @@ export class StoreDashboardService {
     const publishedForProfile = await productModel.countDocuments({ ...productFilter, status: 'active', isTest: { $ne: true } });
     const profile = buildProfileCompleteness(store, publishedForProfile);
 
+    // Identity verification status (payouts wait for it). A failed read just shows 'not started'.
+    const kycStatus = await this.db.repositories.sellerModel
+      .findOne({ _id: sellerId }).select('kycStatus').lean()
+      .then((s: any) => (s?.kycStatus ?? null))
+      .catch(() => null);
+
     const checklist = buildOnboardingChecklist({
+      kycStatus,
       hasLogo: !!store.logo,
       hasBanner: !!store.coverImage || bannerCount > 0,
       hasPayoutOrBank: payoutCount > 0 || hasDirectPayment(store.directPayment),

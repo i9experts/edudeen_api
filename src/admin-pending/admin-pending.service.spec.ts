@@ -8,6 +8,7 @@ function make(redisHit: string | null = null) {
     productModel: { countDocuments: count(4) },
     refundRequestModel: { countDocuments: count(5) },
     promotionRequestModel: { countDocuments: count(6) },
+    sellerModel: { countDocuments: count(7) },
   };
   const redis: any = { get: jest.fn().mockResolvedValue(redisHit), set: jest.fn().mockResolvedValue(undefined) };
   return { svc: new AdminPendingService({ repositories: repos } as any, redis), repos, redis };
@@ -16,8 +17,8 @@ function make(redisHit: string | null = null) {
 describe('AdminPendingService', () => {
   it('counts every queue once and caches the answer', async () => {
     const { svc, repos, redis } = make();
-    expect(await svc.counts()).toEqual({ payouts: 2, paymentProofs: 3, listings: 4, refunds: 5, promotions: 6 });
-    expect(redis.set).toHaveBeenCalledWith('admin:pending-counts:v1', expect.any(String), 45);
+    expect(await svc.counts()).toEqual({ payouts: 2, paymentProofs: 3, listings: 4, refunds: 5, promotions: 6, kyc: 7 });
+    expect(redis.set).toHaveBeenCalledWith('admin:pending-counts:v2', expect.any(String), 45);
     await svc.counts(); // served from memory (redis mock keeps missing)
     expect(repos.payoutModel.countDocuments).toHaveBeenCalledTimes(1);
   });
@@ -30,7 +31,7 @@ describe('AdminPendingService', () => {
 
   it('owner sees every queue and a total', async () => {
     const { svc } = make();
-    expect(await svc.forPermissions(null)).toEqual({ payouts: 2, paymentProofs: 3, listings: 4, refunds: 5, promotions: 6, total: 20 });
+    expect(await svc.forPermissions(null)).toEqual({ payouts: 2, paymentProofs: 3, listings: 4, refunds: 5, promotions: 6, kyc: 7, total: 27 });
   });
 
   it('staff only get the queues their rights cover', async () => {
