@@ -60,6 +60,7 @@ const TRAIL_LABEL: Record<string, string> = {
   requested: 'Requested',
   approved: 'Approved',
   rejected: 'Rejected',
+  return_sent: 'Buyer sent the item back',
   item_received: 'Item received back',
   replacement_sent: 'Replacement sent',
 };

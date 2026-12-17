@@ -49,6 +49,10 @@ export class AdminOrdersController {
   @Post('bulk/release')
   bulkRelease(@Req() req: any, @Body() dto: BulkReleaseDto) { return this.actions.bulk('release', actorOf(req), dto); }
 
+  // Static path, declared before ':id'.
+  @Get('exception-counts')
+  exceptionCounts() { return this.adminOrdersService.exceptionCounts(); }
+
   @Get()
   list(@Query() query: AdminOrdersQueryDto) {
     return this.adminOrdersService.list(query);

@@ -54,10 +54,10 @@ import { GrowthModule } from './growth/growth.module';
 import { TrustModule } from './trust/trust.module';
 import { BankPaymentsModule } from './bank-payments/bank-payments.module';
 import { DeliveryOfferModule } from './delivery-offer/delivery-offer.module';
+import { GuidesModule } from './guides/guides.module';
 import { PlatformPlansModule } from './platform-plans/platform-plans.module';
 import { SeoModule } from './seo/seo.module';
 import { AiStudioModule } from './ai-studio/ai-studio.module';
-import { ChatbotModule } from './chatbot/chatbot.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { AdminReauthModule } from './admin-reauth/admin-reauth.module';
@@ -124,6 +124,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     TrustModule,
     BankPaymentsModule,
     DeliveryOfferModule,
+    GuidesModule,
     ActivityLogModule,
     AuthModule,
     categoryModule,
@@ -161,7 +162,6 @@ import { StatutoryModule } from './statutory/statutory.module';
     StripeBillingModule,
     PlatformPlansModule,
     AiStudioModule,
-    ChatbotModule,
     SchedulerModule,
     MarketingModule,
     LoyaltyModule,

@@ -30,10 +30,10 @@ export class AdminOrdersQueryDto {
   @IsMongoId()
   storeId?: string;
 
-  @ApiProperty({ required: false, enum: ['on_hold', 'flagged', 'delivery_issue', 'refunded'] })
+  @ApiProperty({ required: false, enum: ['on_hold', 'flagged', 'delivery_issue', 'refunded', 'late_dispatch', 'not_received', 'pickup_uncollected', 'completion_blocked'] })
   @IsOptional()
-  @IsIn(['on_hold', 'flagged', 'delivery_issue', 'refunded'])
-  view?: 'on_hold' | 'flagged' | 'delivery_issue' | 'refunded';
+  @IsIn(['on_hold', 'flagged', 'delivery_issue', 'refunded', 'late_dispatch', 'not_received', 'pickup_uncollected', 'completion_blocked'])
+  view?: 'on_hold' | 'flagged' | 'delivery_issue' | 'refunded' | 'late_dispatch' | 'not_received' | 'pickup_uncollected' | 'completion_blocked';
 
   @ApiProperty({ required: false, example: '2026-10-01' })
   @IsOptional()

@@ -3,7 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '../database/databaseservice';
 import { RedisService } from '../redis/redis.service';
 
-export interface PendingCounts { payouts: number; paymentProofs: number; listings: number; refunds: number; promotions: number }
+export interface PendingCounts { payouts: number; paymentProofs: number; listings: number; refunds: number; promotions: number; kyc: number }
 /** Which right a staff member needs to see each queue's number (the owner sees all). */
 export const PENDING_PERMISSION: Record<keyof PendingCounts, string> = {
   payouts: 'finance.payouts',
@@ -11,9 +11,10 @@ export const PENDING_PERMISSION: Record<keyof PendingCounts, string> = {
   listings: 'marketplace.view',
   refunds: 'orders.view',
   promotions: 'marketing.view',
+  kyc: 'staff.manage', // KYC shows ID numbers: owner only (same rule as the Seller KYC page)
 };
 
-const CACHE_KEY = 'admin:pending-counts:v1';
+const CACHE_KEY = 'admin:pending-counts:v2';
 const TTL_SECONDS = 45;
 
 @Injectable()
@@ -25,15 +26,17 @@ export class AdminPendingService {
 
   private async compute(): Promise<PendingCounts> {
     const r = this.db.repositories;
-    const [payouts, paymentProofs, listings, refunds, promotions] = await Promise.all([
+    const [payouts, paymentProofs, listings, refunds, promotions, kyc] = await Promise.all([
       r.payoutModel.countDocuments({ status: 'pending' }),
       r.manualPaymentProofModel.countDocuments({ status: 'pending' }),
       r.productModel.countDocuments({ isDelete: false, status: 'pending_review' }),
       r.refundRequestModel.countDocuments({ status: 'pending' }),
       // Awaiting the admin's decision: submitted (and paid for) but not yet approved.
       r.promotionRequestModel.countDocuments({ status: 'pending' }),
+      // Identity checks waiting for a decision (Seller.kycStatus mirrors SellerKyc.status).
+      r.sellerModel.countDocuments({ kycStatus: 'pending' }),
     ]);
-    return { payouts, paymentProofs, listings, refunds, promotions };
+    return { payouts, paymentProofs, listings, refunds, promotions, kyc };
   }
 
   /** Cached 45 s (Redis, with an in-process fallback), so a sidebar polling every minute is one cheap read. */

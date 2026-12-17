@@ -824,6 +824,23 @@ export class CheckoutService {
       // Reuse the document we just created instead of re-reading it.
       checkout.set({ shippingZoneId: body.shippingZoneId, shippingFee, totalAmount: finalTotal, shippingEstimate: added.data.shippingEstimate ?? null });
       finalCheckout = checkout;
+    } else if (hasPhysical && !body.shippingZoneId) {
+      // No admin delivery zones exist (otherwise a zone is required above): a seller who set their OWN delivery
+      // charge must still be paid it. Stores without one keep the old behaviour (free), so nothing else changes.
+      const ownFeeStores = physicalStoreIds
+        .map((id) => storeDocById.get(String(id)))
+        .some((s: any) => s?.deliverySettings?.enabled === true);
+      if (ownFeeStores) {
+        const lines = await this.computeShippingLines(checkout, {}, 0);
+        if (lines.shippingFee > 0) {
+          shippingFee = lines.shippingFee;
+          finalTotal = lines.totalAmount;
+          shippingLinesForCod = lines.shippingByStore;
+          checkout.set({ shippingFee, shippingByStore: lines.shippingByStore, totalAmount: finalTotal });
+          await checkout.save();
+          finalCheckout = checkout;
+        }
+      }
     }
 
     // Admin guard rails for Cash on Delivery (limit + fee per package, PKR). Nothing configured = no change.

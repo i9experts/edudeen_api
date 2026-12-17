@@ -8,7 +8,16 @@ export const ROOT_RESERVED_SEGMENTS = new Set<string>([
   'returns', 'sitemap', 'pricing', 'sellers', 'account', 'marketplace', 'cart', 'checkout', 'order-success', 'education',
   'educationmarketplace', 'product', 'maintenance', 'login', 'register', 'onboard', 'onboarding', 'forgot-password',
   'verify-otp', 'new-password', 'seller', 'admin', 'store', 'shop', 'browse', 'c', 'course', 'wishlist', 'compare', 'image-search',
-  'bundles', 'picks', 'seasonal', 'learning-paths', 'search', 'api', 'assets', 'robots', 'sitemap-index',
+  'bundles',
+  'picks',
+  'seasonal',
+  'learning-paths',
+  'search',
+  'api',
+  'assets',
+  'robots',
+  'sitemap-index',
+  'guides',
 ]);
 
 /** A plausible store slug: lower-case letters, digits and dashes (what the slug generator produces). */

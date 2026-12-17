@@ -141,6 +141,23 @@ export class OrdersController {
     return this.ordersService.getSellerOrdersForPrint(req.user.userId, storeId, ids);
   }
 
+  // Sales report CSV (same filters as the list). Static `export` segment, declared before `:orderId`.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller', 'admin')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @Get('seller-orders/:storeId/export')
+  async exportSellerOrders(
+    @Req() req: any,
+    @Param('storeId', ParseObjectIdPipe) storeId: string,
+    @Query() query: any,
+    @Res() res: Response,
+  ) {
+    const csv = await this.ordersService.exportSellerOrdersCsv(req.user.userId, storeId, query);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', contentDisposition('orders.csv'));
+    res.send('﻿' + csv);
+  }
+
   // Seller's view of a single order (only their store's part of it).
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller', 'admin')
@@ -222,6 +239,97 @@ export class OrdersController {
     @Body() body: any,
   ) {
     return this.ordersService.returnFollowUp(req.user.userId, orderId, body);
+  }
+
+  /** Buyer confirms a delivered package arrived (body.storeId when the order has several stores). Record only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('confirm-received/:orderId')
+  async confirmReceived(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.confirmReceived(req.user.userId, orderId, body);
+  }
+
+  /** Buyer reports a package marked delivered as not received (body: storeId?, reason). Record + notify only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('not-received/:orderId')
+  async reportNotReceived(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.reportNotReceived(req.user.userId, orderId, body);
+  }
+
+  /** Buyer records the carrier + tracking number of the parcel they sent back (approved item return). Record only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 10, ttl: 600_000 } })
+  @Post('return-shipment/:orderId')
+  async sendReturnBack(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.sendReturnBack(req.user.userId, orderId, body);
+  }
+
+  /** Seller reports their own delivery attempt failed (body: storeId, reason, note?). Record + notify only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('delivery-failed/:orderId')
+  async sellerDeliveryFailed(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.sellerDeliveryFailed(req.user.userId, orderId, body);
+  }
+
+  /** Parcel reached the pickup point (seller: own package + storeId; admin: any). Buyer gets the collection code. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller', 'admin')
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Post('pickup-ready/:orderId')
+  async markPickupReady(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.markPickupReady({ userId: req.user.userId, role: req.user.role }, orderId, body);
+  }
+
+  /** The Edudeen team checks the buyer's 6-digit code at the point (body: code, storeId?). Admin only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin')
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Post('pickup-collected/:orderId')
+  async collectPickup(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.collectPickup(req.user.userId, orderId, body);
+  }
+
+  /** Seller records that an uncollected parcel came back (only after the deadline). */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 20, ttl: 600_000 } })
+  @Post('pickup-returned/:orderId')
+  async pickupReturned(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.pickupReturned(req.user.userId, orderId, body);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

@@ -36,6 +36,8 @@ export function buildReturnDetail(args: {
   const followUp: string | null = (source === 'refund' ? refund.followUp : first.returnFollowUp) ?? null;
   const followUpNote: string | null = (source === 'refund' ? refund.followUpNote : first.returnFollowUpNote) ?? null;
   const rejectReason: string | null = source === 'refund' ? (refund.resolutionNotes ?? null) : (first.returnRejectReason ?? null);
+  // The parcel the buyer sent back (carrier + tracking number), once they recorded it.
+  const returnShipment = (source === 'refund' ? refund.returnShipment : first.returnShipment) ?? null;
 
   const refundedAmount = items.reduce((s, i) => s + (Number(i.refundedAmount) || 0), 0);
   const amount = source === 'refund' && status === 'approved' && refund.buyerRefundAmount != null
@@ -59,6 +61,7 @@ export function buildReturnDetail(args: {
     status,
     followUp,
     followUpNote,
+    returnShipment,
     buyer: args.buyer,
     currency: order.currency || 'USD',
     items: items.map((i) => ({

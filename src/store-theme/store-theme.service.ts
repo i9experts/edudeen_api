@@ -17,6 +17,8 @@ import { UpdateStorefrontDto } from './dto/update-storefront.dto';
 import { UpdateStorePageDto } from './dto/update-store-page.dto';
 import { assertFeaturedOwned, normalizeFeaturedIds, publishedHighlights } from './featured-products.util';
 import { RealtimeService } from '../realtime/realtime.service';
+import { UpdateBrandDto } from './dto/update-brand.dto';
+import { brandOrDefault, cleanBrand } from './store-brand.util';
 
 const HEADER_ALLOWED_BLOCK_TYPES = ['nav_link'];
 const FOOTER_ALLOWED_BLOCK_TYPES = ['footer_column', 'social_link', 'copyright_text'];
@@ -110,9 +112,12 @@ export class StoreThemeService {
     const draft = doc!.draft as StoreThemeDraft;
     const { draft: storefront, published: publishedStorefront } = await this.highlightsState(storeId);
     const page = await this.storePageState(storeId);
+    const brand = await this.brandState(storeId);
     return {
       success: true,
       data: {
+        brand: brand.draft,
+        publishedBrand: brand.published,
         theme: draft.theme,
         header: draft.header,
         footer: draft.footer,
@@ -139,6 +144,23 @@ export class StoreThemeService {
     const published = publishedHighlights(raw?.storefront, store?.pinnedProductIds);
     const draft = raw?.draft?.storefront ? publishedHighlights(raw.draft.storefront, null) : published;
     return { draft, published };
+  }
+
+  /** "Theme & buttons": the seller's draft and what buyers see now. A store that never saved one starts from the Edudeen default. */
+  private async brandState(storeId: string) {
+    const raw: any = await this.storeThemeModel.findOne({ storeId }).select('brand draft.brand').lean();
+    const published = brandOrDefault(raw?.brand);
+    const draft = raw?.draft?.brand ? brandOrDefault(raw.draft.brand) : published;
+    return { draft, published };
+  }
+
+  /** Saves the seller's colour theme to the DRAFT only; buyers see it after Publish. */
+  async updateBrand(storeId: string, sellerId: string, dto: UpdateBrandDto) {
+    await verifyStoreOwnershipStrict(this.storeModel, storeId, sellerId);
+    await this.ensureDefaultTheme(storeId);
+    const brand = cleanBrand(dto);
+    await this.storeThemeModel.updateOne({ storeId }, { $set: { 'draft.brand': brand } });
+    return { success: true, message: 'Draft saved', data: { brand } };
   }
 
   /**
@@ -215,6 +237,8 @@ export class StoreThemeService {
               baseThemeId: '$draft.baseThemeId',
               // Only when the seller has a highlights draft; an old store that never edited it keeps its legacy pinned row.
               storefront: { $ifNull: ['$draft.storefront', '$storefront'] },
+              // Same rule for the colour theme: no saved brand draft keeps the live one.
+              brand: { $ifNull: ['$draft.brand', '$brand'] },
               lastPublishedAt: '$$NOW',
             },
           },
@@ -267,6 +291,7 @@ export class StoreThemeService {
               identityBanner: '$identityBanner',
               baseThemeId: '$baseThemeId',
               storefront: { $ifNull: ['$storefront', '$$REMOVE'] },
+              brand: { $ifNull: ['$brand', '$$REMOVE'] },
             },
           },
         },

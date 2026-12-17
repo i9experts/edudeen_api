@@ -1,5 +1,7 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { GuidesService } from 'src/guides/guides.service';
+import { bodyToHtml, plainText } from 'src/guides/guide.util';
 import { DatabaseService } from 'src/database/databaseservice';
 import { FaqService } from 'src/faqs/faq.service';
 import { PlatformSeoService } from './platform-seo-settings.service';
@@ -63,6 +65,7 @@ export class SeoPrerenderService {
     private readonly platformSeo: PlatformSeoService,
     private readonly schema: SeoSchemaGeneratorService,
     private readonly faqService: FaqService,
+    @Optional() private readonly guides?: GuidesService,
   ) {}
 
   // ── shared bits ─────────────────────────────────────────────────────────────
@@ -335,7 +338,10 @@ ${this.listHtml(`${self.name} resources`, cards)}`;
       trail = trail.filter((c) => c.slug);
     }
     const query = ids.length ? { $and: [filter, { $or: [{ categoryId: { $in: ids } }, { subCategoryId: { $in: ids } }] }] } : filter;
-    const cards = await this.cards(query, { purchaseCount: -1, createdAt: -1 }, 24);
+    const [cards, guides] = await Promise.all([
+      this.cards(query, { purchaseCount: -1, createdAt: -1 }, 24),
+      this.guides ? this.guides.forBrowse(cls, self?.slug ?? null).catch(() => []) : Promise.resolve([]),
+    ]);
     const name = self ? `${className} ${self.name}` : className;
     const path = `/browse/${cls}${self ? `/${self.slug}` : ''}`;
     const canonical = `${ORIGIN}${path}`;
@@ -354,8 +360,60 @@ ${this.listHtml(`${self.name} resources`, cards)}`;
     const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; ${crumb}</nav>
 <h1>${esc(name)} resources</h1><p>${esc(description)}</p>
 ${children.length ? `<section><h2>Subcategories</h2><ul>${children.map((c) => `<li><a href="${ORIGIN}/browse/${esc(cls)}/${esc(c.slug)}">${esc(c.name)}</a></li>`).join('')}</ul></section>` : ''}
+${guides.length ? `<section><h2>Guides for parents</h2><ul>${guides.map((g) => `<li><a href="${ORIGIN}/guides/${esc(g.slug)}">${esc(g.title)}</a> - ${esc(trunc(g.summary, 160))}</li>`).join('')}</ul></section>` : ''}
 ${this.listHtml(`${name} resources`, cards)}`;
     return { title: `${name} - worksheets, books & courses | Edudeen`, description, canonical, ogImage: DEFAULT_OG_IMAGE, ogType: 'website', noindex: cards.length === 0, jsonLd, body };
+  }
+
+  /** /guides: every published guide. */
+  async guidesIndex(): Promise<PrerenderPage> {
+    const list = this.guides ? await this.guides.publicList() : [];
+    const canonical = `${ORIGIN}/guides`;
+    const description = 'Practical guides for parents and teachers in Pakistan: Qaida and Quran, Islamic studies, Urdu and English, maths, early years and more, with books from Edudeen sellers.';
+    const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; Guides</nav>
+<h1>Guides for parents and teachers</h1><p>${esc(description)}</p>
+${list.length ? `<ul>${list.map((g) => `<li><a href="${ORIGIN}/guides/${esc(g.slug)}">${esc(g.title)}</a>${g.summary ? ` - ${esc(trunc(g.summary, 180))}` : ''}</li>`).join('')}</ul>` : '<p>New guides are coming soon.</p>'}`;
+    const jsonLd = [
+      this.schema.buildBreadcrumbSchema([{ name: 'Home', url: ORIGIN }, { name: 'Guides', url: canonical }]),
+      ...(list.length ? [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Edudeen guides', itemListElement: list.map((g, i) => ({ '@type': 'ListItem', position: i + 1, url: `${ORIGIN}/guides/${g.slug}`, name: g.title })) }] : []),
+    ];
+    return { title: 'Guides for parents and teachers | Edudeen', description, canonical, ogImage: DEFAULT_OG_IMAGE, ogType: 'website', noindex: list.length === 0, jsonLd, body };
+  }
+
+  /** /guides/:slug: the article, its FAQ, live product picks and links to the matching class pages. */
+  async guide(slug: string): Promise<PrerenderPage> {
+    const g = this.guides ? await this.guides.publicGet(slug) : null;
+    if (!g) throw new NotFoundException('Guide not found.');
+    const canonical = `${ORIGIN}/guides/${g.slug}`;
+    const updated = g.updatedAt ? new Date(g.updatedAt) : null;
+    const cards: Card[] = g.picks;
+    const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; <a href="${ORIGIN}/guides">Guides</a> &gt; ${esc(g.title)}</nav>
+<article>
+<h1>${esc(g.title)}</h1>
+<p>By the Edudeen team${updated ? ` - updated <time datetime="${updated.toISOString().slice(0, 10)}">${esc(updated.toISOString().slice(0, 10))}</time>` : ''}</p>
+${bodyToHtml(g.intro, ORIGIN)}
+${g.sections.map((s) => `<section><h2>${esc(s.heading)}</h2>${bodyToHtml(s.body, ORIGIN)}</section>`).join('\n')}
+${this.listHtml(`Picks from Edudeen sellers`, cards)}
+${g.faqs.length ? `<section><h2>Frequently asked questions</h2>${g.faqs.map((f) => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join('')}</section>` : ''}
+${g.links.length ? `<section><h2>Shop by class and subject</h2><ul>${g.links.map((l) => `<li><a href="${ORIGIN}${esc(l.path)}">${esc(l.label)}</a></li>`).join('')}</ul></section>` : ''}
+${g.related.length ? `<section><h2>More guides</h2><ul>${g.related.map((r) => `<li><a href="${ORIGIN}/guides/${esc(r.slug)}">${esc(r.title)}</a></li>`).join('')}</ul></section>` : ''}
+</article>`;
+    const jsonLd: Record<string, any>[] = [
+      this.schema.buildBreadcrumbSchema([{ name: 'Home', url: ORIGIN }, { name: 'Guides', url: `${ORIGIN}/guides` }, { name: g.title, url: canonical }]),
+      {
+        '@context': 'https://schema.org', '@type': 'Article', headline: g.title, description: g.metaDescription || plainText(g.intro),
+        mainEntityOfPage: canonical, url: canonical, inLanguage: 'en',
+        ...(g.publishedAt ? { datePublished: new Date(g.publishedAt).toISOString() } : {}),
+        ...(updated ? { dateModified: updated.toISOString() } : {}),
+        author: { '@type': 'Organization', name: 'Edudeen', url: `${ORIGIN}/` },
+        publisher: { '@type': 'Organization', name: 'Edudeen', logo: { '@type': 'ImageObject', url: `${ORIGIN}/edudeen-logo.png` } },
+        ...(cards[0]?.image ? { image: cards[0].image } : {}),
+        ...(g.keywords.length ? { keywords: g.keywords.join(', ') } : {}),
+      },
+      ...(g.faqs.length ? [{ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: g.faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) }] : []),
+      ...(cards.length ? [this.itemListLd(g.title, cards)] : []),
+    ];
+    return { title: g.metaTitle, description: g.metaDescription || trunc(plainText(g.intro), 160), canonical, ogImage: cards[0]?.image ?? DEFAULT_OG_IMAGE, ogType: 'article', noindex: false, jsonLd, body };
   }
 
   async store(meta: ResolvedSeoMeta): Promise<PrerenderPage> {
@@ -378,7 +436,7 @@ ${this.listHtml(`Products from ${s.name}`, cards)}`;
 
   render(p: PrerenderPage): string {
     const ld = p.jsonLd.map((b) => `<script type="application/ld+json">${JSON.stringify(b).replace(/</g, '\\u003c')}</script>`).join('\n');
-    const nav = [['/', 'Home'], ['/learn', 'Learn'], ['/about', 'About'], ['/faq', 'FAQ'], ['/contact-us', 'Contact'], ['/become-a-seller', 'Sell on Edudeen'], ['/premium', 'Premium']]
+    const nav = [['/', 'Home'], ['/learn', 'Learn'], ['/guides', 'Guides'], ['/about', 'About'], ['/faq', 'FAQ'], ['/contact-us', 'Contact'], ['/become-a-seller', 'Sell on Edudeen'], ['/premium', 'Premium']]
       .map(([h, l]) => `<a href="${ORIGIN}${h}">${l}</a>`).join(' | ');
     return `<!doctype html>
 <html lang="en">

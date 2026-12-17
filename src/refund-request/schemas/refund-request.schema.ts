@@ -100,6 +100,10 @@ export class RefundRequest {
   @Prop({ type: String, default: null })
   followUpNote: string | null;
 
+  // The buyer's return parcel once they sent it back (record only).
+  @Prop({ type: Object, default: null })
+  returnShipment?: { carrier: string; trackingNumber: string; note: string | null; sentAt: Date } | null;
+
   // Status trail [{status, at, by, byRole, note}]; old requests have none (the drawer rebuilds it).
   @Prop({ type: [Object], default: undefined })
   history?: Record<string, any>[];

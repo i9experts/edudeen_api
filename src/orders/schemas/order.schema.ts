@@ -196,6 +196,10 @@ export class OrderItem {
   // Status trail [{status, at, by, byRole, note}].
   @Prop({ type: [Object], default: undefined })
   returnHistory?: Record<string, any>[];
+
+  // The buyer's return parcel once they sent it back (record only; the seller still confirms "item received").
+  @Prop({ type: Object, default: null })
+  returnShipment?: { carrier: string; trackingNumber: string; note: string | null; sentAt: Date } | null;
 }
 
 export const OrderItemSchema = SchemaFactory.createForClass(OrderItem);
@@ -457,6 +461,40 @@ export class SellerOrder {
 
   @Prop({ type: Date, default: null })
   deliveredAt: Date | null;
+
+  // Buyer feedback on a delivered package. Record only: never moves money or changes the status.
+  @Prop({ type: Date, default: null })
+  buyerConfirmedAt: Date | null;
+
+  @Prop({ type: Date, default: null })
+  notReceivedAt: Date | null;
+
+  @Prop({ type: String, default: null })
+  notReceivedReason: string | null;
+
+  // Set when the buyer later confirms receipt after having reported "not received".
+  @Prop({ type: Date, default: null })
+  notReceivedResolvedAt: Date | null;
+
+  // Set when the package completed without the seller pressing "completed" (buyer confirmed, or auto after N days).
+  @Prop({ type: Date, default: null })
+  autoCompletedAt: Date | null;
+
+  @Prop({ type: String, enum: ['buyer', 'auto', null], default: null })
+  autoCompletedBy: 'buyer' | 'auto' | null;
+
+  // Set once (atomically) when the seller got the "ship this now" reminder after the ship-by moment passed.
+  @Prop({ type: Date, default: null })
+  lateDispatchNotifiedAt: Date | null;
+
+  // Pickup-point handover (pickup orders only). Record only: see orders/order-pickup.util.ts.
+  // `codeEnc` = the buyer's 6-digit collection code, sealed (only the buyer and the Edudeen team ever see it).
+  @Prop({ type: Object, default: null })
+  pickupHandover: {
+    readyAt: Date | null; deadlineAt: Date | null; codeEnc: string | null; codeTries: number;
+    lockedUntil: Date | null; collectedAt: Date | null; expiredAt: Date | null; returnedAt: Date | null;
+    readyBy: string | null; collectedBy: string | null;
+  } | null;
 
   // Set once (atomically) when the seller asks the buyer for a review of this package.
   @Prop({ type: Date, default: null })

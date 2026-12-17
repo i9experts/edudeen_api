@@ -12,6 +12,8 @@ import { duplicateWarning } from './listing-duplicate.util';
  */
 /** RECOMMENDED title length (a warning, never a blocker). A short title is accepted. */
 export const MIN_TITLE_LENGTH = 15;
+/** Photo count the 0-100 score and the search score both call "good" (one shared number). */
+export const GOOD_IMAGE_COUNT = 3;
 
 /** Trim, collapse spaces, capitalise the first letter ("class 5 maths workbook" -> "Class 5 maths workbook"). */
 export function normalizeTitle(raw: unknown): string {
@@ -177,7 +179,7 @@ export function listingQuality(i: QualityInput): QualityResult {
   add(W.title, titleOk ? 1 : name.length >= MIN_TITLE_LENGTH ? 0.5 : 0, 'A clearer title (what it is, who it is for, who made it)');
 
   const img = Math.max(0, i.imageCount | 0);
-  add(W.images, img >= 3 ? 1 : img === 2 ? 0.7 : img === 1 ? 0.4 : 0, img === 0 ? 'Add photos' : `Add more photos (${img} now, 3+ is best)`);
+  add(W.images, img >= GOOD_IMAGE_COUNT ? 1 : img === 2 ? 0.7 : img === 1 ? 0.4 : 0, img === 0 ? 'Add photos' : `Add more photos (${img} now, ${GOOD_IMAGE_COUNT}+ is best)`);
 
   const dlen = String(i.description ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().length;
   add(W.description, dlen >= 250 ? 1 : dlen >= 100 ? 0.7 : dlen >= 20 ? 0.35 : 0, dlen < 20 ? 'Add a description' : 'A longer description (250+ characters)');
@@ -308,7 +310,7 @@ export function searchVisibility(i: SearchInput): { score: number; missing: Sear
     dl === 0 ? 'Add a description' : `Write a longer description (${dl} characters, ${SEARCH_DESC_MIN}+ is best)`, dFix);
 
   const img = Math.max(0, i.imageCount | 0);
-  add('images', img >= 3 ? 1 : img === 2 ? 0.66 : img === 1 ? 0.33 : 0, img === 0 ? 'Add photos' : `Add more photos (${img} now, 3+ is best)`, FIX.images);
+  add('images', img >= GOOD_IMAGE_COUNT ? 1 : img === 2 ? 0.66 : img === 1 ? 0.33 : 0, img === 0 ? 'Add photos' : `Add more photos (${img} now, ${GOOD_IMAGE_COUNT}+ is best)`, FIX.images);
 
   if (!i.isPhysical) add('classRange', i.classFrom || i.classTo ? 1 : 0, 'Set the class range', FIX.learning);
   add('subject', i.hasSubject ? 1 : 0, 'Pick the subject (sub-category)', FIX.subject);

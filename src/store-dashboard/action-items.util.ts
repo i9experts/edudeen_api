@@ -96,8 +96,9 @@ export function shipByUrgencySort(storeIds: string[]): any[] {
  * 'overdue' adds the dispatch rule: due moment (payment + dispatch days; legacy +48 h; COD = order creation) has passed.
  * Same due expression as the list sort and the JS ship-by, so card count == list rows.
  */
-export function sellerOrdersActionFilter(storeIds: string[], kind: OrderActionKind, now: Date = new Date()): Record<string, any> {
-  const scope = { $in: storeIds };
+export function sellerOrdersActionFilter(storeIds: string[] | null, kind: OrderActionKind, now: Date = new Date()): Record<string, any> {
+  // `null` = every store (the Edudeen team's own "late to ship" queue and the late-dispatch reminder job).
+  const scope = storeIds ? { $in: storeIds } : { $exists: true };
   const and: any[] = [
     {
       sellerOrders: {
@@ -129,7 +130,7 @@ export function sellerOrdersActionFilter(storeIds: string[], kind: OrderActionKi
             input: '$sellerOrders', as: 'p',
             in: {
               $and: [
-                { $in: ['$$p.storeId', storeIds] },
+                ...(storeIds ? [{ $in: ['$$p.storeId', storeIds] }] : []),
                 { $in: ['$$p.fulfillmentType', ['physical', 'mixed']] },
                 { $in: ['$$p.status', ['pending', 'processing']] },
                 { $ne: ['$$p.fulfillmentMode', 'platform'] },

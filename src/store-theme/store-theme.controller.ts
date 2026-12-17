@@ -11,6 +11,7 @@ import { UpdateFooterDto } from './dto/update-footer.dto';
 import { UpdateIdentityBannerDto } from './dto/update-identity-banner.dto';
 import { UpdateStorefrontDto } from './dto/update-storefront.dto';
 import { UpdateStorePageDto } from './dto/update-store-page.dto';
+import { UpdateBrandDto } from './dto/update-brand.dto';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 
 @ApiTags('Store Theme')
@@ -64,6 +65,11 @@ export class StoreThemeController {
   @Patch(':storeId/store-page')
   updateStorePage(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Body() dto: UpdateStorePageDto) {
     return this.storeThemeService.updateStorePage(storeId, req.user.userId, dto);
+  }
+
+  @Patch(':storeId/brand')
+  updateBrand(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Body() dto: UpdateBrandDto) {
+    return this.storeThemeService.updateBrand(storeId, req.user.userId, dto);
   }
 
   @Patch(':storeId/identity-banner')

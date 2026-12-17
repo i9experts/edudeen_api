@@ -5,6 +5,9 @@ import { DatabaseService } from '../database/databaseservice';
 import { escapeRegex } from '../common/query-safety.util';
 import { AdminOrdersQueryDto } from './dto/admin-orders-query.dto';
 import { addressWarnings, findPossibleDuplicatesAcrossStores } from '../orders/order-warnings.util';
+import { publicPickupView } from '../orders/order-pickup.util';
+import { autoCompleteBlockReason } from '../orders/auto-complete.util';
+import { EXCEPTION_VIEWS, exceptionViewFilter, type ExceptionView } from './order-exceptions.util';
 
 /**
  * Read-only order console for the Edudeen team: find any order by number,
@@ -57,6 +60,12 @@ export class AdminOrdersService {
     // A single $or clause stays top-level; two (search + refunded view) are combined with $and.
     if (and.length === 1) filter.$or = and[0].$or;
     else if (and.length > 1) filter.$and = and;
+    // Delivery-exception views (read-only filters, see order-exceptions.util).
+    if (query.view && (EXCEPTION_VIEWS as string[]).includes(query.view)) {
+      const ex = exceptionViewFilter(query.view as ExceptionView);
+      Object.assign(filter, ex.top);
+      filter.$and = [...(filter.$and ?? []), ...ex.and];
+    }
 
     const [orders, total, totals] = await Promise.all([
       this.r.orderModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -90,6 +99,10 @@ export class AdminOrdersService {
           name: (storeById.get(String(s.storeId)) as any)?.name ?? 'Unknown store',
           status: s.status,
           possibleDuplicate: dupMap.get(`${String(o._id)}:${s.storeId}`) ?? null,
+          // Only in the 'completion blocked' view: why this delivered, paid package has not completed yet.
+          blockReason: query.view === 'completion_blocked' && s.status === 'delivered'
+            ? (autoCompleteBlockReason(o, s) ?? 'Waiting for the next automatic run (or a refund request is pending).')
+            : undefined,
         })),
         itemCount: (o.sellerOrders ?? []).reduce((n: number, s: any) => n + (s.items ?? []).reduce((m: number, i: any) => m + (i.quantity ?? 0), 0), 0),
         totalAmount: o.totalAmount,
@@ -108,6 +121,22 @@ export class AdminOrdersService {
 
     const byPayment = Object.fromEntries(totals.map((t: any) => [t._id ?? 'unknown', t.count]));
     return { success: true, data: { items, total, page, limit, byPaymentStatus: byPayment } };
+  }
+
+  private exceptionCache: { at: number; data: Record<string, number> } | null = null;
+
+  /** Counts for the three exception chips. Cached for 45 s (the late-to-ship count is the heavy one). */
+  async exceptionCounts() {
+    const now = Date.now();
+    if (this.exceptionCache && now - this.exceptionCache.at < 45_000) return { success: true, data: this.exceptionCache.data };
+    const counts = await Promise.all(EXCEPTION_VIEWS.map(async (v) => {
+      const ex = exceptionViewFilter(v);
+      const f: Record<string, any> = { isDelete: { $ne: true }, ...ex.top, $and: ex.and };
+      return [v, await this.r.orderModel.countDocuments(f)] as const;
+    }));
+    const data = Object.fromEntries(counts) as Record<string, number>;
+    this.exceptionCache = { at: now, data };
+    return { success: true, data };
   }
 
   async detail(id: string) {
@@ -130,6 +159,9 @@ export class AdminOrdersService {
         buyer: buyer ? { id: String((buyer as any)._id), name: (buyer as any).name, email: (buyer as any).email, phone: (buyer as any).phone ?? null } : null,
         sellerOrders: (order.sellerOrders ?? []).map((s: any) => ({
           ...s,
+          // The team checks the code the buyer tells them: it is never shown to the team, only state and dates.
+          pickupHandover: undefined,
+          pickup: publicPickupView(order, s),
           id: String(s._id),
           storeName: (storeById.get(String(s.storeId)) as any)?.name ?? 'Unknown store',
           storeSlug: (storeById.get(String(s.storeId)) as any)?.slug ?? null,

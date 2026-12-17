@@ -10,11 +10,15 @@ export interface ChecklistInput {
   shippingConfigured: boolean;
   /** Store-page details beyond logo and banner (tagline, description, FAQs, teaching profile). */
   pageDetails: { done: number; total: number };
+  /** Seller identity verification (KYC) status; payouts wait for 'approved'. Missing = not started. */
+  kycStatus?: 'not_started' | 'pending' | 'approved' | 'rejected' | null;
 }
 
 export interface ChecklistStep {
-  key: 'logo' | 'banner' | 'payout' | 'first_product' | 'store_page' | 'shipping';
+  key: 'logo' | 'banner' | 'payout' | 'first_product' | 'store_page' | 'shipping' | 'kyc';
   label: string;
+  /** Short second line shown while the step is not done (e.g. "Under review"). */
+  detail?: string;
   done: boolean;
   /** Counts as done because it does not apply (e.g. no physical products). */
   notNeeded?: boolean;
@@ -54,6 +58,18 @@ export function storePageDetails(s: {
   return { done: checks.filter(Boolean).length, total: checks.length };
 }
 
+/** Identity verification step: only approved counts as done; pending / rejected explain themselves. */
+function kycStep(status: ChecklistInput['kycStatus']): ChecklistStep {
+  const s = status ?? 'not_started';
+  return {
+    key: 'kyc',
+    label: 'Verify your identity to withdraw earnings',
+    done: s === 'approved',
+    detail: s === 'pending' ? 'Under review - usually 1-2 working days' : s === 'rejected' ? 'Needs changes - open and update your details' : undefined,
+    path: 'verification',
+  };
+}
+
 export function buildOnboardingChecklist(i: ChecklistInput): ChecklistResult {
   const shippingNotNeeded = i.physicalProductCount === 0;
   const steps: ChecklistStep[] = [
@@ -75,6 +91,7 @@ export function buildOnboardingChecklist(i: ChecklistInput): ChecklistResult {
       notNeeded: shippingNotNeeded,
       path: 'shipping',
     },
+    kycStep(i.kycStatus),
   ];
   const completed = steps.filter((s) => s.done).length;
   const total = steps.length;

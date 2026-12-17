@@ -87,6 +87,10 @@ export class Seller {
     @Prop({ type: String, enum: ['not_started', 'pending', 'approved', 'rejected'], default: 'not_started' })
     kycStatus: 'not_started' | 'pending' | 'approved' | 'rejected';
 
+    // Set once when the "first sale - verify your identity to withdraw" reminder was sent (atomic claim, never re-sent).
+    @Prop({ type: Date, default: null })
+    kycNudgeSentAt?: Date | null;
+
     // Set when this seller's free trial plan starts — the free trial can be used once only.
     @Prop({ type: Date, default: null })
     freeTrialUsedAt: Date | null;
