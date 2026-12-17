@@ -79,7 +79,7 @@ export class LateDispatchJob {
           this.notifications.notify({
             recipientId: String(so.sellerId), recipientRole: 'seller', type: NOTIFICATION_TYPES.LATE_DISPATCH_REMINDER,
             title: 'Please ship this order now',
-            body: `Order #${num} was due to ship on time and is still waiting. Buyers expect their parcel soon - please ship it today.`,
+            body: `Order #${num} is late: it should have been shipped by now. Please ship it today so the buyer is not left waiting.`,
             data: { orderId: String(order._id), orderNumber: order.orderNumber, storeId: so.storeId, link: `/store/${so.storeId}/orders?tab=needs_action` },
           }).catch(() => {});
         } catch (err: any) {
