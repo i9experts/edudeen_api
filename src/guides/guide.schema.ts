@@ -28,6 +28,14 @@ export class Guide {
   @Prop({ type: Date, default: null }) aiDraftedAt: Date | null;
   @Prop({ type: String, default: null }) updatedBy: string | null;
   @Prop({ type: Number, default: 0 }) sortOrder: number;
+  /** 'post' = editorial blog post at /blog/:slug. Missing = 'guide' (every older document). */
+  @Prop({ type: String, enum: ['guide', 'post'], default: 'guide' }) kind: 'guide' | 'post';
+  /** Blog post extras (all optional). */
+  @Prop({ type: String, default: '' }) coverImage: string;
+  @Prop({ type: String, default: '' }) authorName: string;
+  @Prop({ type: String, default: '' }) excerpt: string;
+  @Prop({ type: String, default: '' }) category: string;
 }
 export const GuideSchema = SchemaFactory.createForClass(Guide);
 GuideSchema.index({ status: 1, sortOrder: 1 });
+GuideSchema.index({ kind: 1, status: 1, publishedAt: -1 });

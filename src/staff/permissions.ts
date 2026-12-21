@@ -175,6 +175,7 @@ const RULES: Rule[] = [
   { re: /^\/api\/admin\/newsletter(\/|$)/i, read: 'marketing.view', write: 'marketing.manage' },
   { re: /^\/api\/admin\/email-alerts(\/|$)/i, read: 'marketing.view', write: 'marketing.manage' },
   { re: /^\/api\/admin\/academy(\/|$)/i, read: 'content.view', write: 'content.manage' },
+  { re: /^\/api\/admin\/careers(\/|$)/i, read: 'content.view', write: 'content.manage' },
   { re: /^\/api\/((banners|spotlight|home-cards)\/(admin|count)|onboarding-slides\/admin|testimonials\/admin|admin\/announcements)/i, read: 'content.view', write: 'content.manage' },
   { re: /^\/api\/(banners|spotlight|home-cards|onboarding-slides|testimonials|faqs|learning-paths|announcements)(\/|$)/i, write: 'content.manage' },
   { re: /^\/api\/categories\/admin/i, read: 'categories.manage', write: 'categories.manage' },

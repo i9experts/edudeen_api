@@ -18,6 +18,7 @@ import { OtpModule } from './otp/otp.module';
 import { UploadModule } from './upload/upload.module';
 import { BannersModule } from './banner/banner.module';
 import { HomeCardsModule } from './home-cards/home-cards.module';
+import { CareersModule } from './careers/careers.module';
 import { FaqModule } from './faqs/faq.module';
 import { NewsletterModule } from './newsletter/newsletter.module';
 import { ContactModule } from './contact/contact.module';
@@ -138,6 +139,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     UploadModule,
     BannersModule,
     HomeCardsModule,
+    CareersModule,
     OnboardingSlidesModule,
     FaqModule,
     NewsletterModule,

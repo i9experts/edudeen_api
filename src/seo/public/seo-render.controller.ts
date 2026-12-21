@@ -126,6 +126,21 @@ export class SeoRenderHtmlController implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  @Get('blog')
+  async blogIndex(@Res() res: Response) {
+    this.send(res, await this.cached('blog', () => this.prerender.blogIndex()));
+  }
+
+  @Get('blog/:slug')
+  async blogPost(@Param('slug') slug: string, @Res() res: Response) {
+    try {
+      this.send(res, await this.cached(`blog:${slug.toLowerCase()}`, () => this.prerender.blogPost(slug)));
+    } catch (e) {
+      if (e instanceof NotFoundException) return this.send(res, this.prerender.notFoundHtml(), 404);
+      throw e;
+    }
+  }
+
   // Class x subject listings (/browse/class-5/math); declared before the generic :entityType/:slug route.
   @Get(['browse/:cls', 'browse/:cls/:subject'])
   async browse(@Param('cls') cls: string, @Param('subject') subject: string | undefined, @Res() res: Response) {

@@ -8,7 +8,7 @@ import { CLASS_LEVELS, CLASS_VALUES, classIndex } from '../products/class-levels
 import { Guide } from './guide.schema';
 import { GUIDE_STARTERS } from './guide-starters';
 import { GuideAiService } from './guide-ai.service';
-import { coveredClasses, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount, type GuidePicks } from './guide.util';
+import { coveredClasses, guideKindOf, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount, type GuideKind, type GuidePicks } from './guide.util';
 
 export interface GuideCard { name: string; slug: string; image: string | null; price: number | null; currency: string; store: string; storeSlug: string; rating: number; ratings: number }
 interface Cat { _id: string; name: string; slug: string; parentId: string | null }
@@ -202,7 +202,7 @@ export class GuidesService {
     if (!slug) throw new BadRequestException('Give the guide a web address');
     if (await this.model.exists({ slug })) throw new ConflictException('Another guide already uses this web address');
     const count = await this.model.countDocuments({});
-    const doc = await this.model.create({ ...data, slug, title, status: 'draft', updatedBy: adminId, sortOrder: count });
+    const doc = await this.model.create({ ...data, slug, title, kind: guideKindOf(body?.kind), status: 'draft', updatedBy: adminId, sortOrder: count });
     return { success: true, data: this.view(doc.toObject()) };
   }
 
@@ -282,33 +282,52 @@ export class GuidesService {
 
   // ── public ──────────────────────────────────────────────────────────────────
 
-  async publicList() {
-    return this.cached('list', async () => {
-      const list: any[] = await this.model.find({ status: 'published' }).sort({ sortOrder: 1, publishedAt: -1 })
-        .select('slug title intro metaDescription contentUpdatedAt publishedAt picks').lean();
+  /** Published guides (default) or blog posts (kind 'post', newest first). Older documents without a kind are guides. */
+  async publicList(kind: GuideKind = 'guide') {
+    return this.cached(`list:${kind}`, async () => {
+      const post = kind === 'post';
+      const list: any[] = await this.model.find({ status: 'published', kind: post ? 'post' : { $ne: 'post' } })
+        .sort(post ? { publishedAt: -1 } : { sortOrder: 1, publishedAt: -1 })
+        .select('slug title intro metaDescription contentUpdatedAt publishedAt picks coverImage authorName excerpt category').lean();
       return list.map((g) => ({
-        slug: g.slug, title: g.title, summary: g.metaDescription || g.intro, updatedAt: g.contentUpdatedAt ?? g.publishedAt,
+        slug: g.slug, title: g.title, summary: post ? (g.excerpt || g.metaDescription || g.intro) : (g.metaDescription || g.intro),
+        updatedAt: g.contentUpdatedAt ?? g.publishedAt, publishedAt: g.publishedAt ?? null,
         classRange: [classLabel(g.picks?.classFrom), classLabel(g.picks?.classTo)].filter(Boolean).join(' to ') || null,
+        ...(post ? { coverImage: g.coverImage || null, authorName: g.authorName || null, category: g.category || null } : {}),
       }));
     });
   }
 
   /** A published guide with its live picks, related guides and shop links (null when not published). */
-  async publicGet(slug: string, opts: { includeDrafts?: boolean } = {}) {
+  async publicGet(slug: string, opts: { includeDrafts?: boolean; kind?: GuideKind } = {}) {
     const s = slugify(slug);
     if (!s) return null;
+    const kindFilter: Record<string, any> = opts.kind ? { kind: opts.kind === 'post' ? 'post' : { $ne: 'post' } } : {};
     const build = async () => {
-      const g: any = await this.model.findOne({ slug: s, ...(opts.includeDrafts ? {} : { status: 'published' }) }).lean();
+      const g: any = await this.model.findOne({ slug: s, ...kindFilter, ...(opts.includeDrafts ? {} : { status: 'published' }) }).lean();
       if (!g) return null;
+      if (g.kind === 'post') {
+        // Blog post: no product picks; "more posts" = the newest other posts.
+        const others: any[] = await this.model.find({ status: 'published', kind: 'post', slug: { $ne: g.slug } }).sort({ publishedAt: -1 }).limit(3).select('slug title').lean();
+        return {
+          kind: 'post' as const, slug: g.slug, title: g.title, metaTitle: g.metaTitle || g.title, metaDescription: g.metaDescription || g.excerpt || '', intro: g.intro ?? '',
+          sections: g.sections ?? [], faqs: g.faqs ?? [], keywords: g.keywords ?? [], targetKeyword: g.targetKeyword ?? '',
+          publishedAt: g.publishedAt, updatedAt: g.contentUpdatedAt ?? g.publishedAt ?? g.updatedAt, status: g.status,
+          classRange: null, picks: [] as GuideCard[], pickTotal: 0, links: [] as { label: string; path: string }[],
+          related: others.map((o) => ({ slug: o.slug, title: o.title })),
+          coverImage: g.coverImage || null, authorName: g.authorName || null, excerpt: g.excerpt || '', category: g.category || null,
+        };
+      }
       const p = normalisePicks(g.picks);
       const [picks, links, others] = await Promise.all([
         this.picks(p), this.browseLinks(p),
-        this.model.find({ status: 'published', slug: { $ne: g.slug } }).select('slug title picks').lean(),
+        this.model.find({ status: 'published', kind: { $ne: 'post' }, slug: { $ne: g.slug } }).select('slug title picks').lean(),
       ]);
       const related = (others as any[])
         .map((o) => ({ o, score: (o.picks?.categorySlugs ?? []).filter((c: string) => p.categorySlugs.includes(c)).length }))
         .sort((a, b) => b.score - a.score).slice(0, 3).map(({ o }) => ({ slug: o.slug, title: o.title }));
       return {
+        kind: 'guide' as const, coverImage: null as string | null, authorName: null as string | null, excerpt: '', category: null as string | null,
         slug: g.slug, title: g.title, metaTitle: g.metaTitle || g.title, metaDescription: g.metaDescription, intro: g.intro,
         sections: g.sections ?? [], faqs: g.faqs ?? [], keywords: g.keywords ?? [], targetKeyword: g.targetKeyword ?? '',
         publishedAt: g.publishedAt, updatedAt: g.contentUpdatedAt ?? g.publishedAt ?? g.updatedAt, status: g.status,
@@ -316,7 +335,7 @@ export class GuidesService {
         picks: picks.cards, pickTotal: picks.total, links, related,
       };
     };
-    return opts.includeDrafts ? build() : this.cached(`g:${s}`, build);
+    return opts.includeDrafts ? build() : this.cached(`g:${opts.kind ?? 'any'}:${s}`, build);
   }
 
   /** Published guides to show as "Read our guide" on /browse/:cls[/:subject]. */
@@ -326,15 +345,15 @@ export class GuidesService {
     const sub = subject ? slugify(subject) : null;
     return this.cached(`b:${c}:${sub ?? ''}`, async () => {
       const ancestors = sub ? await this.ancestorSlugs(sub) : [];
-      const list: any[] = await this.model.find({ status: 'published' }).select('slug title metaDescription intro picks sortOrder').sort({ sortOrder: 1 }).lean();
+      const list: any[] = await this.model.find({ status: 'published', kind: { $ne: 'post' } }).select('slug title metaDescription intro picks sortOrder').sort({ sortOrder: 1 }).lean();
       return list.filter((g) => guideMatchesBrowse({ picks: normalisePicks(g.picks) }, c, sub, ancestors)).slice(0, 3)
         .map((g) => ({ slug: g.slug, title: g.title, summary: g.metaDescription || g.intro }));
     });
   }
 
   /** For the sitemap. */
-  async publishedForSitemap(): Promise<{ slug: string; updatedAt: Date | null }[]> {
-    const list: any[] = await this.model.find({ status: 'published' }).select('slug contentUpdatedAt publishedAt updatedAt').lean();
+  async publishedForSitemap(kind: GuideKind = 'guide'): Promise<{ slug: string; updatedAt: Date | null }[]> {
+    const list: any[] = await this.model.find({ status: 'published', kind: kind === 'post' ? 'post' : { $ne: 'post' } }).select('slug contentUpdatedAt publishedAt updatedAt').lean();
     return list.map((g) => ({ slug: g.slug, updatedAt: g.contentUpdatedAt ?? g.publishedAt ?? g.updatedAt ?? null }));
   }
 }

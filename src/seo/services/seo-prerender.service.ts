@@ -1,6 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { GuidesService } from 'src/guides/guides.service';
+import { CareersService } from 'src/careers/careers.service';
 import { bodyToHtml, plainText } from 'src/guides/guide.util';
 import { DatabaseService } from 'src/database/databaseservice';
 import { FaqService } from 'src/faqs/faq.service';
@@ -50,6 +51,10 @@ export const STATIC_PAGES: Record<string, { path: string; title: string; h1: str
   'terms-of-service': { path: '/terms-of-service', title: 'Terms of Service | Edudeen', h1: 'Terms of Service', description: 'The terms that apply when you buy or sell on Edudeen.', intro: 'The terms that apply when you buy or sell on Edudeen.' },
   'cookie-policy': { path: '/cookie-policy', title: 'Cookie Policy | Edudeen', h1: 'Cookie Policy', description: 'How Edudeen uses cookies and similar technologies.', intro: 'How Edudeen uses cookies and similar technologies.' },
   returns: { path: '/returns', title: 'Returns policy | Edudeen', h1: 'Returns policy', description: 'When you can ask for a refund on Edudeen digital downloads and physical products.', intro: 'When you can ask for a refund on Edudeen digital downloads and physical products.' },
+  'seller-terms': { path: '/seller-terms', title: 'Seller Terms | Edudeen', h1: 'Seller Terms', description: 'The terms that apply when you open a store and sell on Edudeen.', intro: 'The terms that apply when you open a store and sell on Edudeen.' },
+  'content-policy': { path: '/content-policy', title: 'Content Policy | Edudeen', h1: 'Content Policy', description: 'What can and cannot be listed or shared on Edudeen.', intro: 'What can and cannot be listed or shared on Edudeen.' },
+  'report-violation': { path: '/report-violation', title: 'Report a violation | Edudeen', h1: 'Report a violation', description: 'How to report copyright infringement or content that breaks Edudeen rules.', intro: 'How to report copyright infringement or content that breaks Edudeen rules.' },
+  careers: { path: '/careers', title: 'Careers | Edudeen', h1: 'Careers at Edudeen', description: 'Join the Edudeen team and help build an education marketplace for Pakistan and the Muslim world. See our open roles.', intro: 'Join the Edudeen team and help build an education marketplace for Pakistan and the Muslim world.' },
   sitemap: { path: '/sitemap', title: 'Sitemap | Edudeen', h1: 'Sitemap', description: 'Every page on Edudeen in one place: shop by class and subject, courses, free resources, help, policies and your account.', intro: 'Every page on Edudeen in one place. Pick a class or a subject to start shopping.' },
 };
 
@@ -66,6 +71,7 @@ export class SeoPrerenderService {
     private readonly schema: SeoSchemaGeneratorService,
     private readonly faqService: FaqService,
     @Optional() private readonly guides?: GuidesService,
+    @Optional() private readonly careers?: CareersService,
   ) {}
 
   // ── shared bits ─────────────────────────────────────────────────────────────
@@ -250,6 +256,11 @@ ${this.faqHtml(faqs)}`;
     } else if (slug === 'learn' || slug === 'become-a-seller' || slug === 'premium') {
       const cats = slug === 'learn' ? await this.rootCategories() : [];
       extra = cats.length ? `<h2>Browse by subject</h2><ul>${cats.map((c) => `<li><a href="${ORIGIN}/c/${esc(c.slug)}">${esc(c.name)}</a></li>`).join('')}</ul>` : '';
+    } else if (slug === 'careers') {
+      const jobs = this.careers ? await this.careers.openForSeo().catch(() => []) : [];
+      extra = jobs.length
+        ? `<h2>Open roles</h2><ul>${jobs.map((j) => `<li><a href="${ORIGIN}/careers/${esc(j.slug)}">${esc(j.title)}</a>${j.location ? ` - ${esc(j.location)}` : ''}</li>`).join('')}</ul>`
+        : '<p>There are no open roles right now. You can still send us your CV.</p>';
     } else if (slug === 'sitemap') {
       extra = await this.sitemapHtml();
     } else if (hc.legalPages?.[slug]?.text) {
@@ -382,7 +393,7 @@ ${list.length ? `<ul>${list.map((g) => `<li><a href="${ORIGIN}/guides/${esc(g.sl
 
   /** /guides/:slug: the article, its FAQ, live product picks and links to the matching class pages. */
   async guide(slug: string): Promise<PrerenderPage> {
-    const g = this.guides ? await this.guides.publicGet(slug) : null;
+    const g = this.guides ? await this.guides.publicGet(slug, { kind: 'guide' }) : null;
     if (!g) throw new NotFoundException('Guide not found.');
     const canonical = `${ORIGIN}/guides/${g.slug}`;
     const updated = g.updatedAt ? new Date(g.updatedAt) : null;
@@ -414,6 +425,52 @@ ${g.related.length ? `<section><h2>More guides</h2><ul>${g.related.map((r) => `<
       ...(cards.length ? [this.itemListLd(g.title, cards)] : []),
     ];
     return { title: g.metaTitle, description: g.metaDescription || trunc(plainText(g.intro), 160), canonical, ogImage: cards[0]?.image ?? DEFAULT_OG_IMAGE, ogType: 'article', noindex: false, jsonLd, body };
+  }
+
+  /** /blog: every published blog post, newest first. */
+  async blogIndex(): Promise<PrerenderPage> {
+    const list = this.guides ? await this.guides.publicList('post') : [];
+    const canonical = `${ORIGIN}/blog`;
+    const description = 'News, tips and stories from Edudeen: learning ideas for parents, teaching resources and updates from our education marketplace.';
+    const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; Blog</nav>
+<h1>The Edudeen blog</h1><p>${esc(description)}</p>
+${list.length ? `<ul>${list.map((g) => `<li><a href="${ORIGIN}/blog/${esc(g.slug)}">${esc(g.title)}</a>${g.summary ? ` - ${esc(trunc(g.summary, 180))}` : ''}</li>`).join('')}</ul>` : '<p>New posts are coming soon.</p>'}`;
+    const jsonLd = [
+      this.schema.buildBreadcrumbSchema([{ name: 'Home', url: ORIGIN }, { name: 'Blog', url: canonical }]),
+      ...(list.length ? [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Edudeen blog', itemListElement: list.map((g, i) => ({ '@type': 'ListItem', position: i + 1, url: `${ORIGIN}/blog/${g.slug}`, name: g.title })) }] : []),
+    ];
+    return { title: 'Blog | Edudeen', description, canonical, ogImage: DEFAULT_OG_IMAGE, ogType: 'website', noindex: list.length === 0, jsonLd, body };
+  }
+
+  /** /blog/:slug: one blog post as an Article (cover image becomes the share picture). */
+  async blogPost(slug: string): Promise<PrerenderPage> {
+    const g = this.guides ? await this.guides.publicGet(slug, { kind: 'post' }) : null;
+    if (!g) throw new NotFoundException('Post not found.');
+    const canonical = `${ORIGIN}/blog/${g.slug}`;
+    const updated = g.updatedAt ? new Date(g.updatedAt) : null;
+    const author = g.authorName || 'the Edudeen team';
+    const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; <a href="${ORIGIN}/blog">Blog</a> &gt; ${esc(g.title)}</nav>
+<article>
+<h1>${esc(g.title)}</h1>
+<p>By ${esc(author)}${g.publishedAt ? ` - <time datetime="${new Date(g.publishedAt).toISOString().slice(0, 10)}">${esc(new Date(g.publishedAt).toISOString().slice(0, 10))}</time>` : ''}</p>
+${g.coverImage ? `<img src="${esc(g.coverImage)}" alt="${esc(g.title)}" width="1200" height="630">` : ''}
+${g.intro ? bodyToHtml(g.intro, ORIGIN) : ''}
+${g.sections.map((s) => `<section><h2>${esc(s.heading)}</h2>${bodyToHtml(s.body, ORIGIN)}</section>`).join('\n')}
+${g.related.length ? `<section><h2>More posts</h2><ul>${g.related.map((r) => `<li><a href="${ORIGIN}/blog/${esc(r.slug)}">${esc(r.title)}</a></li>`).join('')}</ul></section>` : ''}
+</article>`;
+    const jsonLd: Record<string, any>[] = [
+      this.schema.buildBreadcrumbSchema([{ name: 'Home', url: ORIGIN }, { name: 'Blog', url: `${ORIGIN}/blog` }, { name: g.title, url: canonical }]),
+      {
+        '@context': 'https://schema.org', '@type': 'BlogPosting', headline: g.title, description: g.metaDescription || g.excerpt || trunc(plainText(g.intro), 160),
+        mainEntityOfPage: canonical, url: canonical, inLanguage: 'en',
+        ...(g.publishedAt ? { datePublished: new Date(g.publishedAt).toISOString() } : {}),
+        ...(updated ? { dateModified: updated.toISOString() } : {}),
+        author: g.authorName ? { '@type': 'Person', name: g.authorName } : { '@type': 'Organization', name: 'Edudeen', url: `${ORIGIN}/` },
+        publisher: { '@type': 'Organization', name: 'Edudeen', logo: { '@type': 'ImageObject', url: `${ORIGIN}/edudeen-logo.png` } },
+        ...(g.coverImage ? { image: g.coverImage } : {}),
+      },
+    ];
+    return { title: g.metaTitle, description: g.metaDescription || g.excerpt || trunc(plainText(g.intro), 160), canonical, ogImage: g.coverImage ?? DEFAULT_OG_IMAGE, ogType: 'article', noindex: false, jsonLd, body };
   }
 
   async store(meta: ResolvedSeoMeta): Promise<PrerenderPage> {

@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { CLASS_VALUES, classIndex } from '../products/class-levels';
+import { cleanImageUrls } from '../common/media-url.util';
 
 /**
  * SEO guide pages (/guides/:slug): pure helpers. Guide text is "markdown-lite": paragraphs separated by a blank line,
@@ -13,11 +14,18 @@ export interface GuidePicks { categorySlugs: string[]; classFrom: string | null;
 export interface GuideInput {
   slug?: unknown; title?: unknown; metaTitle?: unknown; metaDescription?: unknown; targetKeyword?: unknown; keywords?: unknown;
   intro?: unknown; sections?: unknown; faqs?: unknown; picks?: unknown; topic?: unknown;
+  coverImage?: unknown; authorName?: unknown; excerpt?: unknown; category?: unknown;
 }
 
-export const LIMITS = { title: 110, metaTitle: 70, metaDescription: 170, keyword: 80, keywords: 15, intro: 700, heading: 120, body: 6000, sections: 12, faqs: 10, q: 200, a: 900, topic: 600 };
+/** A page is either a keyword SEO guide (/guides) or an editorial blog post (/blog). Old documents have no kind = guide. */
+export type GuideKind = 'guide' | 'post';
+export const guideKindOf = (v: unknown): GuideKind => (v === 'post' ? 'post' : 'guide');
+
+export const LIMITS = { title: 110, metaTitle: 70, metaDescription: 170, keyword: 80, keywords: 15, intro: 700, heading: 120, body: 6000, sections: 12, faqs: 10, q: 200, a: 900, topic: 600, author: 80, excerpt: 300, category: 40 };
 /** Minimum to publish: thin pages hurt more than they help. */
 export const PUBLISH_RULES = { minWords: 450, minSections: 2, minFaqs: 3 };
+/** Blog posts are editorial: shorter, no FAQ or product picks needed. */
+export const POST_PUBLISH_RULES = { minWords: 150, minSections: 1, minFaqs: 0 };
 
 const str = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\r\n/g, '\n').trim().slice(0, n) : '');
 
@@ -71,6 +79,13 @@ export function normaliseGuide(b: GuideInput): GuideFields {
       .filter((f) => f.q && f.a).slice(0, LIMITS.faqs);
   }
   if (b.picks !== undefined) out.picks = normalisePicks(b.picks);
+  if (b.authorName !== undefined) out.authorName = str(b.authorName, LIMITS.author).replace(/[<>]/g, '');
+  if (b.excerpt !== undefined) out.excerpt = str(b.excerpt, LIMITS.excerpt).replace(/[<>]/g, '');
+  if (b.category !== undefined) out.category = str(b.category, LIMITS.category).replace(/[<>]/g, '');
+  if (b.coverImage !== undefined) {
+    // '' / null removes the picture; otherwise it must be an image uploaded through Edudeen (same rule as review photos).
+    out.coverImage = b.coverImage === '' || b.coverImage === null ? '' : (cleanImageUrls([b.coverImage], 1, 'cover image')[0] ?? '');
+  }
   return out;
 }
 
@@ -80,8 +95,18 @@ export function wordCount(g: { intro?: string | null; sections?: GuideSection[] 
 }
 
 /** What still stops a guide from being published (empty = ready). */
-export function publishProblems(g: { slug?: string; title?: string; metaTitle?: string; metaDescription?: string; intro?: string; sections?: GuideSection[]; faqs?: GuideFaq[] }): string[] {
+export function publishProblems(g: { kind?: string; slug?: string; title?: string; metaTitle?: string; metaDescription?: string; excerpt?: string; intro?: string; sections?: GuideSection[]; faqs?: GuideFaq[] }): string[] {
   const p: string[] = [];
+  if (guideKindOf(g.kind) === 'post') {
+    if (!g.slug) p.push('Add a web address (slug)');
+    if (!g.title) p.push('Add a title');
+    if (!g.excerpt || g.excerpt.length < 40) p.push('Write a short summary of at least 40 characters (shown on the blog list and in Google)');
+    const secs = (g.sections ?? []).filter((s) => s.heading && s.body);
+    if (secs.length < POST_PUBLISH_RULES.minSections) p.push('Add at least 1 section with a heading and text');
+    const w = wordCount(g);
+    if (w < POST_PUBLISH_RULES.minWords) p.push(`Write at least ${POST_PUBLISH_RULES.minWords} words (now ${w})`);
+    return p;
+  }
   if (!g.slug) p.push('Add a web address (slug)');
   if (!g.title) p.push('Add a title');
   if (!g.metaTitle) p.push('Add a Google title');

@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { GuidesService } from './guides.service';
+import { guideKindOf } from './guide.util';
 
 /** Public guide pages (/guides, /guides/:slug) and the "Read our guide" box on class pages. */
 @ApiTags('Guides')
@@ -14,9 +15,10 @@ import { GuidesService } from './guides.service';
 export class GuidesPublicController {
   constructor(private readonly svc: GuidesService) {}
 
+  /** ?kind=post lists blog posts (/blog); default = guides (/guides). */
   @Get()
-  async list() {
-    return { success: true, data: await this.svc.publicList() };
+  async list(@Query('kind') kind?: string) {
+    return { success: true, data: await this.svc.publicList(guideKindOf(kind)) };
   }
 
   @Get('for-browse')
@@ -25,9 +27,9 @@ export class GuidesPublicController {
   }
 
   @Get(':slug')
-  async get(@Param('slug') slug: string) {
-    const g = await this.svc.publicGet(slug);
-    if (!g) throw new NotFoundException('Guide not found');
+  async get(@Param('slug') slug: string, @Query('kind') kind?: string) {
+    const g = await this.svc.publicGet(slug, { kind: guideKindOf(kind) });
+    if (!g) throw new NotFoundException(guideKindOf(kind) === 'post' ? 'Post not found' : 'Guide not found');
     return { success: true, data: g };
   }
 }

@@ -126,7 +126,11 @@ export class SeoSitemapService implements OnApplicationBootstrap {
     const guideUrls = guides.length
       ? [{ loc: `${PLATFORM_ORIGIN}/guides` }, ...guides.map((g) => ({ loc: `${PLATFORM_ORIGIN}/guides/${g.slug}`, lastmod: g.updatedAt ?? undefined }))]
       : [];
-    const urls = [...staticUrls, ...guideUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
+    const posts = this.guides ? await this.guides.publishedForSitemap('post').catch(() => []) : [];
+    const blogUrls = posts.length
+      ? [{ loc: `${PLATFORM_ORIGIN}/blog` }, ...posts.map((g) => ({ loc: `${PLATFORM_ORIGIN}/blog/${g.slug}`, lastmod: g.updatedAt ?? undefined }))]
+      : [];
+    const urls = [...staticUrls, ...guideUrls, ...blogUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
     await this.writeChunks('pages', null, urls);
   }
 
