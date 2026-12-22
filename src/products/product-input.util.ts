@@ -87,7 +87,7 @@ export interface LearningMeta {
   coverStyle?: 'book' | 'flat' | null; language?: ProductLanguage | null; audiences?: Audience[];
   author?: string | null; publisher?: string | null; edition?: string | null;
   pages?: number | null; isbn?: string | null; binding?: (typeof BOOK_BINDINGS)[number] | null;
-  series?: string | null; seriesOrder?: number | null;
+  series?: string | null; seriesOrder?: number | null; unit?: string | null;
   bookType?: BookType | null; originalTitle?: string | null; originalAuthor?: string | null;
   translator?: string | null; commentator?: string | null; workKey?: string | null;
   imageFit?: 'cover' | 'contain';
@@ -122,6 +122,9 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
     const v = cleanShortText(body[k], k, BOOK_VERSION_LIMITS[k]);
     if (v !== undefined) out[k] = v;
   }
+  // Chapter / unit of the board textbook this resource covers (e.g. "Unit 3: Fractions"). Optional plain text.
+  const unit = cleanShortText(body.unit, 'unit', 80);
+  if (unit !== undefined) out.unit = unit;
   const series = cleanShortText(body.series, 'series', 80);
   if (series !== undefined) out.series = series;
   if (body.seriesOrder !== undefined) {

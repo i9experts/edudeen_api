@@ -19,6 +19,7 @@ import { listingBlockReason } from './listing-eligibility.util';
 const SETTLE_MS = 10 * 60_000;        // wait 10 min after going live (seller may still edit / unpublish; bursts merge into one e-mail)
 const STALE_MS = 3 * 24 * 3600_000;   // an event not handled within 3 days is dropped (and counted as skipped)
 const MAX_SEARCH_ROWS = 100_000;
+const FOLLOWER_CAP = 2000;        // followers told per new product (in-app notices are cheap, but keep one run bounded)
 const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 
 /**
@@ -142,6 +143,9 @@ export class SearchAlertService implements OnModuleInit {
       if (res === 'queued') { mails++; for (const l of list) notified.set(l.productId, (notified.get(l.productId) ?? 0) + 1); }
     }
 
+    // Followers of the store: one in-app notice per new product + ONE e-mail per person (the event row is unique per product, so never twice).
+    mails += await this.notifyFollowers(eligible, settings);
+
     for (const el of eligible) {
       const n = notified.get(String(el.p._id)) ?? 0;
       await finish(el.event._id, 'done', { notified: n });
@@ -157,6 +161,89 @@ export class SearchAlertService implements OnModuleInit {
     }
     this.logger.log(`search alerts: ${eligible.length} new product(s), ${mails} e-mail(s) queued`);
     return { products: due.length, mails };
+  }
+
+  /**
+   * "New from a store you follow": an in-app notice per product, and ONE e-mail per person listing up to `maxProductsPerEmail`
+   * of the new products from stores they follow. The e-mail goes through the alert outbox (daily budget, retries, opt-out
+   * re-check) and shares the per-person daily limit of search alerts. Best effort: a failure never blocks the search alerts.
+   * Returns how many e-mails were queued.
+   */
+  private async notifyFollowers(eligible: any[], settings: { maxPerUserPerDay: number; maxProductsPerEmail: number }): Promise<number> {
+    let queued = 0;
+    try {
+      const r = this.db.repositories;
+      // storeId -> follower user ids (capped per store)
+      const followersByStore = new Map<string, string[]>();
+      for (const sid of new Set(eligible.map((e) => String(e.p.storeId)))) {
+        const rows: any[] = await r.storeFollowerModel.find({ storeId: sid }).select('userId').limit(FOLLOWER_CAP).lean();
+        if (rows.length) followersByStore.set(sid, rows.map((f) => String(f.userId)));
+      }
+      const allIds = [...new Set([...followersByStore.values()].flat())];
+      if (!allIds.length) return 0;
+
+      const sellerIds = [...new Set(eligible.map((e) => String(e.store?.sellerId ?? e.p.sellerId)).filter(Boolean))];
+      const sellers: any[] = sellerIds.length ? await r.sellerModel.find({ _id: { $in: sellerIds } }).select('email').lean() : [];
+      const sellerEmail = new Map(sellers.map((s) => [String(s._id), String(s.email ?? '').toLowerCase()]));
+
+      // person -> products (from stores they follow, never their own store)
+      const perUser = new Map<string, { email: string; verified: boolean; els: any[] }>();
+      for (const ids of chunk(allIds, 1000)) {
+        const us: any[] = await r.userModel.find({ _id: { $in: ids }, isDelete: { $ne: true }, status: { $nin: ['deleted', 'suspended'] } }).select('email isVerified').lean();
+        const prefs: any[] = await r.notificationPreferenceModel.find({ userId: { $in: ids } }).select('userId prefs.emailAlerts emailEnabled').lean();
+        const off = new Set(prefs.filter((p) => p.prefs?.emailAlerts === false || p.emailEnabled === false).map((p) => String(p.userId)));
+        const counts = await this.outbox.countsByUser(ids, 'search_alert');
+        for (const u of us) {
+          const id = String(u._id);
+          const email = String(u.email ?? '').toLowerCase();
+          const els = eligible.filter((e) => followersByStore.get(String(e.p.storeId))?.includes(id) && sellerEmail.get(String(e.store?.sellerId ?? e.p.sellerId)) !== email);
+          if (!els.length) continue;
+          const canMail = !!email && u.isVerified === true && !off.has(id) && (counts.get(id) ?? 0) < settings.maxPerUserPerDay;
+          perUser.set(id, { email: canMail ? email : '', verified: canMail, els });
+        }
+      }
+
+      for (const [userId, u] of perUser) {
+        for (const el of u.els) {
+          void this.notifications?.notify({
+            recipientId: userId, recipientRole: 'user', type: NOTIFICATION_TYPES.STORE_NEW_PRODUCT,
+            title: `New from ${el.store?.name ?? 'a store you follow'}`,
+            body: `${el.p.name} was just added.`,
+            // No data.storeId on purpose: that would file this buyer notice under the store scope instead of the account inbox.
+            data: { link: `/product/${el.p.slug ?? el.p._id}`, productId: String(el.p._id) },
+          }).catch(() => undefined);
+        }
+        if (!u.verified || !u.email) continue;
+        const list = u.els.slice(0, settings.maxProductsPerEmail);
+        const items: AlertItem[] = list.map((el) => ({
+          name: el.p.name, slug: el.p.slug, imageUrl: el.p.images?.[0] ?? null, priceText: formatAlertPrice(el.price, el.store.baseCurrency),
+          meta: [el.store.name, el.p.deliveryFormat === 'course' ? 'Online course' : el.p.productType === 'physical' ? 'Physical' : 'Digital download'].filter(Boolean).join(' · '),
+        }));
+        const storeName = list[0].store?.name ?? 'a store you follow';
+        const single = items.length === 1;
+        const url = unsubscribeUrl(userId, 'user');
+        const html = alertEmailHtml({
+          preheader: `New from ${storeName}: ${items[0].name}`,
+          title: single ? `${storeName} added something new` : `${items.length} new resources from stores you follow`,
+          intro: single ? `You follow ${storeName} on Edudeen. They just added a new resource.` : 'You follow these stores on Edudeen. They just added new resources.',
+          items,
+          cta: { label: 'Browse more on Edudeen', path: '/' },
+          campaign: 'follow_alert',
+          unsubscribeUrl: url,
+          reason: 'You are getting this e-mail because you follow a store on Edudeen and it just added a new resource.',
+        });
+        const res = await this.outbox.enqueue({
+          kind: 'search_alert', to: u.email, userId, role: 'user',
+          subject: single ? `New from ${storeName}: ${items[0].name}` : `${items.length} new resources from stores you follow`,
+          html, headers: listUnsubscribeHeaders(url),
+          dedupeKey: `fl:${userId}:${list.map((l) => String(l.p._id)).sort().join(',')}`,
+        });
+        if (res === 'queued') queued++;
+      }
+    } catch (err: any) {
+      this.logger.warn(`follower alerts failed: ${err?.message}`);
+    }
+    return queued;
   }
 
   /** Verified, active buyers with e-mail alerts on, not over today's per-person limit; plus who already bought / owns the product. */

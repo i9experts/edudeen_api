@@ -225,6 +225,10 @@ export class Product {
   @Prop({ type: String, maxlength: 60, default: null })
   edition: string | null;
 
+  // Optional chapter / unit the resource covers ("Unit 3: Fractions"). null = not stated.
+  @Prop({ type: String, maxlength: 80, default: null })
+  unit: string | null;
+
   // More optional book details. null = not stated. isbn is stored as digits only (10 or 13, checksum-valid).
   @Prop({ type: Number, min: 1, default: null })
   pages: number | null;

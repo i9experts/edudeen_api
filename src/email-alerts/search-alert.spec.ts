@@ -83,7 +83,7 @@ function chainLean(rows: any[]) {
   return c;
 }
 
-function build(opts: { searches: any[]; users?: any[]; prefs?: any[]; orders?: any[]; counts?: Map<string, number>; product?: any; storeStatus?: string; setting?: boolean }) {
+function build(opts: { searches: any[]; users?: any[]; prefs?: any[]; orders?: any[]; counts?: Map<string, number>; product?: any; storeStatus?: string; setting?: boolean; followers?: any[] }) {
   const now = new Date('2026-12-03T12:00:00Z');
   const event = { _id: 'e1', productId: 'p'.padEnd(24, '1'), status: 'new', createdAt: new Date('2026-12-03T11:00:00Z') };
   const product = { _id: event.productId, name: 'Class 5 Mathematics Workbook', slug: 'class-5-maths', tags: ['maths'], images: ['https://x/1.jpg', 'https://x/2.jpg'], status: 'active', isDelete: false, isTest: false, description: 'x'.repeat(120), storeId: 's1', sellerId: 'sel1', approvedAt: new Date('2026-12-03T10:00:00Z'), flags: [], productType: 'digital', ...(opts.product ?? {}) };
@@ -105,12 +105,40 @@ function build(opts: { searches: any[]; users?: any[]; prefs?: any[]; orders?: a
     notificationPreferenceModel: { find: () => chainLean(opts.prefs ?? []) },
     orderModel: { find: () => chainLean(opts.orders ?? []) },
     sellerModel: { find: () => chainLean([{ _id: 'sel1', email: 'owner@x.com' }]) },
+    storeFollowerModel: { find: () => chainLean(opts.followers ?? []) },
   } };
   const redis: any = {};
   process.env.JWT_SECRET = process.env.JWT_SECRET || 'test';
   const svc = new SearchAlertService(eventModel, settings, outbox, db, redis);
   return { svc, now, queued, eventUpdates, eventModel, product };
 }
+
+describe('SearchAlertService.run: followers of the store', () => {
+  const follower = { _id: 'f1', email: 'Fan@x.com', isVerified: true };
+  it('e-mails a verified follower once about the new product', async () => {
+    const t = build({ searches: [], users: [follower], followers: [{ userId: 'f1' }] });
+    const r = await t.svc.run(t.now);
+    expect(r.mails).toBe(1);
+    expect(t.queued).toHaveLength(1);
+    expect(t.queued[0].to).toBe('fan@x.com');
+    expect(t.queued[0].subject).toContain('Noor Store');
+    expect(t.queued[0].dedupeKey).toMatch(/^fl:f1:/);
+    expect(t.queued[0].headers).toBeDefined();
+  });
+  it('sends nothing by e-mail to an unverified, opted-out, over-limit or store-owner follower', async () => {
+    const cases = [
+      build({ searches: [], users: [{ ...follower, isVerified: false }], followers: [{ userId: 'f1' }] }),
+      build({ searches: [], users: [follower], prefs: [{ userId: 'f1', prefs: { emailAlerts: false } }], followers: [{ userId: 'f1' }] }),
+      build({ searches: [], users: [follower], counts: new Map([['f1', 1]]), followers: [{ userId: 'f1' }] }),
+      build({ searches: [], users: [{ ...follower, email: 'owner@x.com' }], followers: [{ userId: 'f1' }] }),
+    ];
+    for (const t of cases) { await t.svc.run(t.now); expect(t.queued).toHaveLength(0); }
+  });
+  it('does nothing for a store with no followers', async () => {
+    const t = build({ searches: [], users: [follower], followers: [] });
+    expect((await t.svc.run(t.now)).mails).toBe(0);
+  });
+});
 
 describe('SearchAlertService.run', () => {
   it('e-mails a buyer whose saved search matches the new product, with a product link and unsubscribe', async () => {
