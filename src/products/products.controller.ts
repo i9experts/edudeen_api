@@ -1,6 +1,7 @@
 import { CURRICULA } from './schemas/product.schema';
 import { isAudience } from '../common/edu-filters.const';
 import { CLASS_VALUES } from './class-levels';
+import { parseFileTypes, parseResourceTypes } from './product-file-types.util';
 import { clampInt, queryString } from './product-public-view.util';
 import {
   Controller,
@@ -115,6 +116,8 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     @Query('classTo') classToQuery?: string,
     @Query('exact') exactQuery?: string,
     @Query('format') formatQuery?: string,
+    @Query('resourceType') resourceTypeQuery?: string,
+    @Query('fileType') fileTypeQuery?: string,
   ) {
     // Express/qs hands back arrays and objects for ?x[]=1 / ?x[$ne]=1 even though these are typed as strings.
     id = queryString(id);
@@ -190,13 +193,16 @@ export class productController implements OnModuleInit, OnModuleDestroy {
           return list;
         })(),
         format: queryString(formatQuery) === 'course' ? (queryString(formatQuery) as string) : undefined,
+        // Unknown values are ignored (like the other learning filters).
+        resourceTypes: parseResourceTypes(queryString(resourceTypeQuery)),
+        fileTypes: parseFileTypes(queryString(fileTypeQuery)),
       },
     );
     // Typo tolerance only for real keyword searches (?exact=1 = "search instead for what I typed").
     const userId = req.user?.userId ?? null;
     return this.cachedBrowse(
       !userId && !searchQuery,
-      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery },
+      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery, resourceTypeQuery: queryString(resourceTypeQuery), fileTypeQuery: queryString(fileTypeQuery) },
       () => this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run),
     );
   }

@@ -7,12 +7,25 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { StoreService } from './store.service';
 import { StoreCustomersService } from './store-customers.service';
+import { StoreFollowingService } from './store-following.service';
 import type { Response } from 'express';
 import { StoreCustomerNoteDto } from './dto/store-customer-note.dto';
 
 @Controller('api/store')
 export class StoreController {
-  constructor(private readonly storeService: StoreService, private readonly customersService: StoreCustomersService) {}
+  constructor(
+    private readonly storeService: StoreService,
+    private readonly customersService: StoreCustomersService,
+    private readonly followingService: StoreFollowingService,
+  ) {}
+
+  // Buyer: stores I follow. Declared FIRST so it is never captured by a `:storeId` route.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Get('following')
+  async getFollowingStores(@Req() req: any, @Query() query: any) {
+    return this.followingService.listFollowing(req.user.userId, query);
+  }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

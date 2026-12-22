@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { StoreCustomersService } from './store-customers.service';
+import { StoreFollowingService } from './store-following.service';
 import { StoreCustomerNote, StoreCustomerNoteSchema } from './schemas/store-customer-note.schema';
 import { StoreController } from './store.controller';
 import { StoreService } from './store.service';
@@ -16,7 +17,7 @@ import { CollectionsModule } from '../collections/collections.module';
 @Module({
   imports: [MongooseModule.forFeature([{ name: StoreCustomerNote.name, schema: StoreCustomerNoteSchema }]), AuthModule, RedisModule, AdminConfigModule, MarketingModule, UploadModule, StoreThemeModule, StorePagesModule, CollectionsModule],
   controllers: [StoreController],
-  providers: [StoreService, StoreCustomersService],
+  providers: [StoreService, StoreCustomersService, StoreFollowingService],
   exports: [StoreService],
 })
 export class StoreModule {}

@@ -239,6 +239,10 @@ export class Product {
   @Prop({ type: String, enum: ['paperback', 'hardcover', 'spiral'], default: null })
   binding: 'paperback' | 'hardcover' | 'spiral' | null;
 
+  // Optional kind of resource (digital products; browse filter). null = not stated (all old products).
+  @Prop({ type: String, enum: ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'other'], default: null })
+  resourceType: 'worksheet' | 'lesson' | 'assessment' | 'activity_game' | 'unit_plan' | 'presentation' | 'book_ebook' | 'other' | null;
+
   // Optional series (e.g. "Maths Workbook"). Products of the SAME store with the same series name are listed in a table
   // on the product page, ordered by seriesOrder. Old products: null.
   @Prop({ type: String, maxlength: 80, default: null })

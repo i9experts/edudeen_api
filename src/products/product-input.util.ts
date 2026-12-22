@@ -54,6 +54,7 @@ export function cleanShortText(v: unknown, field: string, max: number): string |
   return clean === '' ? null : clean;
 }
 
+import { RESOURCE_TYPES, type ResourceType } from './product-file-types.util';
 export const BOOK_BINDINGS = ['paperback', 'hardcover', 'spiral'] as const;
 // No practical page limit (only a safe-integer ceiling).
 export const BOOK_PAGES_MAX = Number.MAX_SAFE_INTEGER;
@@ -87,7 +88,7 @@ export interface LearningMeta {
   coverStyle?: 'book' | 'flat' | null; language?: ProductLanguage | null; audiences?: Audience[];
   author?: string | null; publisher?: string | null; edition?: string | null;
   pages?: number | null; isbn?: string | null; binding?: (typeof BOOK_BINDINGS)[number] | null;
-  series?: string | null; seriesOrder?: number | null; unit?: string | null;
+  series?: string | null; seriesOrder?: number | null; unit?: string | null; resourceType?: ResourceType | null;
   bookType?: BookType | null; originalTitle?: string | null; originalAuthor?: string | null;
   translator?: string | null; commentator?: string | null; workKey?: string | null;
   imageFit?: 'cover' | 'contain';
@@ -107,6 +108,11 @@ export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
     if (body.binding === null || body.binding === '') out.binding = null;
     else if ((BOOK_BINDINGS as readonly unknown[]).includes(body.binding)) out.binding = body.binding as (typeof BOOK_BINDINGS)[number];
     else throw new BadRequestException(`binding must be one of: ${BOOK_BINDINGS.join(', ')}`);
+  }
+  if (body.resourceType !== undefined) {
+    if (body.resourceType === null || body.resourceType === '') out.resourceType = null;
+    else if ((RESOURCE_TYPES as readonly unknown[]).includes(body.resourceType)) out.resourceType = body.resourceType as ResourceType;
+    else throw new BadRequestException(`resourceType must be one of: ${RESOURCE_TYPES.join(', ')}`);
   }
   for (const k of ['author', 'publisher', 'edition'] as const) {
     const v = cleanShortText(body[k], k, BOOK_DETAIL_LIMITS[k]);

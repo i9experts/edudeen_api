@@ -41,6 +41,12 @@ export class AdminModerationController {
     return this.adminModerationService.approve(id, this.meta(req), body?.note);
   }
 
+  /** Listing reports: unpublish the reported listing (existing admin unpublish) and close the report. Declared before ':id/remove' only for readability. */
+  @Patch(':id/hide-listing')
+  hideListing(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: { note?: string }) {
+    return this.adminModerationService.hideListing(id, this.meta(req), body?.note);
+  }
+
   @Patch(':id/remove')
   remove(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() body: { note?: string }) {
     return this.adminModerationService.remove(id, this.meta(req), body?.note);

@@ -32,6 +32,7 @@ import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE, RAIL_H
 import { publishedHighlights } from 'src/store-theme/featured-products.util';
 import { verifyStoreOwnershipStrict } from 'src/common/store-ownership.util';
 import { classFilter, classIndex, canonicalClass } from './class-levels';
+import { fileTypesClause, type FileTypeGroup } from './product-file-types.util';
 import { createHash } from 'crypto';
 import { buildProfile, profileIsEmpty, topKeys, recencyWeight, pickRecommended, reasonFor, type SignalProduct } from './recommended.util';
 import { assertPriceRules, assertDescriptionRule, assertStockRule, cleanShippingWeight } from './price-rules.util';
@@ -667,7 +668,7 @@ export class ProductsService {
     sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'popularity',
     attributesFilter?: Record<string, string[]>,
     search?: string,
-    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string },
+    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string; resourceTypes?: string[]; fileTypes?: FileTypeGroup[] },
   ): Promise<any> {
     const productModel = this.databaseService.repositories.productModel;
     const productVariantModel =
@@ -680,6 +681,10 @@ export class ProductsService {
     };
     // Online course / live class listings (Product.deliveryFormat).
     if (learning?.format === 'course') query.deliveryFormat = learning.format;
+    // Resource type (what it is) and file type (what is downloaded: matched on the stored file-name extensions).
+    if (learning?.resourceTypes?.length) query.resourceType = { $in: learning.resourceTypes };
+    const fileClause = fileTypesClause(learning?.fileTypes ?? []);
+    if (fileClause) query.$and = [...(query.$and ?? []), fileClause];
 
     // Keyword search together with every filter below, so a search results
     // page can page and filter on the server (the plain search endpoint can't).
@@ -692,6 +697,7 @@ export class ProductsService {
     if (learning?.featured) { query.isFeatured = true; Object.assign(query, RAIL_QUERY_EXCLUDE); }
     if (learning?.age !== undefined) {
       query.$and = [
+        ...(query.$and ?? []),
         { $or: [{ ageMin: null }, { ageMin: { $lte: learning.age } }] },
         { $or: [{ ageMax: null }, { ageMax: { $gte: learning.age } }] },
       ];

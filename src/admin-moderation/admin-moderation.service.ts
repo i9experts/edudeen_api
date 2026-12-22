@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { recalcProductRating, recalcStoreRating } from '../rating/rating-aggregate.util';
@@ -9,6 +9,7 @@ import { ActivityLogService } from '../activity-log/activity-log.service';
 import { ModerationQueryDto } from './dto/moderation-query.dto';
 import { escapeRegex } from '../common/query-safety.util';
 import { suspendSellerCascade } from '../common/seller-suspension.util';
+import { AdminMarketplaceService } from '../admin-marketplace/admin-marketplace.service';
 
 interface AuditMeta {
   adminId: string;
@@ -26,6 +27,7 @@ export class AdminModerationService {
     private readonly databaseService: DatabaseService,
     private readonly activityLogService: ActivityLogService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly marketplace?: AdminMarketplaceService,
   ) {}
 
   private get r() {
@@ -88,7 +90,7 @@ export class AdminModerationService {
     const reviewIds = reports.filter((r) => r.targetType === 'review' && isValidObjectId(r.targetId)).map((r) => r.targetId);
 
     const [products, directSellers, reviews] = await Promise.all([
-      this.r.productModel.find({ _id: { $in: listingIds } }, { name: 1, sellerId: 1 }),
+      this.r.productModel.find({ _id: { $in: listingIds } }, { name: 1, sellerId: 1, slug: 1, status: 1 }),
       this.r.sellerModel.find({ _id: { $in: sellerReportTargetIds } }, { name: 1 }),
       reviewIds.length
         ? this.r.ratingModel.find({ _id: { $in: reviewIds } }, { rating: 1, comments: { $slice: 1 }, isDelete: 1, orderId: 1, media: 1, video: 1 }).lean<any[]>()
@@ -107,6 +109,8 @@ export class AdminModerationService {
         return {
           ...r,
           itemLabel: product?.name ?? 'Unknown listing',
+          listingSlug: (product as any)?.slug ?? null,
+          listingStatus: (product as any)?.status ?? null,
           sellerName: product ? sellerNameById.get(product.sellerId) ?? 'Unknown' : 'Unknown',
         };
       }
@@ -222,6 +226,31 @@ export class AdminModerationService {
     await this.syncSellerReviewReport(report, 'rejected', clean);
     this.log('report_approved', `Report ${id} (${report.targetType}) approved — no action taken on target${clean ? ` · note: ${clean}` : ''}`, meta, id);
     return { success: true, message: 'Report approved' };
+  }
+
+  /** "Hide listing" on a listing report: the listing goes to 'inactive' through the EXISTING admin unpublish
+   *  (reason required, awaited audit entry), and the report is closed. If the unpublish refuses (already hidden,
+   *  not live), the report is put back so nothing is lost. */
+  async hideListing(id: string, meta: AuditMeta, note?: string) {
+    if (!this.marketplace) throw new ConflictException('Listing tools are not available');
+    const clean = note ? String(note).trim().slice(0, 300) : '';
+    const report = await this.claimReport(
+      id,
+      { status: 'resolved', resolution: 'removed', resolvedAt: new Date(), reviewedBy: meta.adminId, ...(clean ? { adminNotes: clean } : {}) },
+      ['pending', 'reviewed'],
+    );
+    try {
+      if (report.targetType !== 'listing' || !isValidObjectId(report.targetId)) throw new BadRequestException('Only a listing report can hide a listing');
+      await this.marketplace.unpublish(report.targetId, clean || `Hidden after a buyer report (${report.reason})`, meta);
+    } catch (err) {
+      await this.r.reportModel.updateOne(
+        { _id: id, status: 'resolved', resolution: 'removed' },
+        { $set: { status: report.status, resolution: report.resolution ?? null, resolvedAt: null } },
+      );
+      throw err;
+    }
+    this.log('report_listing_hidden', `Report ${id} actioned: listing ${report.targetId} unpublished${clean ? ` · note: ${clean}` : ''}`, meta, id);
+    return { success: true, message: 'Listing hidden and report closed' };
   }
 
   async remove(id: string, meta: AuditMeta, note?: string) {

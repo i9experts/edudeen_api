@@ -1,10 +1,13 @@
 /* eslint-disable prettier/prettier */
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { ReportsService } from './reports.service';
-import { CreateReportDto } from './dto/create-report.dto';
+import { CreateReportDto, ProductReportDto } from './dto/create-report.dto';
 
 @ApiTags('Reports')
 @ApiBearerAuth()
@@ -18,5 +21,21 @@ export class ReportsController {
   @Post()
   create(@Req() req: any, @Body() dto: CreateReportDto) {
     return this.reportsService.create(req.user.userId, req.user.role, dto);
+  }
+}
+
+@ApiTags('Reports')
+@ApiBearerAuth()
+@Controller('api/products')
+export class ProductReportsController {
+  constructor(private readonly reportsService: ReportsService) {}
+
+  /** Buyer "Report this resource" button on the product page. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
+  @Post(':id/report')
+  report(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: ProductReportDto) {
+    return this.reportsService.createProductReport(req.user.userId, id, dto);
   }
 }
