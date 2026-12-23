@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { parseDispatchDays } from '../common/dispatch.util';
 import { cleanClassRange } from './class-levels';
+import { cleanPractice, type PracticeConfig } from '../classroom/practice.util';
 import { BOOK_TYPES, BOOK_VERSION_LIMITS, withWorkKey, type BookType } from './book-versions.util';
 import { cleanDimensions, ParcelType, PARCEL_TYPES } from '../checkout/shipping-rate.util';
 import { AUDIENCES, PRODUCT_LANGUAGES, type Audience, type ProductLanguage } from '../common/edu-filters.const';
@@ -92,10 +93,14 @@ export interface LearningMeta {
   bookType?: BookType | null; originalTitle?: string | null; originalAuthor?: string | null;
   translator?: string | null; commentator?: string | null; workKey?: string | null;
   imageFit?: 'cover' | 'contain';
+  practice?: PracticeConfig | null;
 }
 
 export function cleanLearningMeta(body: Record<string, unknown>): LearningMeta {
   const out: LearningMeta = {};
+  // Online practice questions (digital downloads only: the create/edit paths reject it for physical products and courses).
+  const practice = cleanPractice(body.practice);
+  if (practice !== undefined) out.practice = practice;
   if (body.pages !== undefined) {
     const p = body.pages;
     if (p === null || p === '') out.pages = null;

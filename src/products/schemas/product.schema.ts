@@ -229,6 +229,11 @@ export class Product {
   @Prop({ type: String, maxlength: 80, default: null })
   unit: string | null;
 
+  // Optional online practice (MCQ + short answer) for digital products: { questions[], previewCount }. Answers live here,
+  // so public views only get counts (product-public-view.util). null = none.
+  @Prop({ type: Object, default: null })
+  practice: { questions: Record<string, unknown>[]; previewCount: number } | null;
+
   // More optional book details. null = not stated. isbn is stored as digits only (10 or 13, checksum-valid).
   @Prop({ type: Number, min: 1, default: null })
   pages: number | null;

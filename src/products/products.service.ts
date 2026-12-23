@@ -1930,6 +1930,7 @@ export class ProductsService {
     assertOfferExclusive(store as any, { ...premiumFieldsFromBody(body), campaignIds });
     const slug = await generateProductSlug(productModel, title);
     const learnMeta = cleanLearningMeta(body);
+    if (learnMeta.practice) throw new BadRequestException('Online practice is only available for digital products.');
     assertBookVersionComplete(learnMeta);
     const dupPrice = (variants.find((v: any) => v.isDefault) ?? variants[0])?.price;
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, typeof dupPrice === 'number' ? dupPrice : Number(dupPrice));
@@ -2102,6 +2103,7 @@ export class ProductsService {
     assertOfferExclusive(store as any, { ...premiumFieldsFromBody(body), campaignIds });
     const slug = await generateProductSlug(productModel, title);
     const learnMeta = cleanLearningMeta(body);
+    if (learnMeta.practice && (delivery as any).deliveryFormat === 'course') throw new BadRequestException('Online practice is not available for courses (a course has its own quizzes).');
     assertBookVersionComplete(learnMeta);
     const duplicateOf = await this.findDuplicateListing(String(store._id), title, Number(price));
     const quality = this.checkListing({ title, type: 'digital', description, classFrom: learnMeta.classFrom, classTo: learnMeta.classTo, coverStyle: learnMeta.coverStyle, deliveryFormat: delivery.deliveryFormat ?? 'download', requestedStatus: status, imageCount: cleanImages.length, duplicateOf, hasSample: !!digitalConfig?.sampleFile?.url });
@@ -2443,10 +2445,15 @@ export class ProductsService {
     if (digital !== undefined && product.type === 'digital') {
       productUpdate.digital = await this.buildDigitalConfig(sellerId, digital, product.digital ?? null);
     }
-    { const meta = cleanLearningMeta(body); assertBookVersionComplete(meta, product); Object.assign(productUpdate, withWorkKey(meta, product)); }
+    const meta = cleanLearningMeta(body);
+    { assertBookVersionComplete(meta, product); Object.assign(productUpdate, withWorkKey(meta, product)); }
+    if (product.type === 'physical' && meta.practice) throw new BadRequestException('Online practice is only available for digital products.');
     if (product.type === 'physical') Object.assign(productUpdate, cleanParcelMeta(body, false));
     if (product.type === 'digital') {
       Object.assign(productUpdate, cleanDeliveryFormat(body, product as any));
+      const effFormat = productUpdate.deliveryFormat ?? (product as any).deliveryFormat;
+      const effPractice = meta.practice !== undefined ? meta.practice : (product as any).practice;
+      if (effFormat === 'course' && effPractice) throw new BadRequestException('Online practice is not available for courses. Remove the practice questions first.');
       await this.assertCourseReady(productId, productUpdate.deliveryFormat ?? (product as any).deliveryFormat, productUpdate.status ?? (productUpdate.deliveryFormat ? product.status : null));
     }
     // Admin category settings: what the category accepts, and whether a first publish there always needs review.

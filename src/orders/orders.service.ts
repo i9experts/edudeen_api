@@ -311,7 +311,7 @@ export class OrdersService {
     const rows = [...seen.values()];
     const productIds = rows.map(r => r.productId).filter((id) => isValidObjectId(id));
     const products: any[] = productIds.length
-      ? await productModel.find({ _id: { $in: productIds } }).select('slug categoryId subCategoryId educationLevel customLevel curricula ageMin ageMax digital.files digital.linkExpiryDays digital.downloadLimit removedByAdmin deliveryFormat').lean()
+      ? await productModel.find({ _id: { $in: productIds } }).select('slug categoryId subCategoryId educationLevel customLevel curricula ageMin ageMax digital.files digital.linkExpiryDays digital.downloadLimit removedByAdmin deliveryFormat practice.questions._id').lean()
       : [];
     const productById = new Map(products.map(p => [String(p._id), p]));
     const catIds = [...new Set(products.flatMap(p => [p.categoryId, p.subCategoryId]).filter(Boolean))];
@@ -346,6 +346,7 @@ export class OrdersService {
           unavailable: removed ? 'removed' : expired ? 'expired' : null,
           expiresAt,
           deliveryFormat: p?.deliveryFormat ?? 'download',
+          hasPractice: !removed && Array.isArray(p?.practice?.questions) && p.practice.questions.length > 0,
           storeName: store?.name ?? null,
           storeSlug: store?.slug ?? null,
         };

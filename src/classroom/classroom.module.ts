@@ -14,6 +14,9 @@ import { UploadModule } from '../upload/upload.module';
 import { CuratedCollection, CuratedCollectionSchema } from './schemas/curated-collection.schema';
 import { LearningPath, LearningPathSchema } from './schemas/learning-path.schema';
 import { LearningPathsService } from './learning-paths.service';
+import { PracticeAttempt, PracticeAttemptSchema } from './schemas/practice-attempt.schema';
+import { PracticeController } from './practice.controller';
+import { PracticeService } from './practice.service';
 import { AdminLearningPathsController, LearningPathsController } from './learning-paths.controller';
 import { AdminCuratedCollectionsController, BundlesController, CoursesController, CuratedCollectionsController, ProductQuestionsController } from './classroom.controllers';
 
@@ -32,9 +35,10 @@ import { AdminCuratedCollectionsController, BundlesController, CoursesController
       { name: CuratedCollection.name, schema: CuratedCollectionSchema },
       { name: CourseProgress.name, schema: CourseProgressSchema },
       { name: LearningPath.name, schema: LearningPathSchema },
+      { name: PracticeAttempt.name, schema: PracticeAttemptSchema },
     ]),
   ],
-  controllers: [ProductQuestionsController, BundlesController, CuratedCollectionsController, AdminCuratedCollectionsController, CoursesController, LearningPathsController, AdminLearningPathsController],
-  providers: [ProductQuestionsService, BundlesService, CuratedCollectionsService, CoursesService, LearningPathsService],
+  controllers: [PracticeController, ProductQuestionsController, BundlesController, CuratedCollectionsController, AdminCuratedCollectionsController, CoursesController, LearningPathsController, AdminLearningPathsController],
+  providers: [PracticeService, ProductQuestionsService, BundlesService, CuratedCollectionsService, CoursesService, LearningPathsService],
 })
 export class ClassroomModule {}

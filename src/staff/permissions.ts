@@ -203,7 +203,9 @@ const BASE_ALLOW = [/^\/api\/auth(\/|$)/i, /^\/api\/upload(\/|$)/i, /^\/api\/not
   // Search by photo is a POST only because it carries a file; it just reads the catalogue (same as a normal search).
   /^\/api\/search\/by-image$/i,
   // "Recommended for you" guest form is a POST only because it carries the viewed ids; it only reads.
-  /^\/api\/products\/recommended$/i];
+  /^\/api\/products\/recommended$/i,
+  // Online practice: the submit POST only scores answers (and saves the buyer's own attempt); from-quiz is a pure conversion.
+  /^\/api\/practice(\/|$)/i];
 
 /** The permission a STAFF token needs for this request; `null` = allowed; `DENY` = never. */
 export function permissionForRequest(method: string, rawPath: string): string | null {

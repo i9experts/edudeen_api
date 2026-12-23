@@ -1,6 +1,6 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, Types } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
 import { ActivityLogService } from '../activity-log/activity-log.service';
 import { EntitlementsService } from '../platform-plans/entitlements.service';
@@ -73,6 +73,13 @@ export class ProductLifecycleService {
     for (const f of DUPLICATE_COPY_FIELDS) if (src[f] !== undefined) doc[f] = src[f];
     // Cloned arrays/objects must not share references with the source document.
     for (const k of ['images', 'tags', 'curricula', 'audiences', 'digital', 'packageCm']) if (doc[k] != null) doc[k] = JSON.parse(JSON.stringify(doc[k]));
+    // Practice questions are copied with NEW ids (attempts belong to the original).
+    if (src.practice && Array.isArray(src.practice.questions) && src.practice.questions.length) {
+      doc.practice = {
+        previewCount: src.practice.previewCount ?? 3,
+        questions: src.practice.questions.map((q: any) => ({ ...JSON.parse(JSON.stringify(q)), _id: new Types.ObjectId().toString() })),
+      };
+    }
 
     const created: any = await productModel.create(doc);
     try {

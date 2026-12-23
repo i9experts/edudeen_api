@@ -1,4 +1,5 @@
 import { basicListingQuality } from './product-quality.util';
+import { publicPracticeSummary } from '../classroom/practice.util';
 
 /**
  * What a NON-owner may see of a digital product. The private file manifest (publicIds/names/sizes/mime
@@ -73,6 +74,11 @@ function hideAiReview<T>(product: T): T {
   } = product as Record<string, unknown>;
   void qualityReasons; void qualityApprovedSig; void qualityFixRequest; // "needs_review" bookkeeping: admin/seller only
   void recommendationHiddenReason; void recommendationHiddenBy; void recommendationHiddenAt; // admin note + admin id: never public
+  // Practice answers never leave the seller/owner routes: listings only get the counts.
+  if ('practice' in rest) {
+    const summary = publicPracticeSummary(rest.practice);
+    if (summary) rest.practice = summary; else delete rest.practice;
+  }
   // Booleans only (true or absent): rails/search skip a hidden listing and rank a low-quality one lower. Only computed
   // when the doc carries the fields it needs (a projected-down doc must not read as "low quality").
   if (rest.hiddenFromRecommendations !== true) delete rest.hiddenFromRecommendations;

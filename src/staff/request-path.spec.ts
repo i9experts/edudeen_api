@@ -74,6 +74,13 @@ describe('maintenance path matching', () => {
   });
 });
 
+describe('staff and online practice', () => {
+  it('lets any staff member score practice answers', () => {
+    expect(permissionForRequest('POST', '/api/practice/abc/submit')).toBeNull();
+    expect(permissionForRequest('POST', '/API/practice/from-quiz/')).toBeNull();
+  });
+});
+
 describe('staff and search by photo', () => {
   it('lets any staff member use photo search, but not other unlisted writes', () => {
     expect(permissionForRequest('POST', '/api/search/by-image')).toBeNull();
