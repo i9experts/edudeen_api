@@ -11,6 +11,7 @@ import { ProductQuestionsService } from './product-questions.service';
 import { BundlesService } from './bundles.service';
 import { CuratedCollectionsService } from './curated-collections.service';
 import { CoursesService } from './courses.service';
+import { CourseEngageService } from './course-engage.service';
 
 /** Pre-purchase questions and seller answers on a listing. */
 @Controller('api/product-questions')
@@ -202,7 +203,7 @@ export class AdminCuratedCollectionsController {
 /** Online courses (builder, player, quizzes, certificates). */
 @Controller('api/courses')
 export class CoursesController {
-  constructor(private readonly courses: CoursesService) {}
+  constructor(private readonly courses: CoursesService, private readonly engage: CourseEngageService) {}
 
   @Get('outline/:idOrSlug')
   outline(@Param('idOrSlug') idOrSlug: string) {
@@ -242,6 +243,31 @@ export class CoursesController {
   @Post('learn/:idOrSlug/certificate-details')
   certificateDetails(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Body() body: any) {
     return this.courses.saveCertificateDetails(req.user.userId, idOrSlug, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('learn/:idOrSlug/announcements')
+  learnerAnnouncements(@Req() req: any, @Param('idOrSlug') idOrSlug: string) {
+    return this.engage.listForLearner(req.user.userId, idOrSlug);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('learn/:idOrSlug/lessons/:lessonId/notes')
+  lessonNotes(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string) {
+    return this.engage.listNotes(req.user.userId, idOrSlug, lessonId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Post('learn/:idOrSlug/lessons/:lessonId/notes')
+  addLessonNote(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string, @Body() body: any) {
+    return this.engage.addNote(req.user.userId, idOrSlug, lessonId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('learn/:idOrSlug/notes/:noteId')
+  deleteLessonNote(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('noteId') noteId: string) {
+    return this.engage.deleteNote(req.user.userId, idOrSlug, noteId);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -307,6 +333,29 @@ export class CoursesController {
   @Get('seller/:storeId/:productId')
   getBuilder(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Param('productId', ParseObjectIdPipe) productId: string) {
     return this.courses.getForSeller(storeId, req.user.userId, productId);
+  }
+
+  // ── Announcements (teacher -> enrolled learners) ──
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Get('seller/:storeId/:productId/announcements')
+  listAnnouncements(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Param('productId', ParseObjectIdPipe) productId: string) {
+    return this.engage.listForSeller(storeId, req.user.userId, productId);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('seller/:storeId/:productId/announcements')
+  postAnnouncement(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Param('productId', ParseObjectIdPipe) productId: string, @Body() body: any) {
+    return this.engage.post(storeId, req.user.userId, productId, body);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('seller')
+  @Delete('seller/:storeId/:productId/announcements/:id')
+  deleteAnnouncement(@Req() req: any, @Param('storeId', ParseObjectIdPipe) storeId: string, @Param('productId', ParseObjectIdPipe) productId: string, @Param('id') id: string) {
+    return this.engage.remove(storeId, req.user.userId, productId, id);
   }
 
   /** The seller's own saved voice recording (bytes) for the voice editor. */

@@ -304,6 +304,22 @@ export class CoursesService {
     return { success: true, data: this.shapeLesson(lesson, true) };
   }
 
+  // Small public doors for CourseEngageService (announcements + notes): the access rules stay in ONE place.
+  /** A course the user may open as a learner (or as its own teacher); 404/403 otherwise. */
+  async openLearnerCourse(userId: string, idOrSlug: string) {
+    const product = await this.findLearnerProduct(idOrSlug);
+    await this.assertLearner(userId, product);
+    return product;
+  }
+  /** A course product that belongs to this seller's store (ownership checked). */
+  ownedCourseProduct(storeId: string, sellerId: string, productId: string) { return this.sellerProduct(storeId, sellerId, productId); }
+  /** The lesson (404 when it is not in the course). */
+  lessonOf(productId: string, lessonId: string) { return this.findLesson(productId, lessonId); }
+  /** Distinct buyers who hold a paid / claimed seat in this course. */
+  async learnerIds(productId: string): Promise<string[]> {
+    return (await this.r.orderModel.distinct('userId', paidSeatFilter(productId))).map(String);
+  }
+
   /** "Ask the teacher" inside the player: questions about one lesson (the learner's own + answered ones). */
   async lessonQuestions(userId: string, idOrSlug: string, lessonId: string) {
     const product = await this.findLearnerProduct(idOrSlug);

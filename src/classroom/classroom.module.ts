@@ -9,6 +9,8 @@ import { ProductQuestionsService } from './product-questions.service';
 import { BundlesService } from './bundles.service';
 import { CuratedCollectionsService } from './curated-collections.service';
 import { CoursesService } from './courses.service';
+import { CourseEngageService } from './course-engage.service';
+import { CourseAnnouncement, CourseAnnouncementSchema, CourseNote, CourseNoteSchema } from './schemas/course-engage.schema';
 import { CourseProgress, CourseProgressSchema } from './schemas/course.schema';
 import { UploadModule } from '../upload/upload.module';
 import { CuratedCollection, CuratedCollectionSchema } from './schemas/curated-collection.schema';
@@ -36,9 +38,11 @@ import { AdminCuratedCollectionsController, BundlesController, CoursesController
       { name: CourseProgress.name, schema: CourseProgressSchema },
       { name: LearningPath.name, schema: LearningPathSchema },
       { name: PracticeAttempt.name, schema: PracticeAttemptSchema },
+      { name: CourseAnnouncement.name, schema: CourseAnnouncementSchema },
+      { name: CourseNote.name, schema: CourseNoteSchema },
     ]),
   ],
   controllers: [PracticeController, ProductQuestionsController, BundlesController, CuratedCollectionsController, AdminCuratedCollectionsController, CoursesController, LearningPathsController, AdminLearningPathsController],
-  providers: [PracticeService, ProductQuestionsService, BundlesService, CuratedCollectionsService, CoursesService, LearningPathsService],
+  providers: [PracticeService, ProductQuestionsService, BundlesService, CuratedCollectionsService, CoursesService, CourseEngageService, LearningPathsService],
 })
 export class ClassroomModule {}
