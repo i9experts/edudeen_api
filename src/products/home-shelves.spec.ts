@@ -23,7 +23,7 @@ function make(rows: { sold?: any[]; free?: any[]; sample?: any[]; variants?: any
   return { svc, productModel, store };
 }
 
-describe('home shelves: bestsellers + free resources', () => {
+describe('home shelves: bestsellers', () => {
   it('bestsellers query only active, non-test products that were actually bought, and keeps the order', async () => {
     const { svc, productModel } = make({ sold: [{ _id: A }, { _id: B }] });
     const res = await svc.getBestsellers(10, null);
@@ -35,14 +35,12 @@ describe('home shelves: bestsellers + free resources', () => {
     expect(res.data.products.map((p: any) => p._id)).toEqual([A, B]);
   });
 
-  it('a needs_review listing is kept out of Bestsellers, Free resources and Premium deals queries; shaped items flagged needsReview are dropped too', async () => {
+  it('a needs_review listing is kept out of Bestsellers and Premium deals queries; shaped items flagged needsReview are dropped too', async () => {
     const { svc, productModel } = make({ sold: [{ _id: A }, { _id: B }], free: [{ _id: A }] });
     svc.getShapedProductsByIds = jest.fn(async (ids: string[]) => ids.map((id) => ({ _id: id, needsReview: id === A ? true : undefined, variants: [{ isDefault: true, price: 10 }] })));
     const res = await svc.getBestsellers(10, null);
     expect(productModel.find.mock.calls[0][0].flags).toEqual({ $ne: 'needs_review' });
     expect(res.data.products.map((p: any) => p._id)).toEqual([B]);
-    await svc.getFreeResources(10, null);
-    for (const call of productModel.find.mock.calls.slice(1)) expect(call[0].flags).toEqual({ $ne: 'needs_review' });
   });
 
   it('bestsellers drop an item priced Rs 0 with a strike price (-100%)', async () => {
@@ -68,25 +66,6 @@ describe('home shelves: bestsellers + free resources', () => {
     expect(res.data.products).toHaveLength(1);
   });
 
-  it('free resources: price-0 digital first, then sample-offering products, never test products, no duplicates', async () => {
-    const { svc, productModel } = make({
-      variants: [{ productId: A }, { productId: A }],
-      free: [{ _id: A }],
-      sample: [{ _id: A }, { _id: C }],
-    });
-    const res = await svc.getFreeResources(10, null);
-    for (const call of productModel.find.mock.calls) {
-      expect(call[0].isTest).toEqual({ $ne: true });
-      expect(call[0].productType).toEqual('digital');
-    }
-    expect(res.data.products.map((p: any) => [p._id, p.freeKind])).toEqual([[A, 'free'], [C, 'sample']]);
-  });
-
-  it('free resources: nothing free and no samples gives an empty list', async () => {
-    const { svc } = make();
-    const res = await svc.getFreeResources(10, null);
-    expect(res.data.products).toEqual([]);
-  });
 });
 
 describe('BundlesService.listPublic', () => {

@@ -49,7 +49,7 @@ AlertProductEventSchema.index({ status: 1, createdAt: 1 });
 // silently: a mail that cannot be sent today stays `pending`; it only becomes `expired` (visible in the admin queue
 // counts) when it is too old to be useful, or `failed` after repeated provider errors. ───────────────────────────────
 
-export const OUTBOX_KINDS = ['search_alert', 'subscriber_digest', 'buyer_digest', 'seller_digest'] as const;
+export const OUTBOX_KINDS = ['search_alert', 'course_announcement', 'subscriber_digest', 'buyer_digest', 'seller_digest'] as const;
 export type OutboxKind = (typeof OUTBOX_KINDS)[number];
 export const OUTBOX_STATUSES = ['pending', 'sending', 'sent', 'failed', 'expired'] as const;
 export type OutboxStatus = (typeof OUTBOX_STATUSES)[number];

@@ -29,8 +29,6 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
-import { ProductImportService } from './product-import.service';
-import { IMPORT_MAX_BYTES, isImportType } from './product-import.util';
 import { ProductSheetService } from './product-sheet.service';
 import { SHEET_MAX_BYTES, isSheetType } from './product-sheet.util';
 
@@ -60,7 +58,6 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     private readonly productOffersService: ProductOffersService,
     private readonly lifecycle: ProductLifecycleService,
     private readonly bulk: ProductBulkService,
-    private readonly importer: ProductImportService,
     private readonly sheets: ProductSheetService,
     private readonly redis: RedisService,
     @Optional() private readonly realtime?: RealtimeService,
@@ -120,6 +117,7 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     @Query('fileType') fileTypeQuery?: string,
     @Query('language') languageQuery?: string,
     @Query('unit') unitQuery?: string,
+    @Query('practice') practiceQuery?: string,
   ) {
     // Express/qs hands back arrays and objects for ?x[]=1 / ?x[$ne]=1 even though these are typed as strings.
     id = queryString(id);
@@ -200,13 +198,14 @@ export class productController implements OnModuleInit, OnModuleDestroy {
         fileTypes: parseFileTypes(queryString(fileTypeQuery)),
         languages: parseLanguages(queryString(languageQuery)),
         unit: parseUnitFilter(queryString(unitQuery)),
+        hasPractice: ['1', 'true'].includes(String(queryString(practiceQuery) ?? '')),
       },
     );
     // Typo tolerance only for real keyword searches (?exact=1 = "search instead for what I typed").
     const userId = req.user?.userId ?? null;
     return this.cachedBrowse(
       !userId && !searchQuery,
-      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery, resourceTypeQuery: queryString(resourceTypeQuery), fileTypeQuery: queryString(fileTypeQuery), languageQuery: queryString(languageQuery), unitQuery: queryString(unitQuery) },
+      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery, resourceTypeQuery: queryString(resourceTypeQuery), fileTypeQuery: queryString(fileTypeQuery), languageQuery: queryString(languageQuery), unitQuery: queryString(unitQuery), practiceQuery: queryString(practiceQuery) },
       () => this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run),
     );
   }
@@ -280,13 +279,6 @@ export class productController implements OnModuleInit, OnModuleDestroy {
       classHint: typeof body?.class === 'string' ? body.class : null,
       limit: clampInt(limit, 12, 1, 24),
     });
-  }
-
-  /** Public home shelf: free downloads and free samples. */
-  @UseGuards(OptionalJwtAuthGuard)
-  @Get('free-resources')
-  async freeResources(@Req() req: any, @Query('limit') limit?: string) {
-    return this.ProductsService.getFreeResources(clampInt(limit, 10, 1, 24), req.user?.userId ?? null);
   }
 
   @UseGuards(OptionalJwtAuthGuard)
@@ -521,39 +513,6 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     return this.bulk.bulkSetStatus(req.user.userId, body);
   }
 
-  // ── CSV import (drafts only): template -> preview (writes nothing) -> commit ──────────────────────────────────
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
-  @Get('import/template')
-  importTemplate(@Query('type') type: string, @Res() res: Response) {
-    if (!isImportType(type)) throw new BadRequestException('type must be physical or digital');
-    res.header('Content-Type', 'text/csv; charset=utf-8');
-    res.header('Content-Disposition', `attachment; filename="products-${type}-template.csv"`);
-    res.header('Cache-Control', 'no-store');
-    res.send(this.importer.template(type));
-  }
-
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
-  @Throttle({ default: { limit: 30, ttl: 3_600_000 } })
-  @Post('import/preview')
-  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: IMPORT_MAX_BYTES, files: 1 } }))
-  importPreview(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
-    if (!file?.buffer) throw new BadRequestException('Choose a CSV file to upload');
-    if (!isImportType(body?.type)) throw new BadRequestException('type must be physical or digital');
-    return this.importer.preview(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
-  }
-
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller')
-  @Throttle({ default: { limit: 10, ttl: 3_600_000 } })
-  @Post('import/commit')
-  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage(), limits: { fileSize: IMPORT_MAX_BYTES, files: 1 } }))
-  importCommit(@Req() req: any, @Body() body: any, @UploadedFile() file?: { buffer: Buffer }) {
-    if (!file?.buffer) throw new BadRequestException('Choose a CSV file to upload');
-    if (!isImportType(body?.type)) throw new BadRequestException('type must be physical or digital');
-    return this.importer.commit(req.user.userId, String(body?.storeId ?? ''), body.type, file.buffer);
-  }
   // ── Excel / CSV: create-many template + parse, and the "edit my products" file (export -> preview -> apply) ──────
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

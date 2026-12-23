@@ -196,14 +196,6 @@ export class OrdersController {
     return this.ordersService.cancelOrder(userId, orderId, body, { role: role === 'admin' ? 'admin' : 'seller' });
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('seller', 'admin')
-  @Get('returns')
-  async getSellerReturns(@Req() req: any, @Query() query: any) {
-    const { userId: sellerId } = req.user;
-    return this.ordersService.getSellerReturns(sellerId, query);
-  }
-
   /** One merged list of item returns + item refund requests, open first by respond-by (read-only). */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('seller')

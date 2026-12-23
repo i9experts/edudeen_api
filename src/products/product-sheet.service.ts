@@ -28,7 +28,7 @@ const EDIT_LABELS: Record<string, string> = {
   title: 'Title', description: 'Description', price: 'Price', compare: 'Compare-at price', premium: 'Premium discount %', stock: 'Stock', classFrom: 'Class from', classTo: 'Class to',
   ageMin: 'Age from', ageMax: 'Age to', language: 'Language', tags: 'Tags', series: 'Series', seriesOrder: 'Position in series', author: 'Author', publisher: 'Publisher', status: 'Status',
   category: 'Category', board: 'Exam board', photos: 'Photos', descPictures: 'Description pictures', samplePages: 'Look-inside pages', cardStyle: 'Card style',
-  edition: 'Edition', pages: 'Pages', binding: 'Binding', bookType: 'Book type', originalTitle: 'Original book title', originalAuthor: 'Original author', translator: 'Translator', commentator: 'Commentator (Sharh by)', parcelType: 'Parcel type', dispatchDays: 'Dispatch days', weight: 'Weight',
+  edition: 'Edition', pages: 'Pages', binding: 'Binding', bookType: 'Book type', originalTitle: 'Original book title', originalAuthor: 'Original author', translator: 'Translator', commentator: 'Commentator (Sharh by)', resourceType: 'Resource type', unit: 'Chapter / unit', parcelType: 'Parcel type', dispatchDays: 'Dispatch days', weight: 'Weight',
   downloadLimit: 'Download limit', linkExpiry: 'Link expiry (days)', thanks: 'Thank-you message', stamping: 'Stamp buyer name on PDF', preview: 'Buyer preview', license: 'Licence',
 };
 const PHOTO_KEYS = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5', 'photo6'];
@@ -147,6 +147,7 @@ export class ProductSheetService {
         categoryPath: pathOf(d), curricula: d.curricula ?? [], images: d.images ?? [], descriptionImages: d.descriptionImages ?? [], samplePages: d.samplePages ?? [],
         coverStyle: d.coverStyle ?? null, edition: d.edition ?? null, pages: d.pages ?? null, binding: d.binding ?? null,
         bookType: d.bookType ?? null, originalTitle: d.originalTitle ?? null, originalAuthor: d.originalAuthor ?? null, translator: d.translator ?? null, commentator: d.commentator ?? null,
+        resourceType: d.resourceType ?? null, unit: d.unit ?? null,
         parcelType: d.parcelType ?? null, dispatchDays: d.dispatchDaysOverride ?? null,
         weight: phys ? (first?.weight ?? null) : null, weightEditable: phys && !!first,
       };
@@ -258,6 +259,13 @@ export class ProductSheetService {
         note('cardStyle');
       });
       if ('edition' in sub) { p.edit.edition = sub.edition; note('edition'); }
+      if ('unit' in sub) guard(() => { if (sub.unit.length > 80) throw new BadRequestException('Chapter / unit can be at most 80 characters'); p.edit.unit = sub.unit; note('unit'); });
+      if ('resourceType' in sub) guard(() => {
+        if (info.type !== 'digital') throw new BadRequestException('Resource type only applies to digital products.');
+        if (!sub.resourceType) p.edit.resourceType = null;
+        else { const v = EDIT_ENUM_VALUE('resourceType', sub.resourceType); if (!v) throw new BadRequestException('Resource type is not in the list. Pick it from the drop-down.'); p.edit.resourceType = v; }
+        note('resourceType');
+      });
       for (const k of ['originalTitle', 'originalAuthor', 'translator', 'commentator'] as const) if (k in sub) { p.edit[k] = sub[k]; note(k); }
       if ('bookType' in sub) guard(() => {
         if (!sub.bookType) p.edit.bookType = null;

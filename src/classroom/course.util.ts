@@ -174,6 +174,20 @@ export function courseTotals(sections: { lessons: { durationMinutes?: number | n
   };
 }
 
+export const COURSE_MIN_LESSONS = 5;
+const COURSE_LIVE_STATUSES = ['active', 'scheduled', 'pending_review'];
+
+/**
+ * Error text when a course would go live (draft/rejected/archived/inactive -> active/scheduled/pending_review) with fewer
+ * than COURSE_MIN_LESSONS lessons; null otherwise. A course that is already live or in review is never blocked (re-saves).
+ */
+export function courseMinLessonsError(lessons: number, nextStatus: string | null | undefined, currentStatus?: string | null): string | null {
+  if (!nextStatus || !COURSE_LIVE_STATUSES.includes(nextStatus)) return null;
+  if (currentStatus && COURSE_LIVE_STATUSES.includes(currentStatus)) return null;
+  if (lessons >= COURSE_MIN_LESSONS) return null;
+  return `A course needs at least ${COURSE_MIN_LESSONS} lessons before it can be published. You have ${lessons}.`;
+}
+
 export type AccessDaysEntry = { from: Date | string; days: number | null };
 
 /**

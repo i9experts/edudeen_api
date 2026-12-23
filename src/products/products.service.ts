@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 import { checkVerifiedPurchase } from 'src/rating/verified-purchase.util';
 import { isValidObjectId } from 'mongoose';
-import { courseTotals } from '../classroom/course.util';
+import { courseTotals, courseMinLessonsError } from '../classroom/course.util';
 
 import { DatabaseService } from 'src/database/databaseservice';
 import { ProductType as StoreProductType } from 'src/store/schemas/store.schema';
@@ -499,11 +499,14 @@ export class ProductsService {
   }
 
   /** A course listing can't go live (or to review) until the course builder has at least one lesson. */
-  private async assertCourseReady(productId: string | null, format: string | null | undefined, nextStatus: string | null | undefined) {
+  private async assertCourseReady(productId: string | null, format: string | null | undefined, nextStatus: string | null | undefined, currentStatus?: string | null) {
     if (format !== 'course' || !nextStatus || nextStatus === 'draft' || nextStatus === 'archived') return;
+    // Already live / in review: a re-save is never blocked, so older courses with fewer lessons stay editable.
+    if (currentStatus && ['active', 'scheduled', 'pending_review'].includes(currentStatus)) return;
     const course: any = productId ? await this.databaseService.repositories.courseModel.findOne({ productId }).select('sections').lean() : null;
     const lessons = (course?.sections ?? []).reduce((n: number, s: any) => n + (s.lessons?.length ?? 0), 0);
-    if (!lessons) throw new BadRequestException('Add at least one lesson in the course builder before publishing — save this course as a draft first');
+    const tooFew = courseMinLessonsError(lessons, nextStatus, currentStatus);
+    if (tooFew) throw new BadRequestException(tooFew);
   }
 
   /** The seller's free sample (a separate file from what buyers get), as a   *  short-lived link. Rate-limited the same way as previews. */
@@ -706,7 +709,7 @@ export class ProductsService {
     sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'popularity',
     attributesFilter?: Record<string, string[]>,
     search?: string,
-    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string; resourceTypes?: string[]; fileTypes?: FileTypeGroup[]; languages?: string[]; unit?: string },
+    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string; resourceTypes?: string[]; fileTypes?: FileTypeGroup[]; languages?: string[]; unit?: string; hasPractice?: boolean },
   ): Promise<any> {
     const productModel = this.databaseService.repositories.productModel;
     const productVariantModel =
@@ -726,6 +729,8 @@ export class ProductsService {
     if (learning?.languages?.length) query.language = { $in: learning.languages };
     const uClause = unitClause(learning?.unit);
     if (uClause) query.$and = [...(query.$and ?? []), uClause];
+    // Only products that carry online practice questions (a non-empty list).
+    if (learning?.hasPractice) query['practice.questions.0'] = { $exists: true };
 
     // Keyword search together with every filter below, so a search results
     // page can page and filter on the server (the plain search endpoint can't).
@@ -1414,25 +1419,6 @@ export class ProductsService {
     } catch {
       return empty;
     }
-  }
-
-  /** Free downloads: digital products with a 0 price, then paid ones that offer a free sample file (flagged `freeKind`). */
-  async getFreeResources(limit = 10, customerId?: string | null) {
-    const lim = Math.min(24, Math.max(1, Math.floor(limit) || 10));
-    const { productModel, productVariantModel } = this.databaseService.repositories as any;
-    const loaded = await this.cachedShelfIds('home:free-resources:v1', async () => {
-      const base = { status: 'active', isDelete: false, isTest: { $ne: true }, productType: 'digital', ...RAIL_QUERY_EXCLUDE };
-      const zero: any[] = await productVariantModel.find({ isDelete: false, price: 0 }).select('productId').limit(400).lean();
-      const freeIds = [...new Set(zero.map((v) => String(v.productId)))].filter((id) => isValidObjectId(id));
-      const free: any[] = freeIds.length ? await productModel.find({ ...base, _id: { $in: freeIds } }).sort({ purchaseCount: -1, _id: -1 }).limit(60).select('_id').lean() : [];
-      const samples: any[] = await productModel.find({ ...base, 'digital.sampleFile.url': { $type: 'string' } }).sort({ purchaseCount: -1, _id: -1 }).limit(60).select('_id').lean();
-      const freeSet = new Set(free.map((r) => String(r._id)));
-      return [...free.map((r) => `f:${r._id}`), ...samples.filter((r) => !freeSet.has(String(r._id))).map((r) => `s:${r._id}`)];
-    });
-    const kindOf = new Map(loaded.map((k) => [k.slice(2), k[0] === 'f' ? 'free' : 'sample']));
-    const shaped: any[] = await this.getShapedProductsByIds(loaded.slice(0, lim * 3).map((k) => k.slice(2)), customerId ?? null);
-    const products = shaped.slice(0, lim).map((p) => ({ ...p, freeKind: kindOf.get(String(p._id)) ?? 'free' }));
-    return { success: true, data: { products } };
   }
 
   async getShapedProductsByIds(
@@ -2454,7 +2440,7 @@ export class ProductsService {
       const effFormat = productUpdate.deliveryFormat ?? (product as any).deliveryFormat;
       const effPractice = meta.practice !== undefined ? meta.practice : (product as any).practice;
       if (effFormat === 'course' && effPractice) throw new BadRequestException('Online practice is not available for courses. Remove the practice questions first.');
-      await this.assertCourseReady(productId, productUpdate.deliveryFormat ?? (product as any).deliveryFormat, productUpdate.status ?? (productUpdate.deliveryFormat ? product.status : null));
+      await this.assertCourseReady(productId, productUpdate.deliveryFormat ?? (product as any).deliveryFormat, productUpdate.status ?? (productUpdate.deliveryFormat ? product.status : null), product.status);
     }
     // Admin category settings: what the category accepts, and whether a first publish there always needs review.
     {

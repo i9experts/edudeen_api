@@ -5,6 +5,11 @@ import { isValidObjectId, Model } from 'mongoose';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
 import { CoursesService } from './courses.service';
+import { AlertOutboxService } from '../email-alerts/alert-outbox.service';
+import { AlertSettingsService } from '../email-alerts/alert-settings.service';
+import { alertEmailHtml } from '../email-alerts/alert-email.template';
+import { listUnsubscribeHeaders, unsubscribeUrl } from '../email-alerts/unsubscribe-token.util';
+import { DatabaseService } from '../database/databaseservice';
 import { CourseAnnouncement, CourseAnnouncementDocument, CourseNote, CourseNoteDocument } from './schemas/course-engage.schema';
 
 export const ANNOUNCEMENTS_PER_DAY = 3;
@@ -28,6 +33,9 @@ export class CourseEngageService {
     @InjectModel(CourseNote.name) private readonly noteModel: Model<CourseNoteDocument>,
     private readonly courses: CoursesService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly outbox?: AlertOutboxService,
+    @Optional() private readonly alertSettings?: AlertSettingsService,
+    @Optional() private readonly db?: DatabaseService,
   ) {}
 
   // ── Announcements ──────────────────────────────────────────────────────────
@@ -55,7 +63,9 @@ export class CourseEngageService {
     const learners = (await this.courses.learnerIds(productId)).filter(id => id !== sellerId);
     const doc = await this.announcementModel.create({ productId, storeId, sellerId, message, notified: Math.min(learners.length, ANNOUNCEMENT_NOTIFY_CAP) });
     // Fire-and-forget in small batches: posting must not wait for hundreds of notifications.
-    void this.notifyLearners(learners.slice(0, ANNOUNCEMENT_NOTIFY_CAP), product, message);
+    const targets = learners.slice(0, ANNOUNCEMENT_NOTIFY_CAP);
+    void this.notifyLearners(targets, product, message);
+    void this.emailLearners(targets, product, message, String(doc._id)).catch(() => undefined);
     return { success: true, message: learners.length ? `Announcement posted - ${Math.min(learners.length, ANNOUNCEMENT_NOTIFY_CAP)} learners notified` : 'Announcement posted', data: { _id: doc._id } };
   }
 
@@ -68,6 +78,57 @@ export class CourseEngageService {
         data: { productId: String(product._id), link: `/course/${product.slug}` },
       }).catch(() => undefined)));
     }
+  }
+
+  /**
+   * One e-mail per learner through the alert outbox (daily budget, retries, opt-out re-check, unsubscribe header).
+   * Paused with the admin "buyer alerts" switch. Best effort: never throws into posting.
+   */
+  private async emailLearners(ids: string[], product: any, message: string, announcementId: string) {
+    if (!this.outbox || !this.db || !ids.length) return;
+    try {
+      if (this.alertSettings && !(await this.alertSettings.get(true)).buyerSearchAlerts) return;
+      const r = this.db.repositories;
+      const subject = `New announcement in "${product.name}"`;
+      for (let i = 0; i < ids.length; i += 500) {
+        const part = ids.slice(i, i + 500).filter(isValidObjectId);
+        if (!part.length) continue;
+        const users: any[] = await r.userModel.find({ _id: { $in: part }, isVerified: true, isDelete: { $ne: true }, status: { $nin: ['deleted', 'suspended'] }, email: { $exists: true, $ne: '' } }).select('email').lean();
+        const prefs: any[] = await r.notificationPreferenceModel.find({ userId: { $in: part } }).select('userId prefs.emailAlerts emailEnabled').lean();
+        const off = new Set(prefs.filter(p => p.prefs?.emailAlerts === false || p.emailEnabled === false).map(p => String(p.userId)));
+        for (const u of users) {
+          const userId = String(u._id);
+          if (off.has(userId)) continue;
+          const url = unsubscribeUrl(userId, 'user');
+          const html = alertEmailHtml({
+            preheader: message.slice(0, 90),
+            title: subject,
+            intro: message,
+            cta: { label: 'Open the course', path: `/course/${encodeURIComponent(product.slug)}` },
+            campaign: 'course_announcement',
+            unsubscribeUrl: url,
+            reason: 'You are getting this e-mail because you are enrolled in this course on Edudeen and the teacher posted an announcement.',
+          });
+          await this.outbox.enqueue({ kind: 'course_announcement', to: String(u.email), userId, role: 'user', subject, html, headers: listUnsubscribeHeaders(url), dedupeKey: `ca:${announcementId}:${userId}` });
+        }
+      }
+    } catch { /* e-mail is optional; the in-app notice is the guaranteed channel */ }
+  }
+
+  /** All of the learner's notes in this course, in lesson order (for the "download my notes" file). */
+  async listAllNotes(userId: string, idOrSlug: string) {
+    const product = await this.courses.openLearnerCourse(userId, idOrSlug);
+    const productId = String(product._id);
+    const [rows, outline] = await Promise.all([
+      this.noteModel.find({ userId, productId }).sort({ createdAt: 1 }).limit(NOTES_PER_COURSE).lean(),
+      this.courses.lessonOutline(productId),
+    ]);
+    const pos = new Map(outline.map(l => [l.lessonId, l]));
+    const data = rows.map(n => {
+      const l = pos.get(String(n.lessonId));
+      return { _id: n._id, lessonId: n.lessonId, lessonTitle: l?.title ?? 'Lesson', sectionOrder: l?.sectionOrder ?? 9999, lessonOrder: l?.lessonOrder ?? 9999, text: n.text, atSeconds: n.atSeconds, createdAt: (n as any).createdAt };
+    }).sort((a, b) => a.sectionOrder - b.sectionOrder || a.lessonOrder - b.lessonOrder || (a.atSeconds ?? 0) - (b.atSeconds ?? 0) || +new Date(a.createdAt) - +new Date(b.createdAt));
+    return { success: true, data: { courseName: product.name, courseSlug: product.slug, notes: data } };
   }
 
   async remove(storeId: string, sellerId: string, productId: string, id: string) {

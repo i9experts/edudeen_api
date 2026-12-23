@@ -13,6 +13,7 @@ import { CourseEngageService } from './course-engage.service';
 import { CourseAnnouncement, CourseAnnouncementSchema, CourseNote, CourseNoteSchema } from './schemas/course-engage.schema';
 import { CourseProgress, CourseProgressSchema } from './schemas/course.schema';
 import { UploadModule } from '../upload/upload.module';
+import { EmailAlertsModule } from '../email-alerts/email-alerts.module';
 import { CuratedCollection, CuratedCollectionSchema } from './schemas/curated-collection.schema';
 import { LearningPath, LearningPathSchema } from './schemas/learning-path.schema';
 import { LearningPathsService } from './learning-paths.service';
@@ -32,6 +33,7 @@ import { AdminCuratedCollectionsController, BundlesController, CoursesController
     RedisModule,
     ProductsModule,
     UploadModule,
+    EmailAlertsModule,
     MongooseModule.forFeature([
       { name: ProductQuestion.name, schema: ProductQuestionSchema },
       { name: CuratedCollection.name, schema: CuratedCollectionSchema },

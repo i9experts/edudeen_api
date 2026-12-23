@@ -83,11 +83,15 @@ export class PracticeService {
     const { access, isSeller } = await this.accessFor(product, userId);
     const questions = access === 'none' ? [] : accessibleQuestions(product.practice as PracticeConfig, access === 'full');
     // Only plain id -> number|string pairs; long text is cut (a short answer is at most 100 characters anyway).
-    const answers: Record<string, number | string> = {};
+    const answers: Record<string, number | string | string[]> = {};
     if (rawAnswers && typeof rawAnswers === 'object' && !Array.isArray(rawAnswers)) {
       for (const [k, v] of Object.entries(rawAnswers as Record<string, unknown>)) {
         if (typeof v === 'number' && Number.isFinite(v)) answers[k] = v;
         else if (typeof v === 'string') answers[k] = v.slice(0, PRACTICE_LIMITS.answerInput);
+        // Matching / ordering answers: a short list of texts (one per row, in the learner's order).
+        else if (Array.isArray(v) && v.length <= PRACTICE_LIMITS.maxPairs && v.every((x) => typeof x === 'string')) {
+          answers[k] = (v as string[]).map((x) => x.slice(0, PRACTICE_LIMITS.answerInput));
+        }
       }
     }
     const scored = scorePractice(questions, answers);

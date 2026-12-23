@@ -1,6 +1,5 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
-import { ProductImportService } from './product-import.service';
 import { IMPORT_MAX_ROWS, defuseCell, importErrorsCsv, importTemplateCsv, parseCsv, parseImportFile, validateImportRow } from './product-import.util';
 
 const HEAD = 'title,description,price,compare_at_price,stock,unlimited_stock,shipping_weight,class_from,class_to,tags,sku';
@@ -98,47 +97,5 @@ describe('parseImportFile', () => {
       expect(p.rows).toHaveLength(1);
       expect(p.rows[0].errors).toEqual([]);
     }
-  });
-});
-
-describe('ProductImportService', () => {
-  const make = (storeOk = true) => {
-    const products: any = {
-      addPhysicalProduct: jest.fn(async (_s: string, b: any) => {
-        if (String(b.name).includes('Boom')) throw new BadRequestException('Your plan allows no more products');
-        return { data: { product: { _id: 'p-' + b.name.length }, warnings: ['Only 1 image'] } };
-      }),
-      addDigitalProduct: jest.fn(),
-    };
-    const log = { log: jest.fn() };
-    const db: any = { repositories: { storeModel: { findOne: () => ({ select: () => ({ lean: async () => (storeOk ? { baseCurrency: 'PKR', productTypes: ['physical_products'], status: 'active' } : null) }) }) } } };
-    return { svc: new ProductImportService(db, products, log as any), products, log };
-  };
-
-  it('preview validates and writes nothing', async () => {
-    const { svc, products } = make();
-    const r: any = await svc.preview('s1', 'st1', 'physical', buf(HEAD, GOOD, 'Abacus,,,,,,,,,,'));
-    expect(r.data).toMatchObject({ total: 2, valid: 1, invalid: 1 });
-    expect(products.addPhysicalProduct).not.toHaveBeenCalled();
-  });
-
-  it('commit creates drafts, keeps going after a failure, and returns errors.csv for the failed rows only', async () => {
-    const { svc, products, log } = make();
-    const r: any = await svc.commit('s1', 'st1', 'physical', buf(HEAD, GOOD, GOOD.replace('Wooden', 'Boom'), 'Abacus,,,,,,,,,,'));
-    expect(products.addPhysicalProduct).toHaveBeenCalledTimes(2);
-    expect(products.addPhysicalProduct.mock.calls[0][1]).toMatchObject({ storeId: 'st1', status: 'draft' });
-    expect(r.data.created).toHaveLength(1);
-    expect(r.data.failed.map((f: any) => f.row)).toEqual([3, 4]);
-    expect(r.data.failed[0].message).toMatch(/plan allows no more/);
-    const lines = r.data.errorsCsv.trim().split('\n');
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toContain('error');
-    expect(log.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'products_imported', storeId: 'st1' }));
-  });
-
-  it("another seller's store (or a missing one) is refused before anything is read", async () => {
-    const { svc, products } = make(false);
-    await expect(svc.commit('s1', 'st1', 'physical', buf(HEAD, GOOD))).rejects.toThrow(/Store not found/);
-    expect(products.addPhysicalProduct).not.toHaveBeenCalled();
   });
 });

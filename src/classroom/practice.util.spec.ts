@@ -134,3 +134,55 @@ describe('quizToPractice', () => {
     expect(quizToPractice(null)).toEqual([]);
   });
 });
+
+describe('match and order questions', () => {
+  const match = (over: any = {}) => ({ type: 'match', prompt: 'Match country to capital', pairs: [{ left: 'Pakistan', right: 'Islamabad' }, { left: 'India', right: 'Delhi' }, { left: 'Iran', right: 'Tehran' }], explanation: 'Geography.', ...over });
+  const order = (over: any = {}) => ({ type: 'order', prompt: 'Order the steps', items: ['First', 'Second', 'Third', 'Fourth'], ...over });
+
+  it('cleans and strips tags', () => {
+    const out = cleanPractice({ questions: [match({ pairs: [{ left: '<b>A</b>', right: 'x' }, { left: 'B', right: 'y' }] }), order()] })!;
+    expect(out.questions[0].pairs![0].left).toBe('A');
+    expect(out.questions[1].items).toEqual(['First', 'Second', 'Third', 'Fourth']);
+  });
+
+  it.each([
+    ['one pair', { questions: [match({ pairs: [{ left: 'A', right: 'B' }] })] }],
+    ['seven pairs', { questions: [match({ pairs: Array.from({ length: 7 }, (_, i) => ({ left: `l${i}`, right: `r${i}` })) })] }],
+    ['empty side', { questions: [match({ pairs: [{ left: 'A', right: ' ' }, { left: 'B', right: 'y' }] })] }],
+    ['duplicate lefts', { questions: [match({ pairs: [{ left: 'A', right: 'x' }, { left: 'a', right: 'y' }] })] }],
+    ['duplicate rights', { questions: [match({ pairs: [{ left: 'A', right: 'x' }, { left: 'B', right: 'X' }] })] }],
+    ['one item', { questions: [order({ items: ['A'] })] }],
+    ['seven items', { questions: [order({ items: ['1', '2', '3', '4', '5', '6', '7'] })] }],
+    ['duplicate items', { questions: [order({ items: ['A', 'a'] })] }],
+  ])('rejects %s', (_n, input) => {
+    expect(() => cleanPractice(input)).toThrow(BadRequestException);
+  });
+
+  it('public view contains no answer: rights/items are shuffled, no pairs, no explanation', () => {
+    const cfg = cleanPractice({ questions: [match(), order()] })!;
+    const pub = publicPractice(cfg, { full: true });
+    const json = JSON.stringify(pub);
+    expect(json).not.toContain('pairs');
+    expect(json).not.toContain('Geography.');
+    expect(pub[0].lefts).toEqual(['Pakistan', 'India', 'Iran']);
+    expect([...pub[0].rights!].sort()).toEqual(['Delhi', 'Islamabad', 'Tehran']);
+    expect(pub[0].rights).not.toEqual(['Islamabad', 'Delhi', 'Tehran']);
+    expect([...pub[1].items!].sort()).toEqual(['First', 'Fourth', 'Second', 'Third']);
+    expect(pub[1].items).not.toEqual(['First', 'Second', 'Third', 'Fourth']);
+    // stable across calls
+    expect(publicPractice(cfg, { full: true })).toEqual(pub);
+  });
+
+  it('scores all-or-nothing', () => {
+    const cfg = cleanPractice({ questions: [match(), order()] })!;
+    const [m, o] = cfg.questions;
+    const good = scorePractice(cfg.questions, { [m._id]: ['Islamabad', 'Delhi', 'Tehran'], [o._id]: ['First', 'Second', 'Third', 'Fourth'] });
+    expect(good.correct).toBe(2);
+    const bad = scorePractice(cfg.questions, { [m._id]: ['Delhi', 'Islamabad', 'Tehran'], [o._id]: ['Second', 'First', 'Third', 'Fourth'] });
+    expect(bad.correct).toBe(0);
+    expect(bad.results[0].correctPairs).toEqual([{ left: 'Pakistan', right: 'Islamabad' }, { left: 'India', right: 'Delhi' }, { left: 'Iran', right: 'Tehran' }]);
+    expect(bad.results[1].correctOrder).toEqual(['First', 'Second', 'Third', 'Fourth']);
+    expect(scorePractice(cfg.questions, { [m._id]: ['Islamabad'], [o._id]: 'First' }).correct).toBe(0);
+    expect(scorePractice(cfg.questions, {}).correct).toBe(0);
+  });
+});

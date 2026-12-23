@@ -252,6 +252,12 @@ export class CoursesController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('learn/:idOrSlug/notes')
+  allNotes(@Req() req: any, @Param('idOrSlug') idOrSlug: string) {
+    return this.engage.listAllNotes(req.user.userId, idOrSlug);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('learn/:idOrSlug/lessons/:lessonId/notes')
   lessonNotes(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string) {
     return this.engage.listNotes(req.user.userId, idOrSlug, lessonId);

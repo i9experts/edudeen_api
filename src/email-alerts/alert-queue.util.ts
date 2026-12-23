@@ -22,6 +22,7 @@ export const MAX_ATTEMPTS = 6;
 /** A pending mail older than this is too stale to be useful; it becomes `expired` (counted + visible in the admin queue). */
 export const EXPIRY_MS: Record<OutboxKind, number> = {
   search_alert: 3 * 24 * 3600_000,
+  course_announcement: 3 * 24 * 3600_000,
   // Weekly mail: still useful until the next one goes out.
   subscriber_digest: 6 * 24 * 3600_000,
   buyer_digest: 6 * 24 * 3600_000,
@@ -32,6 +33,7 @@ export type AlertSwitch = 'buyerSearchAlerts' | 'subscriberDigest' | 'sellerDige
 /** Which admin switch controls which kind of mail. */
 export const KIND_SWITCH: Record<OutboxKind, AlertSwitch> = {
   search_alert: 'buyerSearchAlerts',
+  course_announcement: 'buyerSearchAlerts', // same "buyer alerts" family switch
   subscriber_digest: 'subscriberDigest',
   buyer_digest: 'subscriberDigest',
   seller_digest: 'sellerDigest',
@@ -40,6 +42,7 @@ export const KIND_SWITCH: Record<OutboxKind, AlertSwitch> = {
 /** Lower number = sent first when the day's budget is tight. */
 export const KIND_PRIORITY: Record<OutboxKind, number> = {
   search_alert: 1,
+  course_announcement: 2,
   seller_digest: 3,
   subscriber_digest: 3, // people who explicitly subscribed come before anything default-on
   buyer_digest: 4,

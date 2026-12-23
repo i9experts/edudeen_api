@@ -252,4 +252,40 @@ describe('product sheet', () => {
     for (const k of DIGITAL_KEYS) expect(normEditCell(k, rows[2].cells[k] ?? '')).toBe(normEditCell(k, cur[k] ?? ''));
     expect(cur.license).toBe('Whole school'); expect(cur.stamping).toBe('Yes'); expect(cur.preview).toBe('No');
   });
+
+  it('resource type (digital only) and chapter / unit: create parse and edit round trip', async () => {
+    expect(createColumns('digital').map((c) => c.key)).toEqual(expect.arrayContaining(['resourceType', 'unit']));
+    expect(createColumns('physical').map((c) => c.key)).toContain('unit');
+    expect(createColumns('physical').map((c) => c.key)).not.toContain('resourceType');
+    const file = await filled('digital', (ws, col, r) => {
+      ws.getCell(r, col('title')).value = 'Class 5 Maths Worksheets Pack';
+      ws.getCell(r, col('description')).value = 'Twenty printable worksheets for class five maths.';
+      ws.getCell(r, col('price')).value = 500;
+      ws.getCell(r, col('category')).value = 'Mathematics > Algebra';
+      ws.getCell(r, col('fileName')).value = 'maths5.pdf';
+      ws.getCell(r, col('resourceType')).value = 'Worksheet';
+      ws.getCell(r, col('unit')).value = 'Unit 3: Fractions';
+      ws.getCell(r + 1, col('title')).value = 'Class 5 Maths Lessons Pack';
+      ws.getCell(r + 1, col('description')).value = 'Twenty printable lessons for class five maths.';
+      ws.getCell(r + 1, col('price')).value = 500;
+      ws.getCell(r + 1, col('category')).value = 'Mathematics > Algebra';
+      ws.getCell(r + 1, col('fileName')).value = 'maths5b.pdf';
+      ws.getCell(r + 1, col('resourceType')).value = 'Nonsense';
+      ws.getCell(r + 1, col('unit')).value = 'x'.repeat(81);
+    });
+    const { rows } = parseCreateRows(await readSheet(file, createColumns('digital')), 'digital', cats);
+    expect(rows[0].errors).toEqual([]);
+    expect(rows[0].row.resourceType).toBe('worksheet');
+    expect(rows[0].row.unit).toBe('Unit 3: Fractions');
+    expect(rows[1].errors.join(' ')).toContain('Resource type is not in the list');
+    expect(rows[1].errors.join(' ')).toContain('Chapter / unit can be at most 80');
+
+    const p: EditProductInfo = { id: '65f1f1f1f1f1f1f1f1f1f1f6', type: 'digital', name: 'Wooden abacus', description: 'A counting frame for kids.', status: 'active', price: 100, compareAt: null, stock: null, priceEditable: true, stockEditable: false, classFrom: null, classTo: null, ageMin: null, ageMax: null, language: null, tags: [], series: null, seriesOrder: null, author: null, publisher: null, resourceType: 'activity_game', unit: 'Unit 2' };
+    const cur = editCellValues(p);
+    expect(cur.resourceType).toBe('Activity, game or quiz');
+    expect(cur.unit).toBe('Unit 2');
+    const { rows: er } = await parseEditRows(await buildEditWorkbook([p], 'PKR'));
+    for (const k of ['resourceType', 'unit']) expect(normEditCell(k, er[0].cells[k] ?? '')).toBe(normEditCell(k, cur[k] ?? ''));
+    expect(normEditCell('resourceType', 'worksheet')).toBe('Worksheet');
+  });
 });

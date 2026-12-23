@@ -18,7 +18,7 @@ export type SheetType = 'physical' | 'digital';
 export const isSheetType = (v: unknown): v is SheetType => v === 'physical' || v === 'digital';
 
 type Kind = 'text' | 'long' | 'money' | 'int' | 'list' | 'yesno' | 'url' | 'urls' | 'date' | 'id' | 'info';
-type ListKey = 'board' | 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'bookType' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status';
+type ListKey = 'board' | 'category' | 'class' | 'language' | 'yesno' | 'binding' | 'bookType' | 'cardStyle' | 'parcel' | 'weightUnit' | 'license' | 'status' | 'resourceType';
 
 export interface SheetCol {
   key: string;
@@ -48,6 +48,11 @@ export const BOARDS: { value: string; label: string }[] = [
   { value: 'ib', label: 'IB' }, { value: 'aku_eb', label: 'Aga Khan Board (AKU-EB)' }, { value: 'madrasa', label: 'Madrasa / Wifaq' },
 ];
 const BOOK_TYPE_LIST = [{ value: 'original', label: 'Original' }, { value: 'translation', label: 'Translation' }, { value: 'commentary', label: 'Commentary (Sharh)' }, { value: 'summary', label: 'Summary' }];
+/** Same values and labels as the Add product form (web constants/resourceTypes.ts); digital only. */
+export const RESOURCE_TYPE_LIST = [
+  { value: 'worksheet', label: 'Worksheet' }, { value: 'lesson', label: 'Lesson' }, { value: 'assessment', label: 'Assessment and revision' }, { value: 'activity_game', label: 'Activity, game or quiz' },
+  { value: 'unit_plan', label: 'Unit of work' }, { value: 'presentation', label: 'Presentation' }, { value: 'book_ebook', label: 'Book or e-book' }, { value: 'other', label: 'Other' },
+];
 const BINDINGS = [{ value: 'paperback', label: 'Paperback' }, { value: 'hardcover', label: 'Hardcover' }, { value: 'spiral', label: 'Spiral' }];
 const CARD_STYLES = [{ value: 'book', label: 'Book cover' }, { value: 'flat', label: 'Plain photo' }];
 const PARCELS = [{ value: 'standard', label: 'Standard' }, { value: 'document', label: 'Document' }, { value: 'fragile', label: 'Fragile' }, { value: 'bulky', label: 'Bulky' }];
@@ -85,6 +90,8 @@ export const CREATE_COLS: SheetCol[] = [
   c('language', 'Language', 'both', 'list', 16, 'Optional. Language of the content.', ['', 'English'], { list: 'language' }),
   c('board', 'Exam board', 'both', 'list', 22, 'Optional. Pick a board from the drop-down (same list as the Add product form). For more than one board type them separated by | (example: Punjab Board | Sindh Board) and press Yes on the warning.', ['', ''], { list: 'board' }),
   c('tags', 'Tags', 'both', 'text', 24, 'Optional. Words buyers may search, separated by | (max 30).', ['maths|abacus', 'science|worksheets']),
+  c('resourceType', 'Resource type', 'digital', 'list', 22, 'Optional. What kind of resource it is. Pick from the drop-down (same list as the Add product form).', ['', ''], { list: 'resourceType' }),
+  c('unit', 'Chapter / unit', 'both', 'text', 22, 'Optional. The chapter or unit of the textbook it covers, up to 80 characters. Example: Unit 3: Fractions.', ['', '']),
   c('photo1', 'Photo 1 link', 'both', 'url', 18, 'Link (https://...) to the main photo. At least 1 photo is needed to publish. Upload photos first, then paste the links.', ['', '']),
   c('photo2', 'Photo 2 link', 'both', 'url', 18, 'Optional more photos (up to 6).', ['', '']),
   c('photo3', 'Photo 3 link', 'both', 'url', 18, 'Optional.', ['', '']),
@@ -149,6 +156,8 @@ export const EDIT_COLS: SheetCol[] = [
   c('language', 'Language', 'both', 'list', 16, '', ['', ''], { list: 'language' }),
   c('board', 'Exam board', 'both', 'list', 22, 'Pick a board from the drop-down. For more than one board separate them with | (example: Punjab Board | Sindh Board).', ['', ''], { list: 'board' }),
   c('tags', 'Tags', 'both', 'text', 24, 'Separate with | (max 30).', ['', '']),
+  c('resourceType', 'Resource type', 'digital', 'list', 22, 'Digital downloads: pick from the drop-down. Empty clears it.', ['', ''], { list: 'resourceType' }),
+  c('unit', 'Chapter / unit', 'both', 'text', 22, 'Chapter or unit the product covers, up to 80 characters. Empty clears it.', ['', '']),
   c('photo1', 'Photo 1 link', 'both', 'url', 18, 'Link (https://...) to the main photo. Empty cells keep the current photos; fill any photo cell to replace the photo list with the links in these cells.', ['', '']),
   c('photo2', 'Photo 2 link', 'both', 'url', 18, 'Optional more photos (up to 6 here).', ['', '']),
   c('photo3', 'Photo 3 link', 'both', 'url', 18, 'Optional.', ['', '']),
@@ -182,7 +191,7 @@ export const EDIT_COLS: SheetCol[] = [
 ];
 
 const CREATE_ORDER = ['title', 'description', 'category', 'price', 'compare', 'premium', 'free', 'stock', 'unlimited', 'weight', 'weightUnit', 'fileName', 'classFrom', 'classTo', 'language', 'photo1', 'photo2', 'photo3', 'publish',
-  'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
+  'opt1n', 'opt1v', 'variantPhoto', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'ageMin', 'ageMax', 'tags', 'resourceType', 'unit', 'board', 'photo4', 'photo5', 'photo6', 'descPictures', 'samplePages', 'cardStyle',
   'author', 'publisher', 'edition', 'pages', 'binding', 'bookType', 'originalTitle', 'originalAuthor', 'translator', 'commentator', 'series', 'seriesOrder', 'parcelType', 'dispatchDays',
   'downloadLimit', 'linkExpiry', 'thanks', 'stamping', 'preview', 'license', 'listed'];
 CREATE_COLS.sort((x, y) => { const i = CREATE_ORDER.indexOf(x.key); const j = CREATE_ORDER.indexOf(y.key); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j); });
@@ -239,6 +248,7 @@ function listValues(key: ListKey, cats: CategoryChoice[]): string[] {
     case 'weightUnit': return labelsOf(WEIGHT_UNITS);
     case 'license': return labelsOf(LICENSES);
     case 'status': return ['Active', 'Inactive'];
+    case 'resourceType': return labelsOf(RESOURCE_TYPE_LIST);
   }
 }
 
@@ -252,7 +262,7 @@ function addLists(wb: ExcelJS.Workbook, cats: CategoryChoice[], keys: ListKey[],
   keys.forEach((k, i) => {
     const vals = listValues(k, cats);
     const col = colLetter(i + 1);
-    ws.getCell(`${col}1`).value = { board: 'Exam boards', category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', bookType: 'Book type', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status' }[k];
+    ws.getCell(`${col}1`).value = { board: 'Exam boards', category: 'Categories', class: 'Classes', language: 'Languages', yesno: 'Yes / No', binding: 'Binding', bookType: 'Book type', cardStyle: 'Card style', parcel: 'Parcel type', weightUnit: 'Weight unit', license: 'Licence', status: 'Status', resourceType: 'Resource type' }[k];
     ws.getCell(`${col}1`).font = { bold: true };
     vals.forEach((v, r) => { ws.getCell(`${col}${r + 2}`).value = v; });
     ws.getColumn(i + 1).width = k === 'category' ? 50 : 20;
@@ -542,7 +552,7 @@ export async function buildCreateWorkbook(type: SheetType, cats: CategoryChoice[
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Edudeen';
   const ws = wb.addWorksheet('Products', { properties: { tabColor: { argb: 'FF2F6AA8' } } });
-  const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'bookType', 'cardStyle', 'parcel', 'weightUnit', 'license'];
+  const listKeys: ListKey[] = ['category', 'board', 'class', 'language', 'yesno', 'binding', 'bookType', 'cardStyle', 'parcel', 'weightUnit', 'license', 'resourceType'];
   layoutProductsSheet(ws, {
     title: `EDUDEEN  |  Add ${type === 'physical' ? 'physical' : 'digital'} products`,
     tip: `Write one product per row, starting at row ${DATA_START}. Dark blue headings (with *) are required, light ones are optional. Pick Category, Class and other drop-down fields from the small arrow. Extra optional columns (book details, more photos, delivery size...) are on the right. The light grey example in row ${DATA_START} disappears when you start typing. ${type === 'physical' ? 'Variants (size, colour): pick the Variant name from the drop-down, then the next box opens (Variant value, Variant link, then more variants). Each extra variant goes on the next row with the Title left empty.' : 'Write the exact PDF file name, then drop your PDFs on the upload page.'}`,
@@ -720,6 +730,9 @@ export function parseCreateRows(raw: RawSheet, type: SheetType, cats: CategoryCh
       if (bad.length) warnings.push(`Exam board not recognised and left out: ${bad.map((b) => b.v).join(', ')}. Pick it from the drop-down or add it on the product.`);
       out.curricula = [...new Set(mapped.filter((m) => m.id).map((m) => m.id!))];
     }
+    if (type === 'digital' && cell('resourceType')) { const rt = mapLabel(cell('resourceType'), RESOURCE_TYPE_LIST); if (!rt) errors.push('Resource type is not in the list. Pick it from the drop-down.'); else out.resourceType = rt; }
+    out.unit = text('unit');
+    if (String(out.unit ?? '').length > 80) errors.push('Chapter / unit can be at most 80 characters');
     out.tags = cell('tags').split(/[|;]/).map((t) => t.trim()).filter(Boolean).slice(0, 30);
     if (cell('tags').split(/[|;]/).filter((t) => t.trim()).length > 30) errors.push('At most 30 tags');
     const photos: string[] = [];
@@ -811,6 +824,7 @@ export interface EditProductInfo {
   id: string; type: SheetType; deliveryFormat?: string | null; name: string; description: string; status: string;
   price: number | null; compareAt: number | null; stock: number | null; stockEditable: boolean; priceEditable: boolean;
   classFrom: string | null; classTo: string | null; ageMin: number | null; ageMax: number | null; language: string | null;
+  resourceType?: string | null; unit?: string | null;
   tags: string[]; series: string | null; seriesOrder: number | null; author: string | null; publisher: string | null;
   /** Added so the edit file has every field of the Add form (all optional: older callers/specs may omit them). */
   premiumPercent?: number | null;
@@ -860,6 +874,7 @@ export function editCellValues(p: EditProductInfo): Record<string, string> {
     downloadLimit: p.digital?.downloadLimit ?? '', linkExpiry: n(p.digital?.linkExpiryDays), thanks: p.digital?.buyerMessage ?? '',
     stamping: p.digital ? (p.digital.pdfStamping ? 'Yes' : 'No') : '', preview: p.digital ? (p.digital.preview ? 'Yes' : 'No') : '', license: p.digital ? labelIn(LICENSES, p.digital.license) : '',
     classFrom: classLabelOf(p.classFrom), classTo: classLabelOf(p.classTo), ageMin: n(p.ageMin), ageMax: n(p.ageMax),
+    resourceType: labelIn(RESOURCE_TYPE_LIST, p.resourceType), unit: p.unit ?? '',
     language: langLabelOf(p.language), tags: (p.tags ?? []).join('|'), series: p.series ?? '', seriesOrder: n(p.seriesOrder),
     author: p.author ?? '', publisher: p.publisher ?? '', status: statusLabel(p.status),
     premium: n(p.premiumPercent), category: p.categoryPath ?? '', weight: p.weightEditable ? (p.weight ?? '') : '',
@@ -883,7 +898,7 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
     tip: `Change what you need, save, and upload the file again on Bulk upload > Edit your existing products in Excel${currency ? ` (prices in ${currency})` : ''}. Do not change the grey columns (Product ID, Type). Only the cells you change are updated, and you see a preview before anything is saved.`,
     cols, type: null, numbered: 'id', lastRow: last,
   });
-  const ref = addLists(wb, cats, ['category', 'board', 'class', 'language', 'binding', 'bookType', 'cardStyle', 'parcel', 'status', 'yesno', 'license']);
+  const ref = addLists(wb, cats, ['category', 'board', 'class', 'language', 'binding', 'bookType', 'cardStyle', 'parcel', 'status', 'yesno', 'license', 'resourceType']);
   const readOnly = new Set(['id', 'type', 'variantId']);
   const grey = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFF2F4F7' } };
   let rowNo = DATA_START;
@@ -901,6 +916,7 @@ export async function buildEditWorkbook(products: EditProductInfo[], currency: s
       if (['parcelType', 'dispatchDays'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
       if (['opt1n', 'opt1v', 'opt2n', 'opt2v', 'opt3n', 'opt3v', 'variantPhoto'].includes(x.key) && p.type !== 'physical') cell.fill = grey;
       if (DIGITAL_KEYS.includes(x.key) && !p.digital) cell.fill = grey;
+      if (x.key === 'resourceType' && p.type !== 'digital') cell.fill = grey;
       if (x.key === 'license' && p.digital && !p.digital.editLicense) cell.fill = grey;
     });
   };
@@ -966,6 +982,7 @@ export function normEditCell(key: string, v: string): string {
   if (key === 'board') return t.split(/[|;,]/).map((x) => x.trim()).filter(Boolean).map((x) => { const id = mapBoard(x); return id ? boardLabelOf(id) : x; }).join('|');
   if (key === 'cardStyle') { const s = mapLabel(t, CARD_STYLES); return s ? labelIn(CARD_STYLES, s) : t; }
   if (key === 'binding') { const s = mapLabel(t, BINDINGS); return s ? labelIn(BINDINGS, s) : t; }
+  if (key === 'resourceType') { const s = mapLabel(t, RESOURCE_TYPE_LIST); return s ? labelIn(RESOURCE_TYPE_LIST, s) : t; }
   if (key === 'bookType') { const s = mapLabel(t, BOOK_TYPE_LIST); return s ? labelIn(BOOK_TYPE_LIST, s) : t; }
   if (key === 'parcelType') { const s = mapLabel(t, PARCELS); return s ? labelIn(PARCELS, s) : t; }
   if (key === 'weight') { const kg = parseWeightKg(t); return kg === null ? t : `${kg} kg`; }
@@ -978,8 +995,8 @@ export function normEditCell(key: string, v: string): string {
   return t;
 }
 /** Label text -> stored value for the edit file's drop-down columns (null = not in the list). */
-export const EDIT_ENUM_VALUE = (key: 'cardStyle' | 'binding' | 'parcelType' | 'bookType', label: string): string | null =>
-  mapLabel(label, key === 'cardStyle' ? CARD_STYLES : key === 'binding' ? BINDINGS : key === 'bookType' ? BOOK_TYPE_LIST : PARCELS) ?? null;
+export const EDIT_ENUM_VALUE = (key: 'cardStyle' | 'binding' | 'parcelType' | 'bookType' | 'resourceType', label: string): string | null =>
+  mapLabel(label, key === 'resourceType' ? RESOURCE_TYPE_LIST : key === 'cardStyle' ? CARD_STYLES : key === 'binding' ? BINDINGS : key === 'bookType' ? BOOK_TYPE_LIST : PARCELS) ?? null;
 export const EDIT_HTTP_URL = httpUrl;
 export const EDIT_LICENSE_VALUE = (label: string): string | null => mapLabel(label, LICENSES) ?? null;
 export const EDIT_YESNO = yesNo;

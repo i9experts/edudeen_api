@@ -112,3 +112,34 @@ describe('PracticeService submit', () => {
     expect(bad.correct).toBe(0);
   });
 });
+
+describe('PracticeService match / order', () => {
+  const mo = cleanPractice({
+    questions: [
+      { type: 'match', prompt: 'Match', pairs: [{ left: 'Cat', right: 'Meow' }, { left: 'Dog', right: 'Woof' }], explanation: 'secretM' },
+      { type: 'order', prompt: 'Order', items: ['One', 'Two', 'Three'] },
+    ],
+    previewCount: 2,
+  })!;
+  const [m, o] = mo.questions;
+  const product = { _id: 'p1', name: 'Pack', sellerId: 'seller1', status: 'active', isDelete: false, practice: mo };
+
+  it('get() sends no pairs / correct order / explanation', async () => {
+    const { svc } = build({ product });
+    const r: any = (await svc.get('pack', null)).data;
+    const json = JSON.stringify(r);
+    expect(json).not.toMatch(/pairs|secretM|correctOrder|correctPairs/);
+    expect(r.questions[0].lefts).toEqual(['Cat', 'Dog']);
+    expect([...r.questions[1].items].sort()).toEqual(['One', 'Three', 'Two']);
+    expect(r.questions[1].items).not.toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('submit() accepts list answers, scores all-or-nothing, ignores junk lists', async () => {
+    const { svc } = build({ product });
+    const good: any = (await svc.submit('pack', null, { [m._id]: ['Meow', 'Woof'], [o._id]: ['One', 'Two', 'Three'] })).data;
+    expect(good).toMatchObject({ correct: 2, total: 2 });
+    const bad: any = (await svc.submit('pack', null, { [m._id]: ['Woof', 'Meow'], [o._id]: ['One', 5 as any, 'Three'] })).data;
+    expect(bad.correct).toBe(0);
+    expect(bad.results[0].correctPairs).toEqual([{ left: 'Cat', right: 'Meow' }, { left: 'Dog', right: 'Woof' }]);
+  });
+});

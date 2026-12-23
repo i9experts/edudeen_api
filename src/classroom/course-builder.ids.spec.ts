@@ -7,6 +7,7 @@ import { BadRequestException, INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { CoursesController } from './classroom.controllers';
 import { CoursesService } from './courses.service';
+import { CourseEngageService } from './course-engage.service';
 import { cleanCourseInput } from './course.util';
 import { COURSE_LIMITS } from './schemas/course.schema';
 import { bootController, OID } from '../common/testing/http-harness.helper-spec';
@@ -22,7 +23,7 @@ describe('course builder / roster routes: bad ids', () => {
     rosterStudentDetail: jest.fn().mockResolvedValue({ success: true, data: {} }),
   };
   beforeAll(async () => {
-    app = await bootController(CoursesController, [{ provide: CoursesService, useValue: svc }]);
+    app = await bootController(CoursesController, [{ provide: CoursesService, useValue: svc }, { provide: CourseEngageService, useValue: {} }]);
   });
   afterAll(() => app.close());
   const seller = { 'x-test-user': `${OID}:seller` };

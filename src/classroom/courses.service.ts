@@ -315,6 +315,13 @@ export class CoursesService {
   ownedCourseProduct(storeId: string, sellerId: string, productId: string) { return this.sellerProduct(storeId, sellerId, productId); }
   /** The lesson (404 when it is not in the course). */
   lessonOf(productId: string, lessonId: string) { return this.findLesson(productId, lessonId); }
+  /** Flat lesson list with section/lesson positions (for ordering notes). */
+  async lessonOutline(productId: string): Promise<{ lessonId: string; title: string; sectionOrder: number; lessonOrder: number }[]> {
+    const course: any = await this.r.courseModel.findOne({ productId }).select('sections').lean();
+    const out: { lessonId: string; title: string; sectionOrder: number; lessonOrder: number }[] = [];
+    (course?.sections ?? []).forEach((s: any, si: number) => (s.lessons ?? []).forEach((l: any, li: number) => out.push({ lessonId: String(l._id), title: String(l.title ?? 'Lesson'), sectionOrder: si, lessonOrder: li })));
+    return out;
+  }
   /** Distinct buyers who hold a paid / claimed seat in this course. */
   async learnerIds(productId: string): Promise<string[]> {
     return (await this.r.orderModel.distinct('userId', paidSeatFilter(productId))).map(String);
