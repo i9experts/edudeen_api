@@ -245,6 +245,19 @@ export class CoursesController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Get('learn/:idOrSlug/lessons/:lessonId/questions')
+  lessonQuestions(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string) {
+    return this.courses.lessonQuestions(req.user.userId, idOrSlug, lessonId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('learn/:idOrSlug/lessons/:lessonId/questions')
+  askTeacher(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string, @Body() body: any) {
+    return this.courses.askTeacher(req.user.userId, idOrSlug, lessonId, body);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('learn/:idOrSlug/lessons/:lessonId/complete')
   complete(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Param('lessonId') lessonId: string) {
     return this.courses.markComplete(req.user.userId, idOrSlug, lessonId);

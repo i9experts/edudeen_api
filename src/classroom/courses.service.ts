@@ -14,6 +14,7 @@ import { creditPlayed, playedEnough, accessDaysAt, accessExpiry, nextAccessDaysL
 
 import { buildRosterView, maskRosterEmail, parseRosterQuery, rosterCsvRows, ROSTER_CSV_HEADER, ROSTER_EXPORT_CAP, ROSTER_GROUP_CAP, type RosterRow } from './students-roster.util';
 import { toExportCsv } from '../common/csv-export.util';
+import { ProductQuestionsService } from './product-questions.service';
 
 const LESSON_LINK_SECONDS = 3600;
 /** Largest saved voice the in-browser editor will open (decoding it uses far more memory than the file itself). */
@@ -28,6 +29,7 @@ export class CoursesService {
     private readonly uploadedAssets: UploadedAssetsService,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly activityLog?: ActivityLogService,
+    @Optional() private readonly questions?: ProductQuestionsService,
   ) {}
 
   private get r() {
@@ -153,7 +155,10 @@ export class CoursesService {
     const certificateConfig = body?.certificateConfig !== undefined ? cleanCertificateConfig(body.certificateConfig) : undefined;
     const existing: any = await this.r.courseModel.findOne({ productId }).lean();
     const knownFiles = new Map<string, any>();
-    for (const s of existing?.sections ?? []) for (const l of s.lessons ?? []) if (l.file?.url) knownFiles.set(l.file.url, l.file);
+    for (const s of existing?.sections ?? []) for (const l of s.lessons ?? []) {
+      if (l.file?.url) knownFiles.set(l.file.url, l.file);
+      for (const rs of l.resources ?? []) if (rs?.url) knownFiles.set(rs.url, rs);
+    }
 
     // Every file must be one this seller uploaded; size/type come from our upload record.
     const trusted = new Map<string, { size: number | null; mimeType: string | null }>();
@@ -162,7 +167,10 @@ export class CoursesService {
       const t = await this.uploadedAssets.assertOwned(sellerId, ref.url, 'digital_product', { alreadyReferenced: !!known });
       trusted.set(ref.url, { size: t?.fileSize ?? known?.size ?? null, mimeType: t?.mimeType ?? known?.mimeType ?? null });
     }
-    for (const s of sections) for (const l of s.lessons) if (l.file) Object.assign(l.file, trusted.get(l.file.url) ?? {});
+    for (const s of sections) for (const l of s.lessons) {
+      if (l.file) Object.assign(l.file, trusted.get(l.file.url) ?? {});
+      for (const rs of l.resources) Object.assign(rs, trusted.get(rs.url) ?? {});
+    }
 
     const totalLessons = sections.reduce((n, s) => n + s.lessons.length, 0);
     if (!totalLessons && ['active', 'pending_review', 'scheduled'].includes(product.status) && product.deliveryFormat === 'course') {
@@ -221,7 +229,20 @@ export class CoursesService {
     throw new NotFoundException('Lesson not found');
   }
 
-  private shapeLesson(l: any) {
+  /** Lesson as the learner receives it. Attached files are signed ONLY for enrolled learners (never in the free preview). */
+  private shapeLesson(l: any, withResources = false) {
+    const shaped: any = this.shapeLessonBody(l);
+    if (withResources) {
+      shaped.resources = (l.resources ?? []).filter((r: any) => r?.url).map((r: any) => {
+        const mime = this.uploadService.resolveMimeType(r.name ?? '', r.mimeType ?? 'application/octet-stream');
+        const resourceType = mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : 'raw';
+        return { name: r.name, size: r.size ?? null, mimeType: mime, url: this.uploadService.generateSignedUrl(r.url, resourceType, LESSON_LINK_SECONDS, r.name, true) };
+      });
+    }
+    return shaped;
+  }
+
+  private shapeLessonBody(l: any) {
     const base = {
       _id: l._id, title: l.title, type: l.type, text: l.text ?? '', durationMinutes: l.durationMinutes,
       // Urdu / English subtitles travel with the video or voice lesson (plain text, rendered as text by the player).
@@ -256,6 +277,7 @@ export class CoursesService {
       success: true,
       data: {
         product: { _id: productId, name: product.name, slug: product.slug, image: product.images?.[0] ?? null, storeName: store?.name ?? null, storeSlug: store?.slug ?? null },
+        isTeacher: String(product.sellerId) === userId,
         sections: course.sections.map((s: any) => ({ _id: s._id, title: s.title, lessons: s.lessons.map((l: any) => ({ _id: l._id, title: l.title, type: l.type, durationMinutes: l.durationMinutes })) })),
         certificateEnabled: course.certificateEnabled,
         certificateDetails: progress?.certificateDetails ?? null,
@@ -279,7 +301,24 @@ export class CoursesService {
     await this.assertLearner(userId, product);
     const lesson = await this.findLesson(String(product._id), lessonId);
     await this.progressModel.updateOne({ userId, productId: String(product._id) }, { $set: { lastLessonId: lessonId } }, { upsert: true });
-    return { success: true, data: this.shapeLesson(lesson) };
+    return { success: true, data: this.shapeLesson(lesson, true) };
+  }
+
+  /** "Ask the teacher" inside the player: questions about one lesson (the learner's own + answered ones). */
+  async lessonQuestions(userId: string, idOrSlug: string, lessonId: string) {
+    const product = await this.findLearnerProduct(idOrSlug);
+    await this.assertLearner(userId, product);
+    await this.findLesson(String(product._id), lessonId);
+    if (!this.questions) return { success: true, data: [] };
+    return { success: true, data: await this.questions.listForLesson(userId, String(product._id), lessonId) };
+  }
+
+  async askTeacher(userId: string, idOrSlug: string, lessonId: string, body: any) {
+    const product = await this.findLearnerProduct(idOrSlug);
+    await this.assertLearner(userId, product);
+    const lesson = await this.findLesson(String(product._id), lessonId);
+    if (!this.questions) throw new BadRequestException('Questions are not available right now');
+    return this.questions.ask(userId, String(product._id), body, { id: lessonId, title: String(lesson.title ?? '') });
   }
 
   /** Records a finished lesson; issues the certificate when it was the last one. */

@@ -37,8 +37,16 @@ export class ProductQuestion {
 
   @Prop({ type: Boolean, default: false })
   hidden: boolean;
+
+  // Set when a learner asks from inside the course player ("Ask the teacher"): which lesson the question is about.
+  @Prop({ type: String, default: null })
+  lessonId: string | null;
+
+  @Prop({ type: String, default: null })
+  lessonTitle: string | null;
 }
 
 export const ProductQuestionSchema = SchemaFactory.createForClass(ProductQuestion);
 ProductQuestionSchema.index({ productId: 1, answeredAt: -1 });
 ProductQuestionSchema.index({ storeId: 1, answeredAt: 1, createdAt: -1 });
+ProductQuestionSchema.index({ productId: 1, lessonId: 1 }, { sparse: true });

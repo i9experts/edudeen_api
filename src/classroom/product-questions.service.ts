@@ -44,7 +44,20 @@ export class ProductQuestionsService {
     };
   }
 
-  async ask(userId: string, idOrSlug: string, body: any) {
+  /** Questions about ONE lesson of a course the viewer is enrolled in: their own (any status) + answered ones from others. Caller checked access. */
+  async listForLesson(userId: string, productId: string, lessonId: string) {
+    const rows = await this.questionModel.find({
+      productId, lessonId, hidden: false,
+      $or: [{ answeredAt: { $ne: null } }, { askerId: userId }],
+    }).sort({ answeredAt: -1, createdAt: -1 }).limit(50).lean();
+    return rows.map(q => ({
+      _id: q._id, question: q.question, answer: q.answer, answeredAt: q.answeredAt,
+      askerName: q.askerName ? q.askerName.split(' ')[0] : 'A learner',
+      createdAt: (q as any).createdAt, isMine: q.askerId === userId,
+    }));
+  }
+
+  async ask(userId: string, idOrSlug: string, body: any, lesson?: { id: string; title: string }) {
     const question = str(body?.question, 500);
     if (question.length < 8) throw new BadRequestException('Write your question in a sentence or two');
     const product = await this.findProduct(idOrSlug);
@@ -57,10 +70,12 @@ export class ProductQuestionsService {
     const doc = await this.questionModel.create({
       productId: String(product._id), storeId: String(product.storeId), sellerId: String(product.sellerId),
       askerId: userId, askerName: user?.name ?? '', question,
+      ...(lesson ? { lessonId: lesson.id, lessonTitle: lesson.title.slice(0, 150) } : {}),
     });
     void this.notificationsService.notify({
       recipientId: String(product.sellerId), recipientRole: 'seller', type: NOTIFICATION_TYPES.PRODUCT_QUESTION,
-      title: `New question on "${product.name}"`, body: question.slice(0, 140),
+      title: lesson ? `New question in "${product.name}"` : `New question on "${product.name}"`,
+      body: (lesson ? `Lesson "${lesson.title}": ` : '') + question.slice(0, 140),
       data: { productId: String(product._id), storeId: String(product.storeId), link: `/store/${product.storeId}/questions` },
     });
     return { success: true, message: 'Question sent — the seller usually answers within a day', data: { _id: doc._id } };

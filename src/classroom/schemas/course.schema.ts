@@ -14,7 +14,9 @@ export interface LessonSubtitle { lang: SubtitleLang; kind: 'timed' | 'text'; co
 /** Caps keep one course document well under Mongo's 16 MB limit (a 1.5 h lecture's captions are ~80 KB). */
 export const SUBTITLE_LIMITS = { perTrack: 120_000, perCourse: 6_000_000 } as const;
 export const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'wav', 'ogg'] as const;
-export const COURSE_LIMITS = { sections: 30, lessonsPerSection: 50, quizQuestions: 30, options: 6, sectionTitle: 120, lessonTitle: 150 } as const;
+export const COURSE_LIMITS = { sections: 30, lessonsPerSection: 50, quizQuestions: 30, options: 6, sectionTitle: 120, lessonTitle: 150, resourcesPerLesson: 5 } as const;
+/** A file the learner can download next to a lesson (worksheet, notes...). Private upload, same access rules as the lesson. */
+export interface LessonResource { url: string; name: string; size: number | null; mimeType: string | null }
 
 export interface CertificateConfig {
   watermarkText: string | null;
@@ -67,6 +69,7 @@ export class Course {
       file: { url: string; name: string; size: number | null; mimeType: string | null } | null;
       videoUrl?: string | null;
       subtitles?: LessonSubtitle[];
+      resources?: LessonResource[];
       text: string;
       durationMinutes: number | null;
       isPreview: boolean;

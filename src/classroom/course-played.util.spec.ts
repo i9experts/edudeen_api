@@ -14,7 +14,8 @@ describe('audio/video completion needs 90% credited play time', () => {
     const first = creditPlayed(undefined, 30, t0);
     expect(first).toBe(15); // first report: at most 15s
     const prev = { seconds: first, durationSeconds: null, lastAt: new Date(t0) };
-    expect(creditPlayed(prev, 30, t0 + 1000)).toBe(15 + 3); // 1s elapsed (+2s tolerance)
+    expect(creditPlayed(prev, 30, t0 + 1000)).toBe(15 + 4); // 1s elapsed x top speed 2 (+2s tolerance)
+    expect(creditPlayed(prev, 30, t0 + 5000)).toBe(15 + 12); // 5s elapsed at 2x = 10s + 2s: a 2x listener is not cut short
     expect(creditPlayed(prev, 30, t0 + 40_000)).toBe(15 + 30); // per-report cap 30
     expect(creditPlayed(prev, -5, t0 + 40_000)).toBe(15);
   });

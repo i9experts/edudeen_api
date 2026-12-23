@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 import { BadRequestException } from '@nestjs/common';
 import { randomBytes } from 'crypto';
-import { AUDIO_EXTENSIONS, CertificateConfig, CertificateDetails, COURSE_LIMITS, LESSON_TYPES, LessonSubtitle, LessonType, SUBTITLE_LANGS, SUBTITLE_LIMITS } from './schemas/course.schema';
+import { AUDIO_EXTENSIONS, CertificateConfig, CertificateDetails, COURSE_LIMITS, LESSON_TYPES, LessonResource, LessonSubtitle, LessonType, SUBTITLE_LANGS, SUBTITLE_LIMITS } from './schemas/course.schema';
 
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const newId = () => randomBytes(6).toString('hex');
@@ -14,10 +14,30 @@ export interface CleanLesson {
   file: { url: string; name: string; size: number | null; mimeType: string | null } | null;
   videoUrl: string | null;
   subtitles: LessonSubtitle[];
+  resources: LessonResource[];
   text: string;
   durationMinutes: number | null;
   isPreview: boolean;
   quiz: { passPercent: number; questions: { question: string; options: string[]; answerIndex: number }[] } | null;
+}
+
+/** Files attached to a lesson (max 5). Each url must be a private upload of this seller: the caller checks `fileRefs`. */
+export function cleanResources(raw: unknown, lessonTitle: string, fileRefs: { url: string; name: string }[]): LessonResource[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw new BadRequestException(`"${lessonTitle}": resources must be a list`);
+  if (raw.length > COURSE_LIMITS.resourcesPerLesson) throw new BadRequestException(`"${lessonTitle}": up to ${COURSE_LIMITS.resourcesPerLesson} files can be attached to a lesson`);
+  const seen = new Set<string>();
+  const out: LessonResource[] = [];
+  for (const r of raw) {
+    const url = str((r as any)?.url, 500);
+    if (!url) throw new BadRequestException(`"${lessonTitle}": an attached file is missing its upload`);
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const name = str((r as any)?.name, 255) || 'File';
+    out.push({ url, name, size: null, mimeType: null });
+    fileRefs.push({ url, name });
+  }
+  return out;
 }
 
 /**
@@ -261,9 +281,10 @@ export function cleanCourseInput(body: any): { sections: { _id: string; title: s
         const pass = Number(l?.quiz?.passPercent ?? 60);
         quiz = { passPercent: Number.isFinite(pass) ? Math.max(0, Math.min(100, Math.round(pass))) : 60, questions };
       }
+      const resources = cleanResources(l?.resources, lTitle, fileRefs);
       const dur = l?.durationMinutes == null || l.durationMinutes === '' ? null : Number(l.durationMinutes);
       return {
-        _id: keepId(l?._id), title: lTitle, type, file, videoUrl, subtitles, text: type === 'text' ? text : str(l?.text, 2000), quiz,
+        _id: keepId(l?._id), title: lTitle, type, file, videoUrl, subtitles, resources, text: type === 'text' ? text : str(l?.text, 2000), quiz,
         durationMinutes: dur != null && Number.isFinite(dur) && dur > 0 ? Math.min(Math.max(Math.round(dur * 100) / 100, 0.01), 1000) : null,
         isPreview: l?.isPreview === true && type !== 'quiz',
       };
@@ -298,12 +319,15 @@ export function lessonLengthSeconds(durationMinutes: number | null | undefined, 
   return declared ?? reported;
 }
 
-/** New played total after a report of `delta` seconds: the credit can never exceed the real time since the previous report. */
+/** Fastest playback speed the player offers (media seconds per real second). Credit may run this much faster than the clock. */
+export const PLAY_MAX_SPEED = 2;
+
+/** New played total after a report of `delta` seconds: the credit can never exceed the real time since the previous report x the top speed. */
 export function creditPlayed(prev: PlayedEntry | undefined, delta: number, nowMs: number): number {
   const d = Math.min(PLAY_MAX_DELTA_S, Math.max(0, Number.isFinite(delta) ? delta : 0));
   const last = prev?.lastAt ? new Date(prev.lastAt).getTime() : null;
-  // First report: no earlier timestamp to compare with, so at most 15 s. Later: never more than the real time since the last one (+2 s slack).
-  return (prev?.seconds ?? 0) + (last ? Math.min(d, Math.max(0, (nowMs - last) / 1000) + 2) : Math.min(d, 15));
+  // First report: no earlier timestamp to compare with, so at most 15 s. Later: never more than (real time since the last one x top speed) + 2 s slack.
+  return (prev?.seconds ?? 0) + (last ? Math.min(d, Math.max(0, (nowMs - last) / 1000) * PLAY_MAX_SPEED + 2) : Math.min(d, 15));
 }
 
 /** True when the credited time reaches the required share. Unknown length = not enough (the player must report one). */
