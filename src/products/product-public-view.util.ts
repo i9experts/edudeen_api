@@ -30,9 +30,21 @@ export function sanitizeDigitalForPublicView<T extends { digital?: unknown }>(
       fileCount: Array.isArray(files) ? files.length : 0,
       // Short upper-case extensions (PDF, DOCX, MP4...) so the page can say what the buyer gets without the manifest.
       fileFormats: fileFormatsOf(files),
+      // Total stored size in bytes (only when every file has a known size); the manifest itself stays private.
+      fileSizeTotal: fileSizeTotalOf(files),
       previewAvailable: !!preview?.enabled,
     },
   } as T;
+}
+
+function fileSizeTotalOf(files: unknown): number | null {
+  if (!Array.isArray(files) || files.length === 0) return null;
+  let total = 0;
+  for (const f of files as { size?: unknown }[]) {
+    if (typeof f?.size !== 'number' || !Number.isFinite(f.size) || f.size <= 0) return null;
+    total += f.size;
+  }
+  return total;
 }
 
 function fileFormatsOf(files: unknown): string[] {

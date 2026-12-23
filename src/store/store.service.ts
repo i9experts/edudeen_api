@@ -37,6 +37,7 @@ import { StoreThemeService } from '../store-theme/store-theme.service';
 import { StorePagesService } from '../store-pages/store-pages.service';
 import { CollectionsService } from '../collections/collections.service';
 import { featuredStoreFilter, featuredScore, selectFeatured } from './featured-stores.util';
+import { shapePublicStoreStats } from './store-public-stats.util';
 import { publicTrust, TRUST_MIN_SAMPLES } from '../messaging/response-stats.util';
 import { parseCatalogParams, classFacetCounts } from './store-catalog-query.util';
 import { cleanFaqs, cleanProductSeries, cleanShippingNote } from './store-policies.util';
@@ -1003,8 +1004,25 @@ export class StoreService {
     return this.shapePublicStoreResponse(store);
   }
 
+  private async publicStoreRawStats(storeId: string): Promise<{ products: number; sold: number }> {
+    const key = `store:public-stats:${storeId}`;
+    try {
+      const hit = await this.redisService.get(key);
+      if (hit) return JSON.parse(hit);
+    } catch { /* optional cache */ }
+    const rows: any[] = await this.databaseService.repositories.productModel.aggregate([
+      { $match: { storeId, isDelete: false, status: 'active', isTest: { $ne: true } } },
+      { $group: { _id: null, products: { $sum: 1 }, sold: { $sum: { $ifNull: ['$purchaseCount', 0] } } } },
+    ]);
+    const out = { products: rows[0]?.products ?? 0, sold: rows[0]?.sold ?? 0 };
+    try { await this.redisService.set(key, JSON.stringify(out), 300); } catch { /* optional cache */ }
+    return out;
+  }
+
   private async shapePublicStoreResponse(store: any) {
-    const hasActiveProducts = !!(await this.databaseService.repositories.productModel.exists({ storeId: String(store._id), isDelete: false, status: 'active', isTest: { $ne: true } }));
+    // ONE grouped read (published products + units sold), cached 5 min; replaces the old exists() probe.
+    const rawStats = await this.publicStoreRawStats(String(store._id));
+    const hasActiveProducts = rawStats.products > 0;
     const campaigns = await this.marketingService.getActiveCampaignsForStore(store._id.toString());
     const primaryCampaign = pickPrimaryCampaignForBadge(campaigns);
 
@@ -1060,6 +1078,8 @@ export class StoreService {
         // Cached by the hourly ResponseStatsService job; pct is null below the minimum sample (UI says "Not enough data").
         trust: publicTrust(store),
         aboutBio: store.aboutBio ?? null,
+        // Public numbers only: products when >= 1, sold when >= 10 (null = hide). No revenue, no buyer data.
+        stats: shapePublicStoreStats(rawStats.products, rawStats.sold),
         createdAt: store.createdAt,
         announcementBar: announcementActive ? { message: bar.message, type: bar.type, ctaLabel: bar.ctaLabel, ctaLink: bar.ctaLink } : null,
         activeCampaign: primaryCampaign ? {

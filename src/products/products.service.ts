@@ -32,7 +32,7 @@ import { filterValidRailProducts, filterRailEligible, RAIL_QUERY_EXCLUDE, RAIL_H
 import { publishedHighlights } from 'src/store-theme/featured-products.util';
 import { verifyStoreOwnershipStrict } from 'src/common/store-ownership.util';
 import { classFilter, classIndex, canonicalClass } from './class-levels';
-import { fileTypesClause, type FileTypeGroup } from './product-file-types.util';
+import { fileTypesClause, unitClause, countFilterOptions, type FileTypeGroup } from './product-file-types.util';
 import { createHash } from 'crypto';
 import { buildProfile, profileIsEmpty, topKeys, recencyWeight, pickRecommended, reasonFor, type SignalProduct } from './recommended.util';
 import { assertPriceRules, assertDescriptionRule, assertStockRule, cleanShippingWeight } from './price-rules.util';
@@ -655,6 +655,44 @@ export class ProductsService {
     }
   }
 
+  /**
+   * Option counts for the filter drawer (Resource type, File type, Language). Read-only.
+   * Respects category + class + search + product type only (NOT the other drawer filters), reads at most
+   * FILTER_COUNT_CAP candidate products' light fields and counts in memory. Counts are approximate above the cap.
+   */
+  async getFilterCounts(
+    params: { categoryId?: string; classes?: string[]; search?: string; productType?: string },
+    customerId?: string | null,
+  ) {
+    const FILTER_COUNT_CAP = 5000;
+    const query: any = { status: 'active', isDelete: false, isTest: { $ne: true } };
+    if (params.productType) query.productType = params.productType === 'educational' ? 'digital' : params.productType;
+    if (params.classes?.length) {
+      const filters = params.classes.map((c) => classFilter(c)).filter((f): f is Record<string, any> => !!f);
+      if (filters.length === 1) query.$and = [...(query.$and ?? []), filters[0]];
+      else if (filters.length > 1) query.$and = [...(query.$and ?? []), { $or: filters }];
+    }
+    const term = typeof params.search === 'string' ? params.search.trim().slice(0, 100) : '';
+    if (term) {
+      query.$and = [...(query.$and ?? []), buildAllWordsFilter(term)];
+      Object.assign(query, RAIL_HIDDEN_EXCLUDE);
+    }
+    if (params.categoryId && isValidObjectId(params.categoryId)) {
+      const category = await this.databaseService.repositories.categoryModel
+        .findOne({ _id: params.categoryId, status: 'active', isDelete: false }).select('parentId').lean();
+      if (category?.parentId) query.subCategoryId = { $in: await getDescendantIds(this.databaseService.repositories.categoryModel, String(params.categoryId)) };
+      else query.categoryId = params.categoryId;
+    }
+    await this.restrictToActiveStores(query, customerId);
+    const rows: any[] = await this.databaseService.repositories.productModel
+      .find(query)
+      .select('resourceType language digital.files.name')
+      .limit(FILTER_COUNT_CAP)
+      .maxTimeMS(8000)
+      .lean();
+    return { success: true, data: countFilterOptions(rows) };
+  }
+
   async getProductsByCategoryId(
     parentCategoryId?: string,
     page: number = 1,
@@ -668,7 +706,7 @@ export class ProductsService {
     sortBy?: 'newest' | 'price_asc' | 'price_desc' | 'rating' | 'popularity',
     attributesFilter?: Record<string, string[]>,
     search?: string,
-    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string; resourceTypes?: string[]; fileTypes?: FileTypeGroup[] },
+    learning?: { curriculum?: string; audience?: string; age?: number; featured?: boolean; classes?: string[]; format?: string; resourceTypes?: string[]; fileTypes?: FileTypeGroup[]; languages?: string[]; unit?: string },
   ): Promise<any> {
     const productModel = this.databaseService.repositories.productModel;
     const productVariantModel =
@@ -685,6 +723,9 @@ export class ProductsService {
     if (learning?.resourceTypes?.length) query.resourceType = { $in: learning.resourceTypes };
     const fileClause = fileTypesClause(learning?.fileTypes ?? []);
     if (fileClause) query.$and = [...(query.$and ?? []), fileClause];
+    if (learning?.languages?.length) query.language = { $in: learning.languages };
+    const uClause = unitClause(learning?.unit);
+    if (uClause) query.$and = [...(query.$and ?? []), uClause];
 
     // Keyword search together with every filter below, so a search results
     // page can page and filter on the server (the plain search endpoint can't).

@@ -1,7 +1,7 @@
 import { CURRICULA } from './schemas/product.schema';
 import { isAudience } from '../common/edu-filters.const';
 import { CLASS_VALUES } from './class-levels';
-import { parseFileTypes, parseResourceTypes } from './product-file-types.util';
+import { parseFileTypes, parseResourceTypes, parseLanguages, parseUnitFilter } from './product-file-types.util';
 import { clampInt, queryString } from './product-public-view.util';
 import {
   Controller,
@@ -118,6 +118,8 @@ export class productController implements OnModuleInit, OnModuleDestroy {
     @Query('format') formatQuery?: string,
     @Query('resourceType') resourceTypeQuery?: string,
     @Query('fileType') fileTypeQuery?: string,
+    @Query('language') languageQuery?: string,
+    @Query('unit') unitQuery?: string,
   ) {
     // Express/qs hands back arrays and objects for ?x[]=1 / ?x[$ne]=1 even though these are typed as strings.
     id = queryString(id);
@@ -196,14 +198,39 @@ export class productController implements OnModuleInit, OnModuleDestroy {
         // Unknown values are ignored (like the other learning filters).
         resourceTypes: parseResourceTypes(queryString(resourceTypeQuery)),
         fileTypes: parseFileTypes(queryString(fileTypeQuery)),
+        languages: parseLanguages(queryString(languageQuery)),
+        unit: parseUnitFilter(queryString(unitQuery)),
       },
     );
     // Typo tolerance only for real keyword searches (?exact=1 = "search instead for what I typed").
     const userId = req.user?.userId ?? null;
     return this.cachedBrowse(
       !userId && !searchQuery,
-      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery, resourceTypeQuery: queryString(resourceTypeQuery), fileTypeQuery: queryString(fileTypeQuery) },
+      { id, page, limit, productType, campaignId, minPriceQuery, maxPriceQuery, minRatingQuery, sortBy, attributesQuery, curriculumQuery, audienceQuery, ageQuery, featuredQuery, classQuery, classToQuery: queryString(classToQuery), formatQuery, resourceTypeQuery: queryString(resourceTypeQuery), fileTypeQuery: queryString(fileTypeQuery), languageQuery: queryString(languageQuery), unitQuery: queryString(unitQuery) },
       () => this.ProductsService.withSpellFix(searchQuery, exactQuery === '1' || exactQuery === 'true', run),
+    );
+  }
+
+  /** Public, read-only: option counts for the filter drawer (see ProductsService.getFilterCounts for what it respects). Guest-cached ~60 s. */
+  @UseGuards(OptionalJwtAuthGuard)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
+  @Get('filter-counts')
+  async filterCounts(
+    @Req() req: any,
+    @Query('id') id?: string,
+    @Query('productType') productType?: string,
+    @Query('q') searchQuery?: string,
+    @Query('class') classQuery?: string,
+  ) {
+    const categoryId = queryString(id);
+    const search = queryString(searchQuery);
+    const type = queryString(productType);
+    const classes = Array.from(new Set((queryString(classQuery) ?? '').split(',').map((s) => s.trim()).filter((s) => CLASS_VALUES.includes(s)))).slice(0, 18);
+    const userId = req.user?.userId ?? null;
+    return this.cachedBrowse(
+      !userId,
+      { filterCounts: 1, categoryId, search, type, classes },
+      () => this.ProductsService.getFilterCounts({ categoryId, classes, search, productType: type }, userId),
     );
   }
 

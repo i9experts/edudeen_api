@@ -27,6 +27,8 @@ function make(over: { store?: any; repos?: any; entitled?: boolean } = {}) {
       exists: jest.fn().mockResolvedValue(null),
       find: jest.fn(),
       countDocuments: jest.fn().mockResolvedValue(0),
+      // public store stats = ONE grouped read (no rows = no live products)
+      aggregate: jest.fn().mockResolvedValue([]),
     },
     storeFollowerModel: {
       deleteOne: jest.fn(),
@@ -37,6 +39,7 @@ function make(over: { store?: any; repos?: any; entitled?: boolean } = {}) {
   const svc: any = Object.create(StoreService.prototype);
   svc.databaseService = { repositories: repos };
   svc.activityLogService = { log: jest.fn() };
+  svc.redisService = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
   svc.marketingService = {
     getActiveCampaignsForStore: jest.fn().mockResolvedValue([]),
   };
@@ -408,6 +411,8 @@ describe('public product view helpers', () => {
       downloadLimit: '3',
       fileCount: 2,
       fileFormats: [],
+      // no file in this fixture has a stored size, so the total is unknown (null), never a partial sum
+      fileSizeTotal: null,
       previewAvailable: true,
     });
   });

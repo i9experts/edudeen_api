@@ -1,3 +1,5 @@
+import { PRODUCT_LANGUAGES } from '../common/edu-filters.const';
+
 /** Resource types (what the product is) and file-type groups (what the buyer downloads). Pure helpers, no DB. */
 export const RESOURCE_TYPES = ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'other'] as const;
 export type ResourceType = (typeof RESOURCE_TYPES)[number];
@@ -45,6 +47,26 @@ export function parseFileTypes(raw: unknown): FileTypeGroup[] {
   return [...out];
 }
 
+/** ?language=ur,en -> only known languages (unknown ignored), de-duplicated. */
+export function parseLanguages(raw: unknown): string[] {
+  if (typeof raw !== 'string') return [];
+  const out = new Set<string>();
+  for (const s of raw.split(',').map((x) => x.trim())) if ((PRODUCT_LANGUAGES as readonly string[]).includes(s)) out.add(s);
+  return [...out];
+}
+
+/** ?unit=... -> trimmed text (max 60 chars, control characters removed) or undefined. Matched as an escaped, case-insensitive "contains". */
+export function parseUnitFilter(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const t = raw.replace(/[\u0000-\u001f]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 60);
+  return t || undefined;
+}
+
+export function unitClause(unit: string | undefined): Record<string, unknown> | null {
+  if (!unit) return null;
+  return { unit: { $regex: unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } };
+}
+
 /**
  * Mongo clause matching a product whose digital file NAMES have an extension in one of the groups.
  * Reads the existing `digital.files[].name` (no derived field, so old products work and nothing needs a backfill).
@@ -60,4 +82,26 @@ export function fileTypesClause(groups: FileTypeGroup[]): Record<string, unknown
     parts.push({ 'digital.files': { $elemMatch: { name: { $not: { $regex: `\\.(${named.join('|')})$`, $options: 'i' } } } } });
   }
   return parts.length === 1 ? parts[0] : { $or: parts };
+}
+
+export interface FilterCounts {
+  resourceType: Record<string, number>;
+  fileType: Record<string, number>;
+  language: Record<string, number>;
+  /** Number of products the counts were computed from (capped). */
+  sampled: number;
+}
+
+/** Counts per option from light product rows. A product counts once per file group it has (not once per file). */
+export function countFilterOptions(rows: Array<{ resourceType?: string | null; language?: string | null; digital?: { files?: Array<{ name?: string }> } | null }>): FilterCounts {
+  const out: FilterCounts = { resourceType: {}, fileType: {}, language: {}, sampled: rows.length };
+  const bump = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
+  for (const r of rows) {
+    if (r.resourceType && (RESOURCE_TYPES as readonly string[]).includes(r.resourceType)) bump(out.resourceType, r.resourceType);
+    if (r.language && (PRODUCT_LANGUAGES as readonly string[]).includes(r.language)) bump(out.language, r.language);
+    const groups = new Set<string>();
+    for (const f of r.digital?.files ?? []) groups.add(fileTypeOfName(f?.name ?? ''));
+    for (const g of groups) bump(out.fileType, g);
+  }
+  return out;
 }
