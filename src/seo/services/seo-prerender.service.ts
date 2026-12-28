@@ -456,6 +456,7 @@ ${list.length ? `<ul>${list.map((g) => `<li><a href="${ORIGIN}/blog/${esc(g.slug
 ${g.coverImage ? `<img src="${esc(g.coverImage)}" alt="${esc(g.title)}" width="1200" height="630">` : ''}
 ${g.intro ? bodyToHtml(g.intro, ORIGIN) : ''}
 ${g.sections.map((s) => `<section><h2>${esc(s.heading)}</h2>${bodyToHtml(s.body, ORIGIN)}</section>`).join('\n')}
+${g.ctaType === 'seller' ? `<section><h2>Start selling on Edudeen</h2><p>Reach buyers across Pakistan with your worksheets, notes, books and courses.</p><p><a href="${ORIGIN}/become-a-seller">Become a seller</a></p></section>` : ''}
 ${g.related.length ? `<section><h2>More posts</h2><ul>${g.related.map((r) => `<li><a href="${ORIGIN}/blog/${esc(r.slug)}">${esc(r.title)}</a></li>`).join('')}</ul></section>` : ''}
 </article>`;
     const jsonLd: Record<string, any>[] = [

@@ -479,7 +479,8 @@ export class AdminConfigService {
         socialLinks,
         homeContent: publicHomeContent((config as any).homeContent),
         // Real, derived facts the homepage trust points may claim (never invented).
-        commerce: { codAvailable: await this.isCodOffered(), paymentMethods: await this.publicPaymentMethods(config), cod: await this.getCodConfig() },
+        // platformFees = the admin's fee per product type, shown on the Become-a-seller page (null = none set yet).
+        commerce: { codAvailable: await this.isCodOffered(), paymentMethods: await this.publicPaymentMethods(config), cod: await this.getCodConfig(), platformFees: await this.getPlatformFees() },
         sellerPage: (config as any).sellerPage ?? {},
         payout: {
           frequency: config.payoutConfig?.payoutFrequency ?? 'monthly',

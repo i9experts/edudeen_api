@@ -1,7 +1,7 @@
 /* eslint-disable prettier/prettier */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-argument -- mock-heavy tests */
 import { BadRequestException } from '@nestjs/common';
-import { bodyToHtml, coveredClasses, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount } from './guide.util';
+import { bodyToHtml, coveredClasses, ctaTypeOf, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount } from './guide.util';
 import { GUIDE_STARTERS } from './guide-starters';
 import { GuidesService } from './guides.service';
 
@@ -24,6 +24,16 @@ describe('guide text', () => {
     expect(g).toEqual({ title: 'Qaida for kids', keywords: ['qaida', 'Qaida', 'bachon ka qaida'], sections: [{ heading: 'A', body: 'b' }], faqs: [{ q: 'Q2?', a: 'A2' }] });
     expect(normaliseGuide({})).toEqual({});
     expect(slugify('Urdu & Qawaid: Class 1–5!')).toBe('urdu-and-qawaid-class-1-5');
+  });
+
+  it('call-to-action card: only "seller" turns it on; anything else or a missing value is "none"', () => {
+    expect(normaliseGuide({ ctaType: 'seller' })).toEqual({ ctaType: 'seller' });
+    expect(normaliseGuide({ ctaType: 'none' })).toEqual({ ctaType: 'none' });
+    expect(normaliseGuide({ ctaType: '<script>' })).toEqual({ ctaType: 'none' });
+    expect(normaliseGuide({ ctaType: null })).toEqual({ ctaType: 'none' });
+    // not sent = not touched (old posts keep working, no card)
+    expect(normaliseGuide({ title: 'Hello there world' })).not.toHaveProperty('ctaType');
+    expect(ctaTypeOf(undefined)).toBe('none');
   });
 
   it('only lets a complete guide be published', () => {

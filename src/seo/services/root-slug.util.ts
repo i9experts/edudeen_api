@@ -20,6 +20,7 @@ export const ROOT_RESERVED_SEGMENTS = new Set<string>([
   'guides',
   'blog',
   'careers',
+  'courses',
 ]);
 
 /** A plausible store slug: lower-case letters, digits and dashes (what the slug generator produces). */

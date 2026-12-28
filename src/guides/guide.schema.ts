@@ -35,6 +35,8 @@ export class Guide {
   @Prop({ type: String, default: '' }) authorName: string;
   @Prop({ type: String, default: '' }) excerpt: string;
   @Prop({ type: String, default: '' }) category: string;
+  /** Optional call-to-action card at the end of a blog post. Missing / 'none' = no card (every older post). */
+  @Prop({ type: String, enum: ['none', 'seller'], default: 'none' }) ctaType: 'none' | 'seller';
 }
 export const GuideSchema = SchemaFactory.createForClass(Guide);
 GuideSchema.index({ status: 1, sortOrder: 1 });

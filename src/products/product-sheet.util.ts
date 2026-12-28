@@ -51,7 +51,9 @@ const BOOK_TYPE_LIST = [{ value: 'original', label: 'Original' }, { value: 'tran
 /** Same values and labels as the Add product form (web constants/resourceTypes.ts); digital only. */
 export const RESOURCE_TYPE_LIST = [
   { value: 'worksheet', label: 'Worksheet' }, { value: 'lesson', label: 'Lesson' }, { value: 'assessment', label: 'Assessment and revision' }, { value: 'activity_game', label: 'Activity, game or quiz' },
-  { value: 'unit_plan', label: 'Unit of work' }, { value: 'presentation', label: 'Presentation' }, { value: 'book_ebook', label: 'Book or e-book' }, { value: 'other', label: 'Other' },
+  { value: 'unit_plan', label: 'Unit of work' }, { value: 'presentation', label: 'Presentation' }, { value: 'book_ebook', label: 'Book or e-book' },
+  { value: 'past_paper', label: 'Past paper' }, { value: 'notes', label: 'Notes' }, { value: 'flashcards', label: 'Flashcards' }, { value: 'printable', label: 'Printable' },
+  { value: 'other', label: 'Other' },
 ];
 const BINDINGS = [{ value: 'paperback', label: 'Paperback' }, { value: 'hardcover', label: 'Hardcover' }, { value: 'spiral', label: 'Spiral' }];
 const CARD_STYLES = [{ value: 'book', label: 'Book cover' }, { value: 'flat', label: 'Plain photo' }];

@@ -14,8 +14,11 @@ export interface GuidePicks { categorySlugs: string[]; classFrom: string | null;
 export interface GuideInput {
   slug?: unknown; title?: unknown; metaTitle?: unknown; metaDescription?: unknown; targetKeyword?: unknown; keywords?: unknown;
   intro?: unknown; sections?: unknown; faqs?: unknown; picks?: unknown; topic?: unknown;
-  coverImage?: unknown; authorName?: unknown; excerpt?: unknown; category?: unknown;
+  coverImage?: unknown; authorName?: unknown; excerpt?: unknown; category?: unknown; ctaType?: unknown;
 }
+
+/** 'seller' = show the "Start selling on Edudeen" card under a blog post. Anything else (or missing) = no card. */
+export const ctaTypeOf = (v: unknown): 'none' | 'seller' => (v === 'seller' ? 'seller' : 'none');
 
 /** A page is either a keyword SEO guide (/guides) or an editorial blog post (/blog). Old documents have no kind = guide. */
 export type GuideKind = 'guide' | 'post';
@@ -82,6 +85,7 @@ export function normaliseGuide(b: GuideInput): GuideFields {
   if (b.authorName !== undefined) out.authorName = str(b.authorName, LIMITS.author).replace(/[<>]/g, '');
   if (b.excerpt !== undefined) out.excerpt = str(b.excerpt, LIMITS.excerpt).replace(/[<>]/g, '');
   if (b.category !== undefined) out.category = str(b.category, LIMITS.category).replace(/[<>]/g, '');
+  if (b.ctaType !== undefined) out.ctaType = ctaTypeOf(b.ctaType);
   if (b.coverImage !== undefined) {
     // '' / null removes the picture; otherwise it must be an image uploaded through Edudeen (same rule as review photos).
     out.coverImage = b.coverImage === '' || b.coverImage === null ? '' : (cleanImageUrls([b.coverImage], 1, 'cover image')[0] ?? '');

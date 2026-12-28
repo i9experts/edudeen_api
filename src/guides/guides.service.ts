@@ -8,7 +8,7 @@ import { CLASS_LEVELS, CLASS_VALUES, classIndex } from '../products/class-levels
 import { Guide } from './guide.schema';
 import { GUIDE_STARTERS } from './guide-starters';
 import { GuideAiService } from './guide-ai.service';
-import { coveredClasses, guideKindOf, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount, type GuideKind, type GuidePicks } from './guide.util';
+import { coveredClasses, ctaTypeOf, guideKindOf, guideMatchesBrowse, normaliseGuide, normalisePicks, publishProblems, slugify, wordCount, type GuideKind, type GuidePicks } from './guide.util';
 
 export interface GuideCard { name: string; slug: string; image: string | null; price: number | null; currency: string; store: string; storeSlug: string; rating: number; ratings: number }
 interface Cat { _id: string; name: string; slug: string; parentId: string | null }
@@ -316,6 +316,7 @@ export class GuidesService {
           classRange: null, picks: [] as GuideCard[], pickTotal: 0, links: [] as { label: string; path: string }[],
           related: others.map((o) => ({ slug: o.slug, title: o.title })),
           coverImage: g.coverImage || null, authorName: g.authorName || null, excerpt: g.excerpt || '', category: g.category || null,
+          ctaType: ctaTypeOf(g.ctaType),
         };
       }
       const p = normalisePicks(g.picks);
@@ -327,7 +328,7 @@ export class GuidesService {
         .map((o) => ({ o, score: (o.picks?.categorySlugs ?? []).filter((c: string) => p.categorySlugs.includes(c)).length }))
         .sort((a, b) => b.score - a.score).slice(0, 3).map(({ o }) => ({ slug: o.slug, title: o.title }));
       return {
-        kind: 'guide' as const, coverImage: null as string | null, authorName: null as string | null, excerpt: '', category: null as string | null,
+        kind: 'guide' as const, coverImage: null as string | null, authorName: null as string | null, excerpt: '', category: null as string | null, ctaType: 'none' as 'none' | 'seller',
         slug: g.slug, title: g.title, metaTitle: g.metaTitle || g.title, metaDescription: g.metaDescription, intro: g.intro,
         sections: g.sections ?? [], faqs: g.faqs ?? [], keywords: g.keywords ?? [], targetKeyword: g.targetKeyword ?? '',
         publishedAt: g.publishedAt, updatedAt: g.contentUpdatedAt ?? g.publishedAt ?? g.updatedAt, status: g.status,
