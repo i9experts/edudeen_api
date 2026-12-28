@@ -245,8 +245,8 @@ export class Product {
   binding: 'paperback' | 'hardcover' | 'spiral' | null;
 
   // Optional kind of resource (digital products; browse filter). null = not stated (all old products).
-  @Prop({ type: String, enum: ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'past_paper', 'notes', 'flashcards', 'printable', 'other'], default: null })
-  resourceType: 'worksheet' | 'lesson' | 'assessment' | 'activity_game' | 'unit_plan' | 'presentation' | 'book_ebook' | 'past_paper' | 'notes' | 'flashcards' | 'printable' | 'other' | null;
+  @Prop({ type: String, enum: ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'past_paper', 'notes', 'flashcards', 'printable', 'chart_poster', 'certificate', 'planner', 'other'], default: null })
+  resourceType: 'worksheet' | 'lesson' | 'assessment' | 'activity_game' | 'unit_plan' | 'presentation' | 'book_ebook' | 'past_paper' | 'notes' | 'flashcards' | 'printable' | 'chart_poster' | 'certificate' | 'planner' | 'other' | null;
 
   // Optional series (e.g. "Maths Workbook"). Products of the SAME store with the same series name are listed in a table
   // on the product page, ordered by seriesOrder. Old products: null.

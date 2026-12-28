@@ -1,7 +1,7 @@
 import { PRODUCT_LANGUAGES } from '../common/edu-filters.const';
 
 /** Resource types (what the product is) and file-type groups (what the buyer downloads). Pure helpers, no DB. */
-export const RESOURCE_TYPES = ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'past_paper', 'notes', 'flashcards', 'printable', 'other'] as const;
+export const RESOURCE_TYPES = ['worksheet', 'lesson', 'assessment', 'activity_game', 'unit_plan', 'presentation', 'book_ebook', 'past_paper', 'notes', 'flashcards', 'printable', 'chart_poster', 'certificate', 'planner', 'other'] as const;
 export type ResourceType = (typeof RESOURCE_TYPES)[number];
 
 export const FILE_TYPE_GROUPS = ['pdf', 'word', 'powerpoint', 'excel', 'image', 'zip', 'audio', 'video', 'other'] as const;
