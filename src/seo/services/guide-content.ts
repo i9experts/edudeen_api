@@ -59,7 +59,7 @@ export const BUYER_GUIDE: GuideSectionCopy[] = [
         'With COD you pay per parcel when it arrives.',
       ] },
       { id: 'b-refund', title: 'Refunds and returns', summary: 'Open the order and press the refund request on the item.', points: [
-        'Digital files: refundable only if you have not downloaded them.',
+        'Digital files: refundable if not downloaded, or if a broken file is not fixed 3 days after you report it.',
         'Physical items: after delivery. Choose a reason, write a short note (20+ characters) and add up to 3 photos if damaged.',
         'The seller and Edudeen review your request. You are notified of the decision.',
       ] },

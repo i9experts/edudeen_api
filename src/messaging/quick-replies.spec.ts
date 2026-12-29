@@ -66,7 +66,7 @@ describe('quick replies', () => {
 
   it('refund default makes no promise and points to the Returns policy', () => {
     const r = DEFAULT_QUICK_REPLIES.find(d => d.category === 'refund_policy')!;
-    expect(r.body).toMatch(/only if they have not been downloaded/);
+    expect(r.body).toMatch(/only if they have not been downloaded, or if a broken file/);
     expect(r.body).toMatch(/Returns policy/);
     expect(r.body).not.toMatch(/guarantee|always|full refund/i);
   });

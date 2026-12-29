@@ -93,6 +93,10 @@ export class RefundRequest {
   @Prop({ type: String, default: null })
   resolutionNotes: string | null;
 
+  /** Downloaded file the buyer reported as broken: only the Edudeen admin may approve or reject. */
+  @Prop({ type: Boolean, default: false })
+  fileProblem: boolean;
+
   // Tracking-only steps after approval (item_received, replacement_sent). Never moves money.
   @Prop({ type: String, enum: ['item_received', 'replacement_sent', null], default: null })
   followUp: 'item_received' | 'replacement_sent' | null;

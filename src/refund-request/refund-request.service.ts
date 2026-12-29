@@ -23,6 +23,8 @@ import { CreateRefundRequestDto, AdminRefundQueryDto } from './dto/refund-reques
 import { cleanRefundEvidence, REFUND_REASON_CODES } from './refund-evidence.util';
 import { cleanFollowUpNote, cleanRejectReason, requiredPreviousFollowUp, trailEntry } from './return-trail.util';
 import { cleanReturnShipment } from '../orders/return-shipment.util';
+import { FILE_REPORT_REASONS } from '../reports/dto/create-report.dto';
+import { fileRefundState, type FileRefundState } from './file-problem-refund.util';
 
 @Injectable()
 export class RefundRequestService {
@@ -65,6 +67,35 @@ export class RefundRequestService {
     return { order, sellerOrder };
   }
 
+  /** Whether a downloaded file may still be refunded because the buyer reported it (null = no). */
+  private async fileRefundFor(userId: string, order: any, item: any): Promise<FileRefundState | null> {
+    if (!item.productId) return null;
+    const rejected = await this.model.exists({ orderId: String(order._id), itemIds: String(item._id), status: 'rejected', isDelete: false });
+    if (rejected) return null;
+    const bought = new Date(order.paidAt ?? order.createdAt);
+    const report: any = await this.databaseService.repositories.reportModel
+      .findOne({ reporterId: userId, targetType: 'listing', targetId: String(item.productId), reason: { $in: [...FILE_REPORT_REASONS] }, createdAt: { $gte: bought } })
+      .sort({ createdAt: 1 }).select('createdAt').lean();
+    return fileRefundState(bought, report?.createdAt);
+  }
+
+  /** Buyer's downloaded items on one order that may (now or soon) be refunded for a file problem. */
+  async fileProblemOptions(userId: string, orderId: string) {
+    const order: any = await this.databaseService.repositories.orderModel.findOne({ _id: orderId, isDelete: false }).lean();
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.userId !== userId) throw new ForbiddenException('This order does not belong to you');
+    const data: { itemId: string; sellerOrderId: string; eligible: boolean; availableAt: Date }[] = [];
+    for (const so of order.sellerOrders ?? []) {
+      for (const item of so.items ?? []) {
+        if (item.type !== 'digital' || !(item.downloadCount > 0) || ['refunded', 'cancelled'].includes(item.status)) continue;
+        if (!(item.totalPrice > 0) || !isPackagePaid(order, so)) continue;
+        const state = await this.fileRefundFor(userId, order, item);
+        if (state) data.push({ itemId: String(item._id), sellerOrderId: String(so._id), ...state });
+      }
+    }
+    return { success: true, data };
+  }
+
   /** Buyer or seller requests a refund for specific item(s) within ONE
    *  sellerOrder of ONE order — never a proportional share of the whole
    *  order, so a multi-seller cart's refund can never spill onto a
@@ -93,6 +124,7 @@ export class RefundRequestService {
     // Parity with the older orders.service.ts#returnRequest guards — a
     // refund can't be requested for an undelivered order, a digital item
     // (non-returnable by nature), or an already-cancelled item.
+    let fileProblem = false;
     for (const item of items) {
       if (item.status === 'cancelled') {
         throw new BadRequestException(`Cancelled item "${item.name}" cannot be refunded`);
@@ -108,9 +140,17 @@ export class RefundRequestService {
           throw new BadRequestException(`"${item.name}" has not been paid for`);
         }
         if (role === 'user' && (item.downloadCount ?? 0) > 0) {
-          throw new BadRequestException(
-            `"${item.name}" has already been downloaded — please contact the seller or support for help`,
-          );
+          const state = await this.fileRefundFor(userId, order, item);
+          if (!state) {
+            throw new BadRequestException(
+              `"${item.name}" has already been downloaded — if the file is broken, use "Report a file problem" in My Library`,
+            );
+          }
+          if (!state.eligible) {
+            throw new BadRequestException(`The seller has until ${state.availableAt.toISOString().slice(0, 10)} to fix "${item.name}". You can request a refund after that.`);
+          }
+          if (items.length > 1) throw new BadRequestException('Request a refund for this file on its own');
+          fileProblem = true;
         }
         continue;
       }
@@ -144,6 +184,7 @@ export class RefundRequestService {
         requestedBy: userId,
         requestedByRole: role,
         reason,
+        ...(fileProblem ? { fileProblem: true } : {}),
         ...(evidence.reasonCode ? { reasonCode: evidence.reasonCode, note: evidence.note, evidenceImages: evidence.evidenceImages } : {}),
         status: 'pending',
         history: [trailEntry('requested', userId, role)],
@@ -181,7 +222,7 @@ export class RefundRequestService {
       this.tell(
         store?.sellerId ?? sellerOrder.sellerId, 'seller', NOTIFICATION_TYPES.REFUND_REQUESTED,
         'New refund request',
-        `A buyer asked for a refund on ${items.length} item(s) of order #${order.orderNumber} - ${reason.slice(0, 200)}`,
+        `A buyer asked for a refund on ${items.length} item(s) of order #${order.orderNumber} - ${reason.slice(0, 200)}${fileProblem ? ' (reported file problem: Edudeen will decide)' : ''}`,
         { orderId: dto.orderId, orderNumber: String(order.orderNumber ?? ''), storeId: sellerOrder.storeId, link: `/store/${sellerOrder.storeId}/returns` },
       );
     }
@@ -318,6 +359,10 @@ export class RefundRequestService {
     }
   }
 
+  private assertMayDecide(actorRole: 'seller' | 'admin', request: { fileProblem?: boolean }) {
+    if (request.fileProblem && actorRole !== 'admin') throw new ForbiddenException('Edudeen decides refund requests for a reported file problem');
+  }
+
   /**
    * Approves a pending refund request — computes the buyer-facing amount
    * from the order's own stored item totals (never today's live prices),
@@ -332,6 +377,7 @@ export class RefundRequestService {
     const existing = await this.model.findOne({ _id: requestId, isDelete: false }).lean();
     if (!existing) throw new NotFoundException('Refund request not found');
     await this.assertCanReview(actorRole, actorId, existing as any);
+    this.assertMayDecide(actorRole, existing as any);
 
     const request = await this.model.findOneAndUpdate(
       { _id: requestId, status: 'pending', isDelete: false },
@@ -730,6 +776,7 @@ export class RefundRequestService {
     const existing = await this.model.findOne({ _id: requestId, isDelete: false }).lean();
     if (!existing) throw new NotFoundException('Refund request not found');
     await this.assertCanReview(actorRole, actorId, existing as any);
+    this.assertMayDecide(actorRole, existing as any);
 
     const request = await this.model.findOneAndUpdate(
       { _id: requestId, status: 'pending', isDelete: false },

@@ -47,6 +47,14 @@ export class RefundRequestController {
     return this.refundRequestService.listMine(req.user.userId);
   }
 
+  // Buyer: downloaded files on this order that may be refunded because a file problem was reported.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Get('order/:orderId/file-problem')
+  async fileProblemOptions(@Req() req: any, @Param('orderId', ParseObjectIdPipe) orderId: string) {
+    return this.refundRequestService.fileProblemOptions(req.user.userId, orderId);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user', 'seller', 'admin')
   @Get('order/:orderId')
