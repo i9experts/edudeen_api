@@ -47,14 +47,15 @@ export class AdminExportsService {
     if (status) match.status = status;
     if (term) { const rx = { $regex: escapeRegex(term), $options: 'i' }; match.$or = [{ name: rx }, { email: rx }]; }
     if (range) match.createdAt = range;
-    const proj = { name: 1, email: 1, status: 1, createdAt: 1 };
+    if (query.institute === '1') match['institute.name'] = { $type: 'string', $ne: '' };
+    const proj = { name: 1, email: 1, status: 1, createdAt: 1, institute: 1 };
     const take = (model: any, label: string) => model.find(match, proj).sort({ createdAt: -1 }).limit(EXPORT_ROW_CAP + 1).lean().then((a: any[]) => a.map((x) => ({ ...x, roleLabel: label })));
     const [buyers, sellers] = await Promise.all([
       role === 'seller' ? [] : take(this.r.userModel, 'buyer'),
       role === 'buyer' ? [] : take(this.r.sellerModel, 'seller'),
     ]);
     const all = [...buyers, ...sellers].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt)).slice(0, EXPORT_ROW_CAP + 1);
-    return this.finish('users', ['Id', 'Name', 'Email', 'Role', 'Status', 'Joined'], all.map((u) => [String(u._id), u.name, u.email, u.roleLabel, u.status, iso(u.createdAt)]), query, actor);
+    return this.finish('users', ['Id', 'Name', 'Email', 'Role', 'Status', 'Joined', 'Institute', 'Institute city', 'NTN'], all.map((u) => [String(u._id), u.name, u.email, u.roleLabel, u.status, iso(u.createdAt), u.institute?.name ?? '', u.institute?.city ?? '', u.institute?.ntn ?? '']), query, actor);
   }
 
   async orders(query: any, actor?: ExportActor) {

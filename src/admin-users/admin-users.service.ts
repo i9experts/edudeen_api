@@ -68,8 +68,10 @@ export class AdminUsersService {
     if (query.status) match.status = query.status;
     if (query.search) {
       const rx = { $regex: escapeRegex(query.search), $options: 'i' };
-      match.$or = [{ name: rx }, { email: rx }];
+      match.$or = [{ name: rx }, { email: rx }, { 'institute.name': rx }];
     }
+    // Only buyers have an institute, so this also hides every seller row.
+    if (query.institute === '1') match['institute.name'] = { $type: 'string', $ne: '' };
     return match;
   }
 
@@ -132,6 +134,7 @@ export class AdminUsersService {
       role: row.roleLabel,
       plan: row.roleLabel === 'seller' ? planByStoreId.get(row.storeId) ?? 'starter' : 'free',
       status: row.status,
+      institute: row.institute?.name ?? null,
       createdAt: row.createdAt,
     }));
 

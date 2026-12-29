@@ -26,6 +26,7 @@ import * as appleSignin from 'apple-signin-auth';
 import { RedisService } from '../redis/redis.service';
 import { ActivityLogService } from 'src/activity-log/activity-log.service';
 import { phoneChangeInvalidatesVerification } from 'src/phone-verification/phone-otp.util';
+import { cleanInstitute } from 'src/users/institute.util';
 import { DevicesService, SessionMeta } from './devices.service';
 import { deviceLabel } from './devices.util';
 import { Seller2faService } from './seller-2fa.service';
@@ -1214,6 +1215,11 @@ export class AuthService {
       }
 
       const update: Record<string, any> = { ...dto };
+      // Institute details belong to buyer accounts only; validated, null clears.
+      if ('institute' in update) {
+        if (role === 'user') update.institute = cleanInstitute(update.institute);
+        else delete update.institute;
+      }
       if (typeof dto.phone === 'string' && role !== 'admin') {
         // A changed number is no longer the verified one: drop the flag so it must be verified again.
         const current: any = await userModel.findById(userId).select('phoneVerified phoneE164').lean();

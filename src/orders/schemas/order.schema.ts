@@ -692,6 +692,10 @@ export class Order {
   @Prop({ type: Boolean, default: false })
   giftWrap: boolean;
 
+  // Optional "billed to" school / institute shown on the invoice (set by the buyer, display only).
+  @Prop({ type: Object, default: null })
+  billTo: { name: string; ntn: string; city: string } | null;
+
   @Prop({ required: true })
   totalAmount: number;
 

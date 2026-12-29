@@ -39,6 +39,7 @@ import { deliveryIssueBlockedReason } from '../admin-orders/order-actions.util';
 import {
   buyerOrderStatus, buyerFeedbackFlags, isNotReceivedOpen, confirmReceivedBlockReason, notReceivedBlockReason, cleanNotReceivedReason,
 } from './order-delivery.util';
+import { cleanBillTo } from 'src/users/institute.util';
 import { escapeHtml, notificationEmailShell } from '../notifications/templates/notification-email.template';
 import { cleanRefundEvidence, REFUND_REASON_CODES, reasonDisplayLabel } from 'src/refund-request/refund-evidence.util';
 import { cleanFollowUpNote, cleanRejectReason, requiredPreviousFollowUp, trailEntry } from 'src/refund-request/return-trail.util';
@@ -2159,6 +2160,17 @@ export class OrdersService {
   }
 
   /** Buyer says "I received it". Record only: no status change and no money movement. */
+  /** Invoice "billed to" for the buyer's own order. Display only: no status, money or stock is touched. */
+  async setBillTo(userId: string, orderId: string, input: unknown) {
+    const billTo = cleanBillTo(input);
+    const res = await this.databaseService.repositories.orderModel.updateOne(
+      { _id: orderId, userId, isDelete: false },
+      { $set: { billTo } },
+    );
+    if (res.matchedCount === 0) throw new NotFoundException('Order not found');
+    return { success: true, message: billTo ? 'Invoice details saved' : 'Invoice details removed', data: { orderId, billTo } };
+  }
+
   async confirmReceived(userId: string, orderId: string, body: any) {
     const { order, so } = await this.findBuyerPackage(userId, orderId, body?.storeId);
     const blocked = confirmReceivedBlockReason(order, so);

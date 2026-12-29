@@ -21,7 +21,7 @@ describe('AdminExportsService', () => {
     const { svc } = make();
     const csv = await svc.users({}, { id: 'a1', name: 'Admin' });
     const lines = csv.split('\n');
-    expect(lines[0]).toBe('"Id","Name","Email","Role","Status","Joined"');
+    expect(lines[0]).toBe('"Id","Name","Email","Role","Status","Joined","Institute","Institute city","NTN"');
     expect(lines[1]).toContain('"s1"'); // the seller joined later
     expect(csv).toContain(`"'=cmd|calc"`);
     expect(csv).not.toMatch(/password|otp|token/i);

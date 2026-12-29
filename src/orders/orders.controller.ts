@@ -233,6 +233,19 @@ export class OrdersController {
     return this.ordersService.returnFollowUp(req.user.userId, orderId, body);
   }
 
+  /** Buyer sets (or clears with null) the school / institute shown as "Billed to" on the invoice. Display only. */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 30, ttl: 600_000 } })
+  @Put('bill-to/:orderId')
+  async setBillTo(
+    @Req() req: any,
+    @Param('orderId', ParseObjectIdPipe) orderId: string,
+    @Body() body: any,
+  ) {
+    return this.ordersService.setBillTo(req.user.userId, orderId, body?.billTo);
+  }
+
   /** Buyer confirms a delivered package arrived (body.storeId when the order has several stores). Record only. */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('user')

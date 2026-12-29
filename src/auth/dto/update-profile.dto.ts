@@ -1,5 +1,5 @@
 /* eslint-disable prettier/prettier */
-import { IsString, IsOptional, IsIn, IsNotEmpty, MaxLength, Matches } from 'class-validator';
+import { IsString, IsOptional, IsIn, IsNotEmpty, IsObject, MaxLength, Matches } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { SUPPORTED_CURRENCIES } from 'src/exchange-rate/schemas/exchange-rate.schema';
 
@@ -60,5 +60,11 @@ export class AuthUpdateProfileDto {
   @IsOptional()
   @Matches(/^[A-Z]{2}$/, { message: 'detectedCountry must be a 2-letter country code' })
   detectedCountry?: string;
+
+  // Buyer-only school / institute details (null clears). Validated in AuthService via cleanInstitute.
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsObject()
+  institute?: Record<string, unknown> | null;
 
 }

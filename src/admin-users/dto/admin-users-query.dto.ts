@@ -27,6 +27,12 @@ export class AdminUsersQueryDto {
   @MaxLength(100)
   search?: string;
 
+  // '1' = only buyers that saved school / institute details.
+  @ApiProperty({ enum: ['1'], required: false })
+  @IsOptional()
+  @IsIn(['1'])
+  institute?: '1';
+
   @ApiProperty({ required: false, default: 1 })
   @IsOptional()
   @Type(() => Number)

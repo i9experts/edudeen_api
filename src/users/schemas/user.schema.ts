@@ -52,6 +52,10 @@ export class User {
   @Prop({required: false })
   fcmToken: string;
 
+  // Optional school / institute details for invoices (buyers only). See users/institute.util.ts.
+  @Prop({ type: Object, default: null })
+  institute: { name: string; city: string; contactPerson: string; ntn: string } | null;
+
   @Prop({required: false , default: "active" })
   status: string;
 
