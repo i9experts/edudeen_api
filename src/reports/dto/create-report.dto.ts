@@ -19,6 +19,20 @@ export class ProductReportDto {
   note: string;
 }
 
+/** "Report a file problem" from My Library. All start with `file_` so they stay apart from product-page reports. */
+export const FILE_REPORT_REASONS = ['file_wont_open', 'file_wrong_content', 'file_missing_pages', 'file_other'] as const;
+
+export class FileReportDto {
+  @ApiProperty({ enum: FILE_REPORT_REASONS })
+  @IsIn(FILE_REPORT_REASONS as unknown as string[])
+  reason: string;
+
+  @ApiProperty({ minLength: 10, maxLength: 500 })
+  @IsString()
+  @MaxLength(1000)
+  note: string;
+}
+
 export class CreateReportDto {
   @ApiProperty({ enum: REPORT_TARGET_TYPES, description: "'listing' = product id, 'seller' = seller id (or a store id)" })
   @IsIn(REPORT_TARGET_TYPES as unknown as string[])

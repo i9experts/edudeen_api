@@ -117,3 +117,43 @@ describe('AdminModerationService.hideListing', () => {
     expect(unpublish).not.toHaveBeenCalled();
   });
 });
+
+describe('ReportsService.createFileReport', () => {
+  const download = { _id: PRODUCT, name: 'Maths Sheet', sellerId: SELLER, storeId: STORE, productType: 'digital', deliveryFormat: 'download' };
+  function make(o: { product?: any; owns?: boolean; duplicate?: boolean } = {}) {
+    const reportModel: any = {
+      exists: jest.fn().mockResolvedValue(o.duplicate ? { _id: OID(8) } : null),
+      countDocuments: jest.fn().mockResolvedValue(0),
+      create: jest.fn(async (d: any) => ({ _id: REPORT, ...d })),
+    };
+    const productModel: any = { findById: jest.fn(() => lean(o.product === undefined ? download : o.product)) };
+    const orderModel: any = { exists: jest.fn().mockResolvedValue(o.owns === false ? null : { _id: OID(9) }) };
+    const notifications = { notify: jest.fn() };
+    const svc = new ReportsService({ repositories: { reportModel, productModel, orderModel } } as any, { log: jest.fn() } as any, notifications as any);
+    return { svc, reportModel, orderModel, notifications };
+  }
+  const body = { reason: 'file_wont_open', note: 'The PDF shows an error when opened.' };
+
+  it('saves a file_* listing report, tells the seller and touches no order', async () => {
+    const { svc, reportModel, orderModel, notifications } = make();
+    await svc.createFileReport(USER, PRODUCT, body);
+    expect(orderModel.exists).toHaveBeenCalledWith(expect.objectContaining({ userId: USER, isPaid: true }));
+    expect(reportModel.create).toHaveBeenCalledWith(expect.objectContaining({ targetType: 'listing', reason: 'file_wont_open' }));
+    expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ recipientId: SELLER, recipientRole: 'seller' }));
+  });
+
+  it('403 for someone who did not buy it, 409 when already open', async () => {
+    const a = make({ owns: false });
+    await expect(a.svc.createFileReport(USER, PRODUCT, body)).rejects.toThrow('You can only report a file you have bought.');
+    const b = make({ duplicate: true });
+    await expect(b.svc.createFileReport(USER, PRODUCT, body)).rejects.toThrow(ConflictException);
+    expect(a.reportModel.create).not.toHaveBeenCalled();
+    expect(b.reportModel.create).not.toHaveBeenCalled();
+  });
+
+  it('404 for a physical product or a course', async () => {
+    for (const product of [{ ...download, productType: 'physical' }, { ...download, deliveryFormat: 'course' }, null]) {
+      await expect(make({ product }).svc.createFileReport(USER, PRODUCT, body)).rejects.toThrow(NotFoundException);
+    }
+  });
+});

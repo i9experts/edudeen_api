@@ -7,7 +7,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { ParseObjectIdPipe } from '../common/parse-object-id.pipe';
 import { ReportsService } from './reports.service';
-import { CreateReportDto, ProductReportDto } from './dto/create-report.dto';
+import { CreateReportDto, FileReportDto, ProductReportDto } from './dto/create-report.dto';
 
 @ApiTags('Reports')
 @ApiBearerAuth()
@@ -37,5 +37,14 @@ export class ProductReportsController {
   @Post(':id/report')
   report(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: ProductReportDto) {
     return this.reportsService.createProductReport(req.user.userId, id, dto);
+  }
+
+  /** My Library "Report a file problem" (owner of the download only). */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user')
+  @Throttle({ default: { limit: 5, ttl: 3_600_000 } })
+  @Post(':id/file-problem')
+  fileProblem(@Req() req: any, @Param('id', ParseObjectIdPipe) id: string, @Body() dto: FileReportDto) {
+    return this.reportsService.createFileReport(req.user.userId, id, dto);
   }
 }
