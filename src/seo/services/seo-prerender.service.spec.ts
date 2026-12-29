@@ -38,7 +38,16 @@ describe('SeoPrerenderService (crawler HTML)', () => {
     expect(html).toContain('<h2>Shop by class</h2>');
   });
 
-  it('static pages are all public, absolute-path routes of the web app', () => {
+  it('resource type pages: unknown, "other" and prototype keys are 404; an empty type is noindex', async () => {
+    const q: any = { sort: () => q, limit: () => q, select: () => q, lean: async () => [] };
+    const s = new SeoPrerenderService({ repositories: { productModel: { find: () => q } } } as any, {} as any, { buildBreadcrumbSchema: () => ({}) } as any, {} as any);
+    for (const bad of ['abc', 'other', 'constructor']) await expect(s.resourceType(bad)).rejects.toThrow('Resource type not found.');
+    const page = await s.resourceType('past_paper');
+    expect(page.canonical).toMatch(/\/resources\/past_paper$/);
+    expect(page.noindex).toBe(true);
+  });
+
+  it('static pages are all public,absolute-path routes of the web app', () => {
     for (const [slug, p] of Object.entries(STATIC_PAGES)) {
       expect(p.path).toBe(`/${slug}`);
       expect(p.title.length).toBeGreaterThan(5);

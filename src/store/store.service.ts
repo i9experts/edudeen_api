@@ -52,7 +52,7 @@ const RESERVED_STORE_SLUGS = new Set([
   'pricing', 'sellers', 'faq', 'privacy-policy', 'terms-of-service', 'seller-terms', 'store-invite', 'content-policy', 'report-violation', 'cookie-policy',
   'contact-us', 'account', 'marketplace', 'cart', 'checkout', 'order-success',
   'educationmarketplace', 'education', 'product', 'maintenance', 'login', 'register', 'onboard',
-  'forgot-password', 'verify-otp', 'new-password', 'seller', 'admin', 'store', 'blog', 'careers', 'guides', 'courses',
+  'forgot-password', 'verify-otp', 'new-password', 'seller', 'admin', 'store', 'blog', 'careers', 'guides', 'courses', 'free', 'resources',
 ]);
 
 // The CNAME target every seller's custom domain must point at — the ONE

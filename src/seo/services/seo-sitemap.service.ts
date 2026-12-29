@@ -7,7 +7,7 @@ import { DatabaseService } from 'src/database/databaseservice';
 import { QUEUE_NAMES, SEO_SITEMAP_REGENERATE_JOB } from 'src/queues/queue.constants';
 import { SITEMAP_URL_LIMIT_PER_CHUNK, SitemapType } from '../schemas/seo-sitemap-cache.schema';
 
-import { STATIC_PAGES } from './seo-prerender.service';
+import { RESOURCE_TYPE_LABELS, STATIC_PAGES } from './seo-prerender.service';
 import { buildBrowseCombos } from './browse-combos.util';
 import { SITE_ORIGIN } from '../site-origin';
 
@@ -130,11 +130,30 @@ export class SeoSitemapService implements OnApplicationBootstrap {
     const blogUrls = posts.length
       ? [{ loc: `${PLATFORM_ORIGIN}/blog` }, ...posts.map((g) => ({ loc: `${PLATFORM_ORIGIN}/blog/${g.slug}`, lastmod: g.updatedAt ?? undefined }))]
       : [];
-    const urls = [...staticUrls, ...guideUrls, ...blogUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
+    const landingUrls = (await this.landingPaths()).map((p) => ({ loc: `${PLATFORM_ORIGIN}${p}` }));
+    const urls = [...staticUrls, ...landingUrls, ...guideUrls,...blogUrls, ...pages.map((p: any) => ({ loc: `${PLATFORM_ORIGIN}/pages/${p.slug}`, lastmod: p.updatedAt })), ...browseUrls];
     await this.writeChunks('pages', null, urls);
   }
 
-  /** `/browse/:class[/:subject]` pages that have >= 1 live product (capped). A failure here must not break the rest of the sitemap. */
+  /** `/free` and `/resources/:type`, only the ones that have >= 1 live product. A failure must not break the sitemap. */
+  private async landingPaths(): Promise<string[]> {
+    try {
+      const { productModel, productVariantModel, storeModel } = this.db.repositories;
+      const liveStores = await storeModel.find({ status: 'active', isDelete: false }).select('_id').lean();
+      const live = { status: 'active', isDelete: false, isTest: { $ne: true }, 'seo.noindex': { $ne: true }, storeId: { $in: liveStores.map((s: any) => String(s._id)) } };
+      const freeIds = await productVariantModel.distinct('productId', { price: 0, isDelete: false });
+      const hasFree = freeIds.length ? await productModel.exists({ ...live, _id: { $in: freeIds } }) : null;
+      const types: unknown[] = await productModel.distinct('resourceType', live);
+      return [
+        ...(hasFree ? ['/free'] : []),
+        ...Object.keys(RESOURCE_TYPE_LABELS).filter((t) => types.includes(t)).map((t) => `/resources/${t}`),
+      ];
+    } catch {
+      return [];
+    }
+  }
+
+  /** `/browse/:class[/:subject]` pages that have >= 1 live product (capped).A failure here must not break the rest of the sitemap. */
   private async browseCombos() {
     try {
       const { productModel, categoryModel, storeModel } = this.db.repositories;

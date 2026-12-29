@@ -40,7 +40,15 @@ const trunc = (t: string | null | undefined, n: number) => (!t ? '' : t.length <
 const plain = (t: string | null | undefined) => String(t ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** Static public pages that bots can fetch: slug -> path, title, description, intro. */
-export const STATIC_PAGES: Record<string, { path: string; title: string; h1: string; description: string; intro: string }> = {
+/** `/resources/:type` pages ("other" has no page). Mirrors the web labels in constants/resourceTypes.ts. */
+export const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  worksheet: 'Worksheet', lesson: 'Lesson', assessment: 'Assessment and revision', activity_game: 'Activity, game or quiz',
+  unit_plan: 'Unit of work', presentation: 'Presentation', book_ebook: 'Book or e-book', past_paper: 'Past paper',
+  notes: 'Notes', flashcards: 'Flashcards', printable: 'Printable', chart_poster: 'Chart or poster',
+  certificate: 'Certificate or award', planner: 'Planner or template',
+};
+
+export const STATIC_PAGES:Record<string, { path: string; title: string; h1: string; description: string; intro: string }> = {
   about: { path: '/about', title: 'About Edudeen | Education marketplace', h1: 'About Edudeen', description: 'Edudeen is an education marketplace where teachers, scholars and publishers sell worksheets, books, digital downloads and courses.', intro: 'Edudeen is one education marketplace for teachers, scholars, academies and publishers. Every store is reviewed by our team and buyers always pay through Edudeen checkout.' },
   faq: { path: '/faq', title: 'Help Center and FAQs | Edudeen', h1: 'Frequently asked questions', description: 'Answers about orders, downloads, payments, refunds and selling on Edudeen.', intro: 'Find answers about orders, digital downloads, payments, refunds and selling on Edudeen.' },
   'contact-us': { path: '/contact-us', title: 'Contact Edudeen', h1: 'Contact us', description: 'Get in touch with the Edudeen team for help with orders, sellers or your account.', intro: 'Questions about an order, a seller or your account? Send us a message and the Edudeen team will reply.' },
@@ -374,6 +382,31 @@ ${children.length ? `<section><h2>Subcategories</h2><ul>${children.map((c) => `<
 ${guides.length ? `<section><h2>Guides for parents</h2><ul>${guides.map((g) => `<li><a href="${ORIGIN}/guides/${esc(g.slug)}">${esc(g.title)}</a> - ${esc(trunc(g.summary, 160))}</li>`).join('')}</ul></section>` : ''}
 ${this.listHtml(`${name} resources`, cards)}`;
     return { title: `${name} - worksheets, books & courses | Edudeen`, description, canonical, ogImage: DEFAULT_OG_IMAGE, ogType: 'website', noindex: cards.length === 0, jsonLd, body };
+  }
+
+  /** `/free`: products that have a price-0 variant. No products = `noindex`. */
+  async freeResources(): Promise<PrerenderPage> {
+    return this.landing('/free', 'Free resources', 'Free educational resources | Edudeen', 'Browse free resources on Edudeen for school students: worksheets, notes, books and more from sellers on the marketplace.', await this.freeCards(24));
+  }
+
+  /** `/resources/:type`: one resource type. Unknown type (or "other") -> NotFoundException (HTML 404). */
+  async resourceType(typeRaw: string): Promise<PrerenderPage> {
+    const type = String(typeRaw ?? '');
+    const label = Object.prototype.hasOwnProperty.call(RESOURCE_TYPE_LABELS, type) ? RESOURCE_TYPE_LABELS[type] : null;
+    if (!label) throw new NotFoundException('Resource type not found.');
+    const cards = await this.cards({ resourceType: type }, { purchaseCount: -1, createdAt: -1 }, 24);
+    return this.landing(`/resources/${type}`, label, `${label} resources | Edudeen`, `Browse ${label.toLowerCase()} resources on Edudeen for school students, from sellers on the marketplace.`, cards);
+  }
+
+  private landing(path: string, h1: string, title: string, description: string, cards: Card[]): PrerenderPage {
+    const canonical = `${ORIGIN}${path}`;
+    const jsonLd = [
+      this.schema.buildBreadcrumbSchema([{ name: 'Home', url: ORIGIN }, { name: h1, url: canonical }]),
+      ...(cards.length ? [this.itemListLd(h1, cards)] : []),
+    ];
+    const body = `<nav aria-label="Breadcrumb"><a href="${ORIGIN}/">Home</a> &gt; ${esc(h1)}</nav>
+<h1>${esc(h1)}</h1><p>${esc(description)}</p>${this.listHtml(h1, cards)}`;
+    return { title, description, canonical, ogImage: DEFAULT_OG_IMAGE, ogType: 'website', noindex: cards.length === 0, jsonLd, body };
   }
 
   /** /guides: every published guide. */
