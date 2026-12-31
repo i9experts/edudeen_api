@@ -687,7 +687,7 @@ export class OrdersService {
 
         const user = await userModel
           .findOne({ _id: order.userId })
-          .select('name email')
+          .select('name email isGuest guestContactEmail')
           .lean();
         const firstItem = so.items?.[0];
 
@@ -696,8 +696,13 @@ export class OrdersService {
           orderNumber: order.orderNumber,
           customer: {
             name: (user as any)?.name || 'Unknown',
-            email: (user as any)?.email || '',
+            // A guest's account email is a placeholder: show the email they gave (or none).
+            email:
+              ((user as any)?.isGuest
+                ? (user as any)?.guestContactEmail
+                : (user as any)?.email) || '',
           },
+          isGuestOrder: (order as any).isGuestOrder === true,
           product: firstItem?.name || '',
           // Number of lines in this store's package (web shows "×N" when > 1).
           itemCount: so.items?.length ?? 0,
