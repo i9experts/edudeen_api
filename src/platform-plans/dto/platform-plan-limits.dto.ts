@@ -24,6 +24,14 @@ export class PlatformPlanLimitsDto {
   @IsOptional() @Type(() => Number) @IsNumber() @Min(0) @Max(1)
   transactionFeeRate?: number;
 
+  @ApiProperty({ required: false, description: '-1 = unlimited' })
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-1)
+  maxActiveStoreBanners?: number;
+
+  @ApiProperty({ required: false, description: '-1 = unlimited' })
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-1)
+  maxActivePromotions?: number;
+
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() customDomainAllowed?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() whiteLabelAllowed?: boolean;
   @ApiProperty({ required: false }) @IsOptional() @IsBoolean() loyaltyProgramAllowed?: boolean;
