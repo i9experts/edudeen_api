@@ -129,8 +129,10 @@ export class DeliveryOfferService {
     const advanceMethods = this.advances ? await this.advances.anyMethod(checkout.currency).catch(() => false) : false;
     // Delivery already costs nothing (seller's own free delivery, a free zone): nothing to offer.
     const nothingToWaive = !choice && !(saving > 0);
+    // Under the minimum but the quoted delivery is already free: don't ask the buyer to add more. Needs a quoted line.
+    const alreadyFree = nothingToWaive && (e.eligible || (e.reason === 'minimum' && lines.length > 0));
     return {
-      eligible: e.eligible && !nothingToWaive, reason: nothingToWaive && e.eligible ? 'already_free' : e.reason, shortByPKR: e.shortByPKR, city,
+      eligible: e.eligible && !nothingToWaive, reason: alreadyFree ? 'already_free' : e.reason, shortByPKR: alreadyFree ? 0 : e.shortByPKR, city,
       choice, minOrderPKR: s.minOrderPKR, advancePercent: s.advancePercent, payWithinHours: s.payWithinHours,
       currency: checkout.currency, saving, totalIfFree,
       advanceAmount: advanceAmount(totalIfFree, s.advancePercent, checkout.currency),

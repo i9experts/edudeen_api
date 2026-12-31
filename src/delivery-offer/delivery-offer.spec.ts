@@ -132,6 +132,15 @@ describe('checkout popup choice', () => {
     await expect(t.svc.setChoice('u1', c._id, 'online')).rejects.toThrow(/already free/);
   });
 
+  it('under the minimum: never says "add more" when delivery is already free, still does when a fee applies', async () => {
+    const free = checkoutDoc({ subtotal: 720, shippingByStore: [{ storeId: 'a', fee: 0, baseFee: 0, discountPercent: 0 }], shippingFee: 0, totalAmount: 720 });
+    expect(await svcWith({ checkout: free }).svc.checkoutView(free)).toMatchObject({ eligible: false, reason: 'already_free', shortByPKR: 0 });
+    const paid = checkoutDoc({ subtotal: 720 });
+    expect(await svcWith({ checkout: paid }).svc.checkoutView(paid)).toMatchObject({ eligible: false, reason: 'minimum', shortByPKR: 280 });
+    const unquoted = checkoutDoc({ subtotal: 720, shippingByStore: [], shippingFee: 0 });
+    expect(await svcWith({ checkout: unquoted }).svc.checkoutView(unquoted)).toMatchObject({ reason: 'minimum', shortByPKR: 280 });
+  });
+
   it('refuses outside the city or below the minimum, with how much to add', async () => {
     await expect(svcWith({ checkout: checkoutDoc({ subtotal: 900 }) }).svc.setChoice('u1', '507f1f77bcf86cd799439011', 'online')).rejects.toThrow(/Add PKR 100 more/);
     await expect(svcWith({ checkout: checkoutDoc(), zoneCity: 'Lahore' }).svc.setChoice('u1', '507f1f77bcf86cd799439011', 'online')).rejects.toThrow(/not available/);
