@@ -1930,6 +1930,7 @@ export class OrdersService {
         note: r.note ?? null,
         evidenceImages: r.evidenceImages ?? [],
         followUp: r.followUp ?? null,
+        edudeenDecides: !!r.fileProblem,
         reasonLabel: reasonDisplayLabel(r.reasonCode, r.reason),
       });
     }
