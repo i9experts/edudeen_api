@@ -1,6 +1,8 @@
 # Edudeen social autopilot — daily playbook
 
-Every day at about 8 PM Pakistan time, a scheduled Claude session follows this playbook. It designs one post and publishes it to the **Edudeen Facebook Page**. Publishing is fully automatic: no approval step.
+On **Wednesday, Friday and Sunday** at about 8 PM Pakistan time, a scheduled Claude session follows this playbook. It designs one post and publishes it to the **Edudeen Facebook Page**. Publishing is fully automatic: no approval step.
+
+**Monday, Tuesday, Thursday and Saturday are reel days** (owner's decision, 31 Dec 2026). The team posts its own "Ek Sawal, Ek Kitaab" reels on those days (scripts in `reels/`), and the autopilot posts nothing.
 
 **Facebook only for now** (owner's decision, 3 Dec 2026). Always publish with `--facebook-only`, and don't post to Instagram even if it becomes linked, until the owner asks.
 
@@ -14,17 +16,18 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - Exit code 0 means today's post is already live: stop and report that.
    - Exit code 1 means continue.
    - If it fails with an authentication or permission error, stop. Report the exact error and that nothing was posted. The Page token may have expired.
-3. **Choose today's format** from the owner-approved weekly mix (8 Dec 2026). Use the weekday in Asia/Karachi:
+3. **Choose today's format** from the owner-approved weekly mix (31 Dec 2026: 2 product posts a week). Use the weekday in Asia/Karachi:
 
    | Day | Format | Layout file |
    |---|---|---|
-   | Mon, Wed, Sat | Product Highlight | `layouts/highlight.js` |
-   | Tue, Thu | Spotlight | `layouts/spotlight.js` |
+   | Wed | Product Highlight | `layouts/highlight.js` |
    | Fri | Jumu'ah quote | `quote` layout, gold theme |
-   | Sun, odd ISO week | This or That | `layouts/versus.js` |
-   | Sun, even ISO week | Top Shelf | `layouts/shelf.js` |
+   | Sun, odd ISO week | Spotlight | `layouts/spotlight.js` |
+   | Sun, even ISO week | This or That | `layouts/versus.js` |
+   | Mon, Tue, Thu, Sat | **Reel day: post nothing.** Stop and report "Reel day: no autopilot post". | — |
 
    - Get the ISO week number with `date +%V`.
+   - Top Shelf (`layouts/shelf.js`) is kept for special occasions only, e.g. a back-to-school or Ramadan list, in place of the Sunday post.
    - A seasonal moment (Ramadan, Eid, back to school, exams, holidays) changes the theme of the hook and the products picked, never the format.
 4. **Pick the products.**
    - First run `node publish.js recent 30 > out/recent.json`. Then run the picker for today's format:
@@ -64,14 +67,15 @@ Every day at about 8 PM Pakistan time, a scheduled Claude session follows this p
    - If the script reports `overflow: true` or exits 3, shorten the text and render again.
    - **Always open the PNG and check it** before publishing: covers load, no text overlaps or is clipped, and it looks polished.
 6. **Write the caption** to `out/<date>.txt`:
-   - English first.
-     - Open with a hook: a question or a bold line.
-     - Follow with 2–4 short lines.
+   - **Roman Urdu first.** The Page's audience responds best to the natural Roman Urdu its best reels use.
+     - Open with a hook: a parent's question or a bold line, e.g. "Bacha mobile chhorta nahi?"
+     - Follow with 2–4 short lines in Roman Urdu.
+     - Then one short English line for non-Urdu readers.
      - End with an engagement ask that suits the format:
        - This or That: "Comment A or B 👇"
        - Top Shelf: "Save this for your next order 🔖" or "Which number would you pick?"
-       - Highlight and Spotlight: "Tag a parent who needs this" or "Order now", with the link.
-   - Then a blank line and a short Urdu version (1–2 lines, natural Urdu, not word-for-word).
+       - Highlight and Spotlight: a question people can answer in one word or number (e.g. "Aap ke bachay ki umar? Comment mein likhiye 👇"), plus "Order karein" with the link.
+   - Then a blank line and one short line in Urdu script (natural Urdu, not word-for-word).
    - For product posts: say who each book or product is for and why it's worth having (from its title, author or publisher, and category; never invent contents). Name the seller and the price.
    - Then the link(s): the product page URL(s) from `pick.json` (`https://www.edudeen.com/product/<slug>`), with `?utm_source=facebook_instagram&utm_medium=social&utm_campaign=daily_post` added. For a collection, list each product with its link. The caption must contain `edudeen.com`. 
    - Then 4–8 hashtags, always including `#Edudeen`.
