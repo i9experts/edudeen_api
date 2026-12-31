@@ -23,7 +23,8 @@ export interface GuestOrderInput {
     state: string;
     zipCode: string;
   };
-  shippingZoneId: string;
+  /** Optional: most deliveries are priced per seller (no zones); a zone id from getShippingZones when the site uses zones. */
+  shippingZoneId: string | null;
 }
 
 const OBJECT_ID = /^[a-f0-9]{24}$/i;
@@ -107,10 +108,11 @@ export function parseGuestOrder(body: any): GuestOrderInput {
   const state = text(a.state, 80) ?? city;
   const zipCode = text(a.zipCode, 12) ?? '00000';
 
-  const shippingZoneId =
-    typeof body.shippingZoneId === 'string' ? body.shippingZoneId : '';
-  if (!OBJECT_ID.test(shippingZoneId))
+  const zoneRaw =
+    typeof body.shippingZoneId === 'string' ? body.shippingZoneId.trim() : '';
+  if (zoneRaw && !OBJECT_ID.test(zoneRaw))
     throw new BadRequestException('Please choose your delivery area');
+  const shippingZoneId = zoneRaw || null;
 
   return {
     lines: [...merged.values()],

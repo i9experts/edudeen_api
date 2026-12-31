@@ -84,7 +84,13 @@ function getSmtpTransport() {
 }
 
 /** Sends one email; throws with a descriptive message on failure. Returns the provider's message id. */
+/** Addresses that can never receive mail (reserved .invalid TLD, e.g. guest-checkout placeholders): skipped, never sent. */
+export function undeliverable(to: string | null | undefined): boolean {
+  return /\.invalid$/i.test(String(to ?? '').trim());
+}
+
 export async function sendMail(mail: OutgoingMail): Promise<string> {
+  if (undeliverable(mail.to)) return 'skipped:undeliverable';
   const configured = await configuredSender();
   const from = sender(configured);
   if (!from.email)

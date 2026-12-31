@@ -150,11 +150,9 @@ describe('GuestCheckoutService.placeCodOrder', () => {
       buyNow: { productId: P, variantId: V, quantity: 1 },
       addressId: 'addr1',
       currencyPreference: 'PKR',
+      shippingZoneId: Z,
     });
-    expect(checkoutService.addShippingInCheckout).toHaveBeenCalledWith(
-      GUEST_ID,
-      { checkoutId: 'co1', shippingZoneId: Z },
-    );
+    expect(checkoutService.addShippingInCheckout).not.toHaveBeenCalled();
     expect(paymentService.codPayment).toHaveBeenCalledWith(GUEST_ID, {
       checkoutId: 'co1',
     });
@@ -201,6 +199,7 @@ describe('GuestCheckoutService.placeCodOrder', () => {
     expect(checkoutService.createCheckout).toHaveBeenCalledWith(GUEST_ID, {
       addressId: 'addr1',
       currencyPreference: 'PKR',
+      shippingZoneId: Z,
     });
     expect(cartService.clearAllCarts).toHaveBeenCalledTimes(2); // before and after
   });

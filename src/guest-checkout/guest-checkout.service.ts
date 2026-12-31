@@ -113,6 +113,9 @@ export class GuestCheckoutService {
           },
           addressId,
           currencyPreference: 'PKR',
+          ...(input.shippingZoneId
+            ? { shippingZoneId: input.shippingZoneId }
+            : {}),
         };
       } else {
         await this.cartService.clearAllCarts(userId);
@@ -123,7 +126,13 @@ export class GuestCheckoutService {
             quantity: l.quantity,
           });
         }
-        checkoutBody = { addressId, currencyPreference: 'PKR' };
+        checkoutBody = {
+          addressId,
+          currencyPreference: 'PKR',
+          ...(input.shippingZoneId
+            ? { shippingZoneId: input.shippingZoneId }
+            : {}),
+        };
       }
 
       const created: any = await this.checkoutService.createCheckout(
@@ -149,10 +158,8 @@ export class GuestCheckoutService {
         );
       }
 
-      await this.checkoutService.addShippingInCheckout(userId, {
-        checkoutId,
-        shippingZoneId: input.shippingZoneId,
-      });
+      // Delivery is priced by createCheckout itself: with a zone when one was chosen, else each seller's own delivery
+      // charge (the same as the signed-in checkout, which never calls addShippingInCheckout separately).
       const placed: any = await this.paymentService.codPayment(userId, {
         checkoutId,
       });

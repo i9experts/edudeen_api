@@ -53,6 +53,11 @@ export interface CheckoutTrust {
   orderValuePKR: number;
 }
 
+/** Guest checkout: no phone code and no online advance (the guest cannot sign in); the order is held for a confirmation call. */
+export function guestTrust(t: CheckoutTrust): CheckoutTrust {
+  return { ...t, otpRequired: false, advance: null, hold: true, holdReason: t.holdReason ?? 'Guest order, phone not confirmed: call the buyer before dispatch' };
+}
+
 /** Variants a phone may be stored in across addresses and accounts. */
 export function phoneVariants(e164: string | null): string[] {
   if (!e164) return [];
@@ -276,6 +281,11 @@ export class TrustService {
     });
     if (!t || opts.byAdmin) return t;
     if (!t.codAllowed) throw new BadRequestException(t.reason ?? 'Cash on delivery is not available for this order. Please pay online.');
+    // A guest (no-account) buyer cannot enter a phone code or pay an advance online: hold the order for the team to call instead.
+    if (t.otpRequired || t.advance) {
+      const guest: any = await this.r.userModel.findById(userId).select('isGuest').lean().catch(() => null);
+      if (guest?.isGuest) return guestTrust(t);
+    }
     if (t.otpRequired) {
       throw new ConflictException({ statusCode: 409, code: 'COD_OTP_REQUIRED', message: `Please confirm your phone ${t.phoneMasked ?? ''} with the code we send you, then place the order.`.replace('  ', ' '), phoneMasked: t.phoneMasked });
     }

@@ -810,7 +810,7 @@ export class OrdersService {
 
     const user: any = await userModel
       .findOne({ _id: order.userId })
-      .select('name email phone')
+      .select('name email phone isGuest guestContactEmail')
       .lean();
 
     // Show the SKU snapshotted on the order at checkout (same value the buyer's invoice shows); the variant's live SKU is only a fallback for old orders without one.
@@ -872,9 +872,12 @@ export class OrdersService {
         paymentType: order.paymentType,
         customer: {
           name: user?.name || 'Unknown',
-          email: user?.email || '',
+          // Guest checkout accounts store a placeholder address: show the email the guest typed, if any.
+          email: (user?.isGuest ? user?.guestContactEmail : user?.email) || '',
           phone: user?.phone || null,
         },
+        // Ordered without an account (guest Cash on Delivery): the phone is not verified, confirm by call before dispatch.
+        isGuestOrder: order.isGuestOrder === true,
         shippingAddress: order.shippingAddress ?? null,
         deliveryType: order.deliveryType ?? null,
         pickupPoint: order.pickupPoint ?? null,

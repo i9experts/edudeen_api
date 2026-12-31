@@ -37,6 +37,13 @@ describe('parseGuestOrder', () => {
       zipCode: '00000',
     });
     expect(r.shippingZoneId).toBe(Z);
+    // No zones on the site: delivery is priced per seller.
+    expect(
+      parseGuestOrder(valid({ shippingZoneId: '' })).shippingZoneId,
+    ).toBeNull();
+    expect(
+      parseGuestOrder(valid({ shippingZoneId: undefined })).shippingZoneId,
+    ).toBeNull();
   });
 
   it('merges repeated lines for the same product option', () => {
@@ -81,7 +88,7 @@ describe('parseGuestOrder', () => {
     ],
     ['short address', { address: { addressLine1: 'x', city: 'Lahore' } }],
     ['missing city', { address: { addressLine1: 'House 12, Street 4' } }],
-    ['missing delivery zone', { shippingZoneId: '' }],
+    ['invalid delivery zone', { shippingZoneId: 'zone-1' }],
     ['filled honeypot', { website: 'http://spam.example' }],
   ])('rejects %s', (_label, over) => {
     expect(() => parseGuestOrder(valid(over))).toThrow(BadRequestException);
