@@ -90,8 +90,9 @@ export function buildReturnDetail(args: {
       history, requestedAt, requestedByRole: source === 'refund' ? refund.requestedByRole : 'user',
       status, reviewedAt: source === 'refund' ? refund.reviewedAt : null,
     }),
+    edudeenDecides: !!refund?.fileProblem,
     actions: {
-      canReview: status === 'open',
+      canReview: status === 'open' && !refund?.fileProblem,
       canMarkReceived: canStep('item_received'),
       canMarkReplacementSent: canStep('replacement_sent'),
     },

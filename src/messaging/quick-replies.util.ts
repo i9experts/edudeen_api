@@ -23,6 +23,6 @@ export const DEFAULT_QUICK_REPLIES: Array<{ title: string; body: string; categor
   {
     title: 'Refund policy',
     category: 'refund_policy',
-    body: 'Hi {buyer_name}, digital files are refundable only if they have not been downloaded, and physical items only after delivery. Please see the Returns policy on Edudeen for the full rules, and you can send the request from your order page.',
+    body: 'Hi {buyer_name}, digital files are refundable only if they have not been downloaded, or if a broken file is not fixed, and physical items only after delivery. Please see the Returns policy on Edudeen for the full rules, and you can send the request from your order page.',
   },
 ];

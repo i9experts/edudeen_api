@@ -1113,6 +1113,10 @@ export class SellerPlatformSubscriptionsService {
         sub.platformPlanId = (freePlan as any)._id.toString();
         sub.amountUSD = 0;
         sub.status = 'active';
+      } else {
+        // No active free plan to move to: leave the record as it is. Clearing the date here used to
+        // leave a 'trialing' subscription with no end date ("ends Invalid Date").
+        continue;
       }
       sub.trialEndsAt = null;
       await sub.save();
