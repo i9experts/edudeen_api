@@ -119,6 +119,7 @@ describe('wishlist', () => {
     expect(res.data.product.digital).toEqual({
       fileCount: 1,
       fileFormats: [],
+      fileSizeTotal: null,
       previewAvailable: false,
     });
     expect(JSON.stringify(res)).not.toMatch(
