@@ -32,6 +32,8 @@ export interface ReturnsListRow {
   evidenceImages?: string[];
   /** Tracking-only step after approval (item_received | replacement_sent); null when none. */
   followUp?: string | null;
+  /** Refund for a reported broken file: only Edudeen approves or rejects it (the seller cannot). */
+  edudeenDecides?: boolean;
   /** Reason as the seller should read it (current list, legacy code, or the free text as stored). */
   reasonLabel?: string;
 }
