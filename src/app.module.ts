@@ -27,6 +27,7 @@ import { RefundRequestModule } from './refund-request/refund-request.module';
 import { CheckoutModule } from './checkout/checkout.modoule';
 import { OrdersModule } from './orders/orders.module';
 import { PaymentModule } from './payment/payment.module';
+import { GuestCheckoutModule } from './guest-checkout/guest-checkout.module';
 import { StoreModule } from './store/store.module';
 import { InventoryModule } from './inventory/inventory.module';
 import { RatingModule } from './rating/rating.module';
@@ -151,6 +152,7 @@ import { StatutoryModule } from './statutory/statutory.module';
     OrdersModule,
     // OrdersModule,
     PaymentModule,
+    GuestCheckoutModule,
     // PaymentProcessingModule,
     StoreModule,
     InventoryModule,
