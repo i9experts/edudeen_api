@@ -118,6 +118,10 @@ describe('addressWarnings', () => {
     const codes = addressWarnings({ ...good, addressLine1: 'House 5', zipCode: '7530', phoneNumber: '03001234567' }, '03343413883').map(w => w.code);
     expect(codes).toEqual(['short_address', 'no_area', 'bad_postal', 'phone_mismatch']);
   });
+  it('a pickup-point parcel is not flagged for having no postal code', () => {
+    const codes = addressWarnings({ ...good, addressLine2: 'Pickup point: Gulshan Hub', zipCode: '-' }, good.phoneNumber).map(w => w.code);
+    expect(codes).not.toContain('bad_postal');
+  });
   it('no address = no warnings', () => {
     expect(addressWarnings(null, '0300')).toEqual([]);
   });

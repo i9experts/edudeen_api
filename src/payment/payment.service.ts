@@ -35,6 +35,9 @@ import type { CodCollector } from 'src/checkout/courier-settings.util';
 import type { HostedRedirect, VerifiedCallback } from './providers/payment-provider.types';
 import { WalletService } from '../wallet/wallet.service';
 
+/** Order.shippingAddress.zipCode is required; pickup-point parcels carry this instead of the buyer's zip. */
+export const PICKUP_ZIP_PLACEHOLDER = '-';
+
 /** The id of the Order that actually holds this store's items (a checkout yields up to two Orders —
  *  digital and physical — and a gift card / reward voucher belongs to ONE store). Falls back to the
  *  first Order only if no sub-order matches. */
@@ -2350,7 +2353,8 @@ export class PaymentService {
             addressLine2: `Pickup point: ${pp.name}`,
             city: pp.city,
             state: pp.province || address.state,
-            zipCode: address.zipCode,
+            // A pickup point has no postal code; the buyer's own zip would print a wrong one on the parcel label.
+            zipCode: PICKUP_ZIP_PLACEHOLDER,
             country: shippingAddress.country,
           };
         }

@@ -72,7 +72,9 @@ export function addressWarnings(addr: AddressInput | null | undefined, buyerPhon
   if (!hasStreetOrArea(street)) {
     out.push({ code: 'no_area', text: 'Address has no street or area name.' });
   }
-  if (!isValidPkPostal(addr.zipCode)) {
+  // Pickup-point parcels carry no postal code (the address line 2 is "Pickup point: <name>"), so don't flag one.
+  const isPickup = /^pickup point:/i.test((addr.addressLine2 ?? '').trim());
+  if (!isPickup && !isValidPkPostal(addr.zipCode)) {
     out.push({ code: 'bad_postal', text: 'Postal code is not a valid 5-digit Pakistan code.' });
   }
   if (phonesMismatch(buyerPhone, addr.phoneNumber)) {
