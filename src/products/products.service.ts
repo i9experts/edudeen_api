@@ -194,10 +194,11 @@ export class ProductsService {
     const productIds = products.map((p) => p._id.toString());
     const storeIds = [...new Set(products.map((p) => p.storeId).filter(Boolean).map(String))];
     const sellerIds = [...new Set(products.map((p) => p.sellerId).filter(Boolean))];
+    const storeSlugMap = new Map<string, string>();
     const [variants, sellers, storeNameMap, holidayMap, withSummary, campaignsByStore, premiumSettings] = await Promise.all([
       productVariantModel.find({ productId: { $in: productIds }, status: 'active', isDelete: false }).lean(),
       sellerModel.find({ _id: { $in: sellerIds } }).select('name isVerified').lean(),
-      resolveStoreNames(storeModel, storeIds),
+      resolveStoreNames(storeModel, storeIds, storeSlugMap),
       resolveStoreHolidays(storeModel, storeIds),
       this.attachCourseSummary(products),
       this.loadCampaignsForStores(storeIds, customerId),
@@ -216,6 +217,7 @@ export class ProductsService {
         // Buyers see the STORE, never the seller's personal name (seller name only if a store name is missing).
         sellerName: storeNameMap.get(String(p.storeId)) ?? (seller ? seller.name : null),
         storeName: storeNameMap.get(String(p.storeId)) ?? null,
+        storeSlug: storeSlugMap.get(String(p.storeId)) ?? null,
         storeHoliday: holidayMap.get(String(p.storeId)) ?? null,
         sellerVerified: seller ? !!seller.isVerified : false,
         variants: variantMap[p._id.toString()] || [],

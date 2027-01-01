@@ -22,17 +22,20 @@ export async function resolveStoreHolidays(
 /**
  * Batch-resolves store names for a page of products with ONE query
  * (never one per product). Returns storeId -> name; unknown ids are absent.
+ * Pass `slugs` to also collect storeId -> slug from the same query (cards link the name to the store page).
  */
 export async function resolveStoreNames(
   storeModel: { find: (filter: any) => { select: (f: string) => { lean: () => Promise<any[]> } } },
   storeIds: Array<string | null | undefined>,
+  slugs?: Map<string, string>,
 ): Promise<Map<string, string>> {
   const ids = [...new Set(storeIds.filter((id): id is string => !!id).map(String))];
   const names = new Map<string, string>();
   if (!ids.length) return names;
-  const stores = await storeModel.find({ _id: { $in: ids } }).select('name').lean();
+  const stores = await storeModel.find({ _id: { $in: ids } }).select('name slug').lean();
   for (const s of stores) {
     if (s?.name) names.set(String(s._id), s.name);
+    if (s?.slug) slugs?.set(String(s._id), s.slug);
   }
   return names;
 }
