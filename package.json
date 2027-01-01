@@ -37,7 +37,7 @@
     "fix:home-cards:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-cards.ts --apply",
     "fix:home-card-tiles": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-card-tiles.ts",
     "fix:home-card-tiles:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-home-card-tiles.ts --apply",
-    "fix:slugs":"node --env-file=.env --experimental-strip-types src/scripts/fix-product-slugs.ts",
+    "fix:slugs": "node --env-file=.env --experimental-strip-types src/scripts/fix-product-slugs.ts",
     "fix:slugs:apply": "node --env-file=.env --experimental-strip-types src/scripts/fix-product-slugs.ts --apply",
     "seed:categories:apply": "node --env-file=.env --experimental-strip-types src/scripts/seed-education-categories.ts --apply",
     "migrate:global-categories": "node --env-file=.env --experimental-strip-types src/scripts/migrate-global-categories.ts --settings --reorder",
@@ -148,27 +148,5 @@
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
-  },
-  "jest": {
-    "moduleFileExtensions": [
-      "js",
-      "json",
-      "ts"
-    ],
-    "rootDir": "src",
-    "modulePaths": [
-      "<rootDir>/.."
-    ],
-    "testRegex": ".*\\.spec\\.ts$",
-    "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
-    },
-    "collectCoverageFrom": [
-      "**/*.(t|j)s"
-    ],
-    "coverageDirectory": "../coverage",
-    "testEnvironment": "node",
-    "maxWorkers": 2,
-    "workerIdleMemoryLimit": "512MB"
   }
 }

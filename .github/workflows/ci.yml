@@ -19,8 +19,7 @@ jobs:
         continue-on-error: true
       - run: npx tsc --noEmit -p tsconfig.json
       - run: npx nest build
-      # Unit specs: non-blocking until verified in CI (some specs need mongodb-memory-server binaries / replica set).
-      - run: npx jest --runInBand --testPathIgnorePatterns integration replica
-        continue-on-error: true
+      # Unit specs: a failing spec now fails the build (same config as `npm run test:lowmem`).
+      - run: npx jest --config jest.config.cjs --runInBand --testPathIgnorePatterns integration replica
         env:
           NODE_OPTIONS: --max-old-space-size=4096
