@@ -19,6 +19,7 @@ import { AiService } from './core/ai.service';
 import { TextGenerationService } from './providers/text-generation.service';
 import { SmartSearchService } from './features/smart-search.service';
 import { AssistantService } from './features/assistant.service';
+import { StudyBuddyService } from './features/study-buddy.service';
 import { ReviewsAiService } from './features/reviews-ai.service';
 import { TranslateService, TranslateDirection } from './features/translate.service';
 import { CodRiskService } from './features/cod-risk.service';
@@ -101,6 +102,7 @@ export class AiPublicController {
     private readonly ai: AiService, private readonly flags: AiFlagsService, private readonly textGen: TextGenerationService,
     private readonly search: SmartSearchService, private readonly assistant: AssistantService, private readonly reviews: ReviewsAiService,
     private readonly imageEnhance: ImageEnhanceService, private readonly tts: TtsService, private readonly semantic: SemanticIndexService,
+    private readonly studyBuddy: StudyBuddyService,
   ) {}
 
   /** The web app hides AI UI unless `available && features[x]`. */
@@ -131,6 +133,22 @@ export class AiPublicController {
   chat(@Req() req: any, @Body() body: { messages?: unknown }) {
     const buyerId = req.user?.role === 'user' ? req.user.userId : null;
     return this.assistant.chat(buyerId, body?.messages);
+  }
+
+  /** Study Buddy: chat about a resource the signed-in learner owns (or the seller's own). */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user', 'seller')
+  @Throttle({ default: { limit: 12, ttl: 60_000 } })
+  @Post('study-buddy/:idOrSlug')
+  study(@Req() req: any, @Param('idOrSlug') idOrSlug: string, @Body() body: { messages?: unknown }) {
+    return this.studyBuddy.chat(req.user.userId, idOrSlug, body?.messages);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('user', 'seller')
+  @Get('study-buddy/prompts')
+  studyPrompts() {
+    return this.studyBuddy.quickPrompts();
   }
 
   @Throttle({ default: { limit: 60, ttl: 60_000 } })

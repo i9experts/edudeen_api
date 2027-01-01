@@ -25,6 +25,7 @@ export const AI_FEATURE_DEFS = {
   smart_search:      { label: 'Smart search',              group: 'platform', credits: 0 },
   receipt_ocr:       { label: 'Bank-transfer receipt reading', group: 'platform', credits: 0 },
   shopping_assistant:{ label: 'Buyer shopping assistant',  group: 'platform', credits: 0 },
+  study_buddy:       { label: 'Study Buddy (learners who own the resource)', group: 'platform', credits: 0 },
   cod_risk:          { label: 'COD risk explanation',      group: 'platform', credits: 0 },
   review_summary:    { label: 'Review summaries',          group: 'platform', credits: 0 },
   ask_data:          { label: 'Admin ask-your-data',       group: 'platform', credits: 0 },

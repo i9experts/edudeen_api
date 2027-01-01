@@ -25,6 +25,7 @@ import { ImageSearchService } from './features/image-search.service';
 import { ImageSearchBudgetService } from './features/image-search-budget.service';
 import { EmailService } from '../otp/services/email.service';
 import { AssistantService } from './features/assistant.service';
+import { StudyBuddyService } from './features/study-buddy.service';
 import { ReviewsAiService } from './features/reviews-ai.service';
 import { TranslateService } from './features/translate.service';
 import { CodRiskService } from './features/cod-risk.service';
@@ -80,7 +81,7 @@ import { AiCronService } from './core/ai-cron.service';
     PricingDataService,
     ImageEnhanceService,
     // Phase 5: shared AI gateway + feature services
-    AiService, AiFlagsService, AiCatalogService, SmartSearchService, AssistantService, ReviewsAiService, TranslateService,
+    AiService, AiFlagsService, AiCatalogService, SmartSearchService, AssistantService, StudyBuddyService, ReviewsAiService, TranslateService,
     CodRiskService, InsightsService, HelpBotService, StudioExtrasService, ModerationAiService, AskDataService,
     // Phase 5 follow-ups: embeddings/semantic search, quiz + PDF draft products, TTS adapter, opt-in weekly digest, AI cron jobs
     EmbeddingService, SemanticIndexService, QuizService, TtsService, WeeklyDigestService, AiCronService,
