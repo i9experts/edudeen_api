@@ -994,9 +994,14 @@ export class ProductsService {
   /** Matching product ids ordered by relevance tier, then featured, then newest (capped at 500 matches). */
   private async rankByRelevance(query: any, term: string): Promise<string[]> {
     const rows: any[] = await this.databaseService.repositories.productModel
-      .find(query).select('name tags isFeatured createdAt').sort({ createdAt: -1, _id: -1 }).limit(500).lean();
+      .find(query).select('name nameUr tags isFeatured createdAt').sort({ createdAt: -1, _id: -1 }).limit(500).lean();
     return rows
-      .map((r, i) => ({ id: String(r._id), tier: relevanceTier(term, r.name, r.tags), feat: r.isFeatured ? 0 : 1, i }))
+      .map((r, i) => ({
+        id: String(r._id),
+        tier: Math.min(relevanceTier(term, r.name, r.tags), r.nameUr ? relevanceTier(term, r.nameUr, r.tags) : 6),
+        feat: r.isFeatured ? 0 : 1,
+        i,
+      }))
       .sort((a, b) => a.tier - b.tier || a.feat - b.feat || a.i - b.i)
       .map((r) => r.id);
   }

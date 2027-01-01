@@ -1,6 +1,20 @@
-import { FuzzyIndex, boundedEditDistance, buildAllWordsFilter, buildSearchRegex, expandSearchTerms, normalizeSearchText } from './search-terms.util';
+import { FuzzyIndex, boundedEditDistance, buildAllWordsFilter, buildSearchRegex, expandSearchTerms, normalizeSearchText, relevanceTier } from './search-terms.util';
 
 describe('search-terms.util', () => {
+  it('ranks the subject above the kind of resource, treating maths/math/mathematics as one', () => {
+    const math = relevanceTier('maths worksheet', 'Class 1 Math Worksheets');
+    const english = relevanceTier('maths worksheet', 'English Worksheets Class 1');
+    expect(math).toBeLessThan(english);
+    expect(relevanceTier('maths worksheet', 'Mathematics Activity Book')).toBeLessThan(english);
+    expect(relevanceTier('math', 'Maths Book')).toBe(relevanceTier('maths', 'Math Book'));
+    expect(relevanceTier('english worksheet', 'English Worksheets Class 1')).toBeLessThan(relevanceTier('english worksheet', 'Math Worksheets'));
+  });
+
+  it('matches from the start of a word only', () => {
+    expect(relevanceTier('art', 'Smart Kids')).toBe(6);
+    expect(relevanceTier('class 1', 'Class 10 Notes')).toBeGreaterThan(relevanceTier('class 1', 'Class 1 Notes'));
+  });
+
   it('product search also looks at author, publisher and the language word', () => {
     const f = buildAllWordsFilter('oxford');
     const keys = f.$or.map((c: Record<string, unknown>) => Object.keys(c)[0]);

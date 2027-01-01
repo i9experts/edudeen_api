@@ -116,17 +116,40 @@ export function buildAllWordsFilter(term: string): Record<string, any> {
   return clauses.length === 1 ? clauses[0] : { $and: clauses };
 }
 
-/** Relevance tier (lower = better): 0 exact name, 1 name prefix, 2 name has all words, 3 name/tags have some, 4 description only. */
+/** Words that say WHAT KIND of thing is wanted, not the subject: on their own they rank below a subject match. */
+const KIND_WORDS = new Set(
+  ['worksheet', 'worksheets', 'flashcard', 'flashcards', 'past', 'paper', 'papers', 'notes', 'book', 'books', 'workbook', 'pack', 'bundle',
+    'chart', 'poster', 'activity', 'course', 'lesson', 'printable', 'class', 'grade', 'for', 'kids', 'the', 'and', 'of'],
+);
+
+/** Space-padded words, punctuation removed, so a term is only matched from the start of a word. */
+const wordText = (s: string) => ` ${tokenize(s).join(' ')} `;
+
+/** Does `text` (from wordText) hold `term` at a word start? A term ending in a digit must also end there (class 1 ≠ class 10). */
+const hasTerm = (text: string, term: string) => text.includes(/\d$/.test(term) ? ` ${term} ` : ` ${term}`);
+
+const variantsOf = (term: string) => Array.from(new Set(expandSearchTerms(term).map((v) => tokenize(v).join(' ')).filter(Boolean)));
+
+/**
+ * Relevance tier (lower = better), synonym-aware (maths = math = mathematics):
+ * 0 name is the query, 1 name starts with it, 2 name has all words, 3 name + tags have all words,
+ * 4 name/tags have a subject word, 5 name/tags have only a kind word ("worksheet"), 6 description etc. only.
+ */
 export function relevanceTier(term: string, name: string, tags: string[] = []): number {
-  const q = normalizeSearchText(term);
-  const n = normalizeSearchText(name);
-  if (n === q) return 0;
-  if (n.startsWith(q)) return 1;
-  const words = searchWords(q);
-  if (words.length && words.every((w) => n.includes(w))) return 2;
-  const tagText = normalizeSearchText((tags ?? []).join(' '));
-  if (words.some((w) => n.includes(w) || tagText.includes(w))) return 3;
-  return 4;
+  const q = tokenize(term).join(' ');
+  if (!q) return 6;
+  const n = wordText(name);
+  const whole = variantsOf(q);
+  if (whole.some((v) => n === ` ${v} `)) return 0;
+  if (whole.some((v) => hasTerm(n, v) && n.startsWith(` ${v}`))) return 1;
+  const words = q.split(' ').map((w) => ({ kind: KIND_WORDS.has(w) || /^\d+$/.test(w), variants: variantsOf(w) }));
+  const inText = (text: string) => (w: { variants: string[] }) => w.variants.some((v) => hasTerm(text, v));
+  if (words.every(inText(n))) return 2;
+  const all = wordText(`${name} , ${(tags ?? []).join(' , ')}`);
+  if (words.every(inText(all))) return 3;
+  if (words.some((w) => !w.kind && inText(all)(w))) return 4;
+  if (words.some(inText(all))) return 5;
+  return 6;
 }
 
 // ── typo tolerance ─────────────────────────────────────────────────────────
