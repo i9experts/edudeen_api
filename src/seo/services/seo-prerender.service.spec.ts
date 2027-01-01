@@ -47,6 +47,16 @@ describe('SeoPrerenderService (crawler HTML)', () => {
     expect(page.noindex).toBe(true);
   });
 
+  it('courses page: only course listings, noindex while there are none', async () => {
+    let asked: any;
+    const q: any = { sort: () => q, limit: () => q, select: () => q, lean: async () => [] };
+    const s = new SeoPrerenderService({ repositories: { productModel: { find: (f: any) => { asked = f; return q; } } } } as any, {} as any, { buildBreadcrumbSchema: () => ({}) } as any, {} as any);
+    const page = await s.courses();
+    expect(asked.deliveryFormat).toBe('course');
+    expect(page.canonical).toMatch(/\/courses$/);
+    expect(page.noindex).toBe(true);
+  });
+
   it('static pages are all public,absolute-path routes of the web app', () => {
     for (const [slug, p] of Object.entries(STATIC_PAGES)) {
       expect(p.path).toBe(`/${slug}`);

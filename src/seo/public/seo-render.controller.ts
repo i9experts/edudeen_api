@@ -116,6 +116,11 @@ export class SeoRenderHtmlController implements OnModuleInit, OnModuleDestroy {
     this.send(res, await this.cached('free', () => this.prerender.freeResources()));
   }
 
+  @Get('courses')
+  async courses(@Res() res: Response) {
+    this.send(res, await this.cached('courses', () => this.prerender.courses()));
+  }
+
   @Get('resources/:type')
   async resourceType(@Param('type') type: string, @Res() res: Response) {
     try {

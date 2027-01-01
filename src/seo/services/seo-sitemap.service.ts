@@ -135,7 +135,7 @@ export class SeoSitemapService implements OnApplicationBootstrap {
     await this.writeChunks('pages', null, urls);
   }
 
-  /** `/free` and `/resources/:type`, only the ones that have >= 1 live product. A failure must not break the sitemap. */
+  /** `/free`, `/courses` and `/resources/:type`, only the ones that have >= 1 live product. A failure must not break the sitemap. */
   private async landingPaths(): Promise<string[]> {
     try {
       const { productModel, productVariantModel, storeModel } = this.db.repositories;
@@ -143,9 +143,11 @@ export class SeoSitemapService implements OnApplicationBootstrap {
       const live = { status: 'active', isDelete: false, isTest: { $ne: true }, 'seo.noindex': { $ne: true }, storeId: { $in: liveStores.map((s: any) => String(s._id)) } };
       const freeIds = await productVariantModel.distinct('productId', { price: 0, isDelete: false });
       const hasFree = freeIds.length ? await productModel.exists({ ...live, _id: { $in: freeIds } }) : null;
+      const hasCourse = await productModel.exists({ ...live, deliveryFormat: 'course' });
       const types: unknown[] = await productModel.distinct('resourceType', live);
       return [
         ...(hasFree ? ['/free'] : []),
+        ...(hasCourse ? ['/courses'] : []),
         ...Object.keys(RESOURCE_TYPE_LABELS).filter((t) => types.includes(t)).map((t) => `/resources/${t}`),
       ];
     } catch {

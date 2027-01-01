@@ -389,6 +389,12 @@ ${this.listHtml(`${name} resources`, cards)}`;
     return this.landing('/free', 'Free resources', 'Free educational resources | Edudeen', 'Browse free resources on Edudeen for school students: worksheets, notes, books and more from sellers on the marketplace.', await this.freeCards(24));
   }
 
+  /** `/courses`: online courses. No course yet = `noindex`. */
+  async courses(): Promise<PrerenderPage> {
+    const cards = await this.cards({ deliveryFormat: 'course' }, { purchaseCount: -1, createdAt: -1 }, 24);
+    return this.landing('/courses', 'Online courses', 'Online courses for school students | Edudeen', 'Browse online video courses on Edudeen: learn at your own pace, with your progress saved as you go.', cards);
+  }
+
   /** `/resources/:type`: one resource type. Unknown type (or "other") -> NotFoundException (HTML 404). */
   async resourceType(typeRaw: string): Promise<PrerenderPage> {
     const type = String(typeRaw ?? '');
