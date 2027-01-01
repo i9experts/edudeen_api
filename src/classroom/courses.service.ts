@@ -1,4 +1,5 @@
 /* eslint-disable prettier/prettier */
+import { LearningStreakService } from '../learning-streak/learning-streak.service';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { NotificationsService } from '../notifications/notifications.service';
 import { NOTIFICATION_TYPES } from '../notifications/notification.types';
@@ -30,6 +31,7 @@ export class CoursesService {
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly activityLog?: ActivityLogService,
     @Optional() private readonly questions?: ProductQuestionsService,
+    @Optional() private readonly streak?: LearningStreakService,
   ) {}
 
   private get r() {
@@ -347,10 +349,13 @@ export class CoursesService {
   /** Records a finished lesson; issues the certificate when it was the last one. */
   private async complete(userId: string, product: any, lessonId: string, quizScore?: number) {
     const productId = String(product._id);
+    // A lesson counts for the study streak the first time it is finished, not on every re-mark.
+    const firstTime = this.streak ? !(await this.progressModel.exists({ userId, productId, completedLessonIds: lessonId })) : false;
     const update: any = { $addToSet: { completedLessonIds: lessonId }, $set: { lastLessonId: lessonId } };
     if (quizScore !== undefined) update.$set[`quizScores.${lessonId}`] = quizScore;
     const progress: any = await this.progressModel.findOneAndUpdate({ userId, productId }, update, { upsert: true, returnDocument: 'after' }).lean();
     const course: any = await this.r.courseModel.findOne({ productId }).lean();
+    if (firstTime) await this.streak?.record(userId, 'lesson');
     const all = lessonIds(course?.sections ?? []);
     const done = all.length > 0 && all.every(id => progress.completedLessonIds.includes(id));
     if (done && !progress.completedAt) {

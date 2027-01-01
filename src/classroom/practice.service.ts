@@ -1,5 +1,6 @@
 /* eslint-disable prettier/prettier */
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { LearningStreakService } from '../learning-streak/learning-streak.service';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
 import { DatabaseService } from '../database/databaseservice';
@@ -14,6 +15,7 @@ export class PracticeService {
   constructor(
     @InjectModel(PracticeAttempt.name) private readonly attemptModel: Model<PracticeAttemptDocument>,
     private readonly databaseService: DatabaseService,
+    @Optional() private readonly streak?: LearningStreakService,
   ) {}
 
   private get r() {
@@ -102,6 +104,7 @@ export class PracticeService {
         await this.attemptModel.create({ userId: String(userId), productId: String(product._id), percent: scored.percent, correct: scored.correct, total: scored.total, mode: 'full' });
         saved = true;
       } catch { saved = false; }
+      if (saved) await this.streak?.record(String(userId), 'practice');
     }
     return { success: true, data: { correct: scored.correct, total: scored.total, percent: scored.percent, results: scored.results, access, saved } };
   }
