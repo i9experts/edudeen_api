@@ -36,6 +36,7 @@ Set these in the production environment **before** the new build starts. Never c
 | `PLATFORM_DOMAINS` | none | Extra comma-separated hostnames a store may never claim. |
 | `SEO_OAUTH_REDIRECT_URIS` | none | Exact URLs/origins allowed as SEO OAuth `redirectUri`. Required if the SEO integrations are used. |
 | `PUBLIC_TRIAL_DAILY_CAP` | built-in default | Daily cap for the public worksheet trial. |
+| `WHATSAPP_ORDER_NUMBER` | none | Fallback number for the "Order on WhatsApp" link when the admin homepage contact block has no WhatsApp number. See `docs/guest-checkout.md`. |
 
 ### CI / tooling only (not for production)
 

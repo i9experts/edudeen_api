@@ -79,7 +79,7 @@ export class AdminOrdersService {
     const userIds = [...new Set(orders.map((o: any) => o.userId).filter(Boolean))];
     const storeIds = [...new Set(orders.flatMap((o: any) => (o.sellerOrders ?? []).map((s: any) => s.storeId)).filter(Boolean))];
     const [users, stores, dupMap] = await Promise.all([
-      this.r.userModel.find({ _id: { $in: userIds } }).select('name email').lean(),
+      this.r.userModel.find({ _id: { $in: userIds } }).select('name email phone isGuest guestContactEmail').lean(),
       this.r.storeModel.find({ _id: { $in: storeIds } }).select('name slug').lean(),
       // One bounded query for the whole page, same pattern as the seller order list.
       findPossibleDuplicatesAcrossStores(this.r.orderModel, orders),
@@ -93,7 +93,8 @@ export class AdminOrdersService {
         id: String(o._id),
         orderNumber: o.orderNumber,
         createdAt: o.createdAt,
-        buyer: buyer ? { id: String(buyer._id), name: buyer.name, email: buyer.email } : null,
+        buyer: buyer ? { id: String(buyer._id), name: buyer.name, email: buyer.isGuest ? (buyer.guestContactEmail ?? '') : buyer.email, ...(buyer.isGuest ? { phone: buyer.phone ?? null } : {}) } : null,
+        isGuestOrder: o.isGuestOrder === true,
         stores: (o.sellerOrders ?? []).map((s: any) => ({
           id: s.storeId,
           name: (storeById.get(String(s.storeId)) as any)?.name ?? 'Unknown store',
@@ -144,7 +145,7 @@ export class AdminOrdersService {
     if (!order) throw new NotFoundException('Order not found');
     const storeIds = (order.sellerOrders ?? []).map((s: any) => s.storeId).filter(Boolean);
     const [buyer, stores, dupMap] = await Promise.all([
-      order.userId ? this.r.userModel.findById(order.userId).select('name email phone').lean() : null,
+      order.userId ? this.r.userModel.findById(order.userId).select('name email phone isGuest guestContactEmail').lean() : null,
       this.r.storeModel.find({ _id: { $in: storeIds } }).select('name slug sellerId').lean(),
       findPossibleDuplicatesAcrossStores(this.r.orderModel, [order]),
     ]);
@@ -156,7 +157,8 @@ export class AdminOrdersService {
       data: {
         ...order,
         id: String(order._id),
-        buyer: buyer ? { id: String((buyer as any)._id), name: (buyer as any).name, email: (buyer as any).email, phone: (buyer as any).phone ?? null } : null,
+        buyer: buyer ? { id: String((buyer as any)._id), name: (buyer as any).name, email: (buyer as any).isGuest ? ((buyer as any).guestContactEmail ?? '') : (buyer as any).email, phone: (buyer as any).phone ?? null, isGuest: (buyer as any).isGuest === true } : null,
+        isGuestOrder: order.isGuestOrder === true,
         sellerOrders: (order.sellerOrders ?? []).map((s: any) => ({
           ...s,
           // The team checks the code the buyer tells them: it is never shown to the team, only state and dates.

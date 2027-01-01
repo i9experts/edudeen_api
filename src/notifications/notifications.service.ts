@@ -105,7 +105,9 @@ export class NotificationsService {
     if (recipientRole === 'seller') {
       return this.databaseService.repositories.sellerModel.findById(recipientId).select('email').lean();
     }
-    return this.databaseService.repositories.userModel.findById(recipientId).select('email').lean();
+    const user: any = await this.databaseService.repositories.userModel.findById(recipientId).select('email isGuest guestContactEmail').lean();
+    // Guest checkout accounts hold a placeholder address; mail goes to the email the guest typed, if any.
+    return user?.isGuest ? { email: user.guestContactEmail ?? null } : user;
   }
 
   private async enqueue(jobName: string, data: Record<string, any>) {

@@ -105,6 +105,14 @@ export class User {
 
     @Prop({ type: Date, default: null })
     phoneVerifiedAt: Date | null;
+
+    // Created by guest Cash-on-Delivery checkout (no password, cannot sign in). One per phone number;
+    // its email is a placeholder, and the buyer's real email (if given) is kept in guestContactEmail.
+    @Prop({ type: Boolean, default: false, index: true })
+    isGuest: boolean;
+
+    @Prop({ type: String, default: null })
+    guestContactEmail: string | null;
 }
 
 

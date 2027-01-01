@@ -717,6 +717,11 @@ export class Order {
   @Prop({ type: Boolean, default: false })
   isFreeClaim: boolean;
 
+  // Placed through guest Cash-on-Delivery checkout (the buyer did not sign in). Worth a confirmation
+  // call before dispatch, since the phone number was not verified.
+  @Prop({ type: Boolean, default: false })
+  isGuestOrder: boolean;
+
   @Prop({ type: Date, default: null })
   paidAt: Date | null;
 

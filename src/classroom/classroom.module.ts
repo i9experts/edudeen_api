@@ -20,6 +20,7 @@ import { LearningPathsService } from './learning-paths.service';
 import { PracticeAttempt, PracticeAttemptSchema } from './schemas/practice-attempt.schema';
 import { PracticeController } from './practice.controller';
 import { PracticeService } from './practice.service';
+import { LearningStreakModule } from '../learning-streak/learning-streak.module';
 import { AdminLearningPathsController, LearningPathsController } from './learning-paths.controller';
 import { AdminCuratedCollectionsController, BundlesController, CoursesController, CuratedCollectionsController, ProductQuestionsController } from './classroom.controllers';
 
@@ -33,6 +34,7 @@ import { AdminCuratedCollectionsController, BundlesController, CoursesController
     RedisModule,
     ProductsModule,
     UploadModule,
+    LearningStreakModule,
     EmailAlertsModule,
     MongooseModule.forFeature([
       { name: ProductQuestion.name, schema: ProductQuestionSchema },
